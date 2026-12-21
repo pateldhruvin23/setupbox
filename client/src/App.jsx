@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, getSocket, getToken, setToken } from './api.js';
+import QRCode from 'qrcode';
+import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -31,8 +32,40 @@ const I = {
   prev: 'M18 5l-8 7 8 7z|M6 5v14',
   share: 'M12 3v12|M7 8l5-5 5 5|M5 13v8h14v-8',
   spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z|M5 11a7 7 0 0 0 14 0|M12 18v3|M9 21h6',
+  bell: 'M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8|M10 21a2 2 0 0 0 4 0',
+  lock: 'M6 11h12v10H6z|M9 11V7a3 3 0 0 1 6 0v4',
+  unlock: 'M6 11h12v10H6z|M9 11V7a3 3 0 0 1 5.9-.7',
+  store: 'M3 9l1.5-5h15L21 9|M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0|M5 12.5V20h14v-7.5|M9.5 20v-5h5v5',
+  sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z|M12 2v2|M12 20v2|M4.9 4.9l1.4 1.4|M17.7 17.7l1.4 1.4|M2 12h2|M20 12h2|M4.9 19.1l1.4-1.4|M17.7 6.3l1.4-1.4',
+  moon: 'M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z',
+  qr: 'M4 4h6v6H4z|M14 4h6v6h-6z|M4 14h6v6H4z|M14 14h3v3h-3z|M20 14h.01|M14 20h.01|M20 20h.01',
+  download: 'M12 3v12|M7 10l5 5 5-5|M4 21h16',
+  calendar: 'M4 6h16v14H4z|M4 10h16|M8 3v4|M16 3v4',
+  search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z|M20 20l-3.8-3.8',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 7v5l3 2',
+  x: 'M6 6l12 12|M18 6L6 18',
 };
 
+/* ------------------------------------------------------------------ */
+/* Theme                                                               */
+/* ------------------------------------------------------------------ */
+const ACCENTS = ['violet', 'cyan', 'amber', 'emerald', 'rose'];
+function loadTheme() {
+  try {
+    const t = JSON.parse(localStorage.getItem('stb_theme') || '{}');
+    return { mode: t.mode === 'light' ? 'light' : 'dark', accent: ACCENTS.includes(t.accent) ? t.accent : 'violet' };
+  } catch { return { mode: 'dark', accent: 'violet' }; }
+}
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme.mode;
+  document.documentElement.dataset.accent = theme.accent;
+  localStorage.setItem('stb_theme', JSON.stringify(theme));
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared helpers                                                      */
+/* ------------------------------------------------------------------ */
 const useUser = () => {
   const [user, setUser] = useState(null);
   useEffect(() => {
@@ -41,28 +74,200 @@ const useUser = () => {
   return [user, setUser];
 };
 
-function Nav({ user, setUser }) {
-  const { pathname } = useLocation();
-  if (pathname === '/tv') return null; // TV screen is pure player, no website chrome
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+const fmtClock = (d) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const fmtDate = (d) => d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+const fmtRange = (e) => (e?.startsAt ? `${fmtTime(e.startsAt)}–${fmtTime(e.endsAt)}` : '');
+const entryShow = (e) => e?.show || e || null;
+function progressOf(entry) {
+  if (!entry) return 0;
+  if (typeof entry.progress === 'number') return entry.progress > 1 ? entry.progress / 100 : entry.progress;
+  const s = new Date(entry.startsAt).getTime();
+  const e = new Date(entry.endsAt).getTime();
+  if (!s || !e || e <= s) return 0;
+  return Math.min(1, Math.max(0, (Date.now() - s) / (e - s)));
+}
+
+/** Channel logo with initial-letter fallback. */
+function Logo({ channel, size = 40, className = '' }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [channel?.logoUrl]);
+  if (channel?.logoUrl && !broken) {
+    return <img className={`chan-logo ${className}`} style={{ width: size, height: size }}
+      src={channel.logoUrl} alt="" onError={() => setBroken(true)} />;
+  }
   return (
-    <header className="nav">
-      <Link to="/" className="logo"><span className="logo-mark"><Icon d={I.tv} size={18} /></span>SetupBox</Link>
-      <nav>
-        <Link to="/tv" className={pathname === '/tv' ? 'active' : ''}>TV</Link>
-        <Link to="/remote" className={pathname === '/remote' ? 'active' : ''}>Remote</Link>
-        <Link to="/admin" className={pathname === '/admin' ? 'active' : ''}>Studio</Link>
-        {user ? (
-          <>
-            <span className="nav-user">{user.email}</span>
-            <button className="btn btn-ghost btn-sm" onClick={() => { setToken(''); setUser(null); }}>Log out</button>
-          </>
-        ) : <Link to="/login" className="btn btn-primary btn-sm">Login</Link>}
-      </nav>
-    </header>
+    <span className={`chan-logo chan-logo-fallback ${className}`} style={{ width: size, height: size, fontSize: size * 0.42 }}>
+      {(channel?.name || '?').slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+const chanLabel = (c) => (c?.channelNumber != null ? `${c.channelNumber} · ${c.name}` : c?.name || '');
+
+/* Weather via Open-Meteo (no API key), cached 30 min. */
+const WEATHER_LABELS = [
+  [0, 'Clear sky'], [1, 'Mainly clear'], [2, 'Partly cloudy'], [3, 'Overcast'],
+  [45, 'Fog'], [48, 'Fog'], [51, 'Light drizzle'], [53, 'Drizzle'], [55, 'Drizzle'],
+  [61, 'Light rain'], [63, 'Rain'], [65, 'Heavy rain'], [66, 'Freezing rain'], [67, 'Freezing rain'],
+  [71, 'Light snow'], [73, 'Snow'], [75, 'Heavy snow'], [77, 'Snow grains'],
+  [80, 'Light showers'], [81, 'Showers'], [82, 'Heavy showers'],
+  [85, 'Snow showers'], [86, 'Snow showers'], [95, 'Thunderstorm'], [96, 'Thunderstorm'], [99, 'Thunderstorm'],
+];
+const weatherLabel = (code) => WEATHER_LABELS.find(([c]) => c === code)?.[1] || 'Weather';
+function useWeather() {
+  const [weather, setWeather] = useState(() => {
+    try {
+      const c = JSON.parse(localStorage.getItem('stb_weather') || 'null');
+      return c && Date.now() - c.at < 30 * 60 * 1000 ? c : null;
+    } catch { return null; }
+  });
+  useEffect(() => {
+    if (weather) return;
+    let cancelled = false;
+    const fetchFor = (lat, lon) => {
+      fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (cancelled || !d.current) return;
+          const w = {
+            at: Date.now(),
+            temp: Math.round(d.current.temperature_2m),
+            label: weatherLabel(d.current.weather_code),
+          };
+          localStorage.setItem('stb_weather', JSON.stringify(w));
+          setWeather(w);
+        })
+        .catch(() => {});
+    };
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (p) => fetchFor(p.coords.latitude.toFixed(4), p.coords.longitude.toFixed(4)),
+        () => fetchFor(51.5074, -0.1278), // London fallback
+        { timeout: 4000 },
+      );
+    } else fetchFor(51.5074, -0.1278);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return weather;
+}
+
+/* ------------------------------------------------------------------ */
+/* Nav: links, theme control, reminders bell, install prompt           */
+/* ------------------------------------------------------------------ */
+function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
+  const { pathname } = useLocation();
+  const [bellOpen, setBellOpen] = useState(false);
+  const [reminders, setReminders] = useState([]);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef(null);
+
+  const loadReminders = useCallback(() => {
+    if (!user) return;
+    api('/api/reminders').then((d) => setReminders(d.reminders || [])).catch(() => {});
+  }, [user]);
+  useEffect(loadReminders, [loadReminders]);
+
+  useEffect(() => {
+    if (!user) return;
+    const socket = getSocket();
+    const onReminder = (n) => {
+      const msg = n.message || `${n.title || 'Reminder'} starts at ${fmtTime(n.startsAt)}`;
+      setToast(msg);
+      clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(''), 8000);
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification(n.title || 'SetupBox reminder', { body: msg, icon: '/icon-192.png' }); } catch { /* ignore */ }
+      }
+      loadReminders();
+    };
+    socket.on('notification:reminder', onReminder);
+    return () => socket.off('notification:reminder', onReminder);
+  }, [user, loadReminders]);
+
+  if (pathname === '/tv') return null; // TV screen is pure player, no website chrome
+  const link = (to, label) => <Link to={to} className={pathname === to ? 'active' : ''}>{label}</Link>;
+  return (
+    <>
+      <header className="nav">
+        <Link to="/" className="logo"><span className="logo-mark"><Icon d={I.tv} size={18} /></span>SetupBox</Link>
+        <nav>
+          {link('/tv', 'TV')}
+          {link('/remote', 'Remote')}
+          {link('/guide', 'Guide')}
+          {link('/store', 'Store')}
+          {link('/admin', 'Studio')}
+          {installPrompt && (
+            <button className="btn btn-glass btn-sm nav-install" onClick={onInstall}>
+              <Icon d={I.download} size={15} /> Install app
+            </button>
+          )}
+          <span className="theme-ctl" role="group" aria-label="Theme">
+            <button className="icon-btn" aria-label={theme.mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={() => onTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' })}>
+              <Icon d={theme.mode === 'dark' ? I.sun : I.moon} size={17} />
+            </button>
+            {ACCENTS.map((a) => (
+              <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
+                aria-label={`${a} accent`} title={a} onClick={() => onTheme({ ...theme, accent: a })} />
+            ))}
+          </span>
+          {user && (
+            <span className="bell-wrap">
+              <button className="icon-btn" aria-label="Reminders" aria-expanded={bellOpen}
+                onClick={() => { setBellOpen(!bellOpen); loadReminders(); }}>
+                <Icon d={I.bell} size={18} />
+                {reminders.length > 0 && <span className="bell-count">{reminders.length}</span>}
+              </button>
+              {bellOpen && (
+                <div className="bell-panel" role="dialog" aria-label="Your reminders">
+                  <h3>Reminders</h3>
+                  {reminders.length === 0 && <p className="muted small">No reminders yet. Tap the bell next to an upcoming show in the Guide.</p>}
+                  {reminders.map((r) => (
+                    <div key={r.id} className="reminder-row">
+                      <span className="guide-name">{r.showTitle}
+                        <small>{r.channelName} · {r.nextStartsAt ? fmtTime(r.nextStartsAt) : ''} · {r.minutesBefore} min before</small>
+                      </span>
+                      <button className="btn btn-danger-ghost btn-sm" onClick={async () => {
+                        await api(`/api/reminders/${r.id}`, { method: 'DELETE' }).catch(() => {});
+                        loadReminders();
+                      }}>Delete</button>
+                    </div>
+                  ))}
+                  {'Notification' in window && Notification.permission !== 'granted' && (
+                    <button className="btn btn-glass btn-sm full" onClick={() => Notification.requestPermission()}>
+                      Enable browser notifications
+                    </button>
+                  )}
+                  <p className="muted small">Reminders pop up while the app or browser tab is open.</p>
+                </div>
+              )}
+            </span>
+          )}
+          {user ? (
+            <>
+              <span className="nav-user">{user.email}</span>
+              <button className="btn btn-ghost btn-sm" onClick={() => { setToken(''); setUser(null); resetSocket(); }}>Log out</button>
+            </>
+          ) : <Link to="/login" className="btn btn-primary btn-sm">Login</Link>}
+        </nav>
+      </header>
+      {toast && <div className="app-toast" role="status"><Icon d={I.bell} size={17} /> {toast}</div>}
+    </>
   );
 }
 
-function Home() {
+function Home({ installPrompt, onInstall }) {
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
   return (
     <main className="page">
       <section className="hero">
@@ -76,7 +281,13 @@ function Home() {
         <div className="hero-cta">
           <Link className="btn btn-primary btn-lg" to="/tv"><Icon d={I.tv} /> Open on TV</Link>
           <Link className="btn btn-glass btn-lg" to="/remote"><Icon d={I.remote} /> Phone remote</Link>
+          {installPrompt && (
+            <button className="btn btn-glass btn-lg" onClick={onInstall}><Icon d={I.download} /> Install app</button>
+          )}
         </div>
+        {isIos && !standalone && (
+          <p className="muted small ios-hint">On iPhone/iPad: tap Share, then “Add to Home Screen” to install SetupBox like an app.</p>
+        )}
       </section>
 
       <div className="cards">
@@ -89,13 +300,25 @@ function Home() {
         <Link className="card" to="/remote">
           <span className="card-icon"><Icon d={I.remote} size={24} /></span>
           <h2>Phone remote</h2>
-          <p>A remote that looks and feels like the real thing. Pair with the code on the TV, then run the whole show from your pocket.</p>
+          <p>A remote that looks and feels like the real thing — voice control, channel numbers, quality and guest access included.</p>
           <span className="card-link">Open remote →</span>
+        </Link>
+        <Link className="card" to="/guide">
+          <span className="card-icon"><Icon d={I.guide} size={24} /></span>
+          <h2>TV guide</h2>
+          <p>See what is on now and next across every channel, and set a reminder so you never miss a show.</p>
+          <span className="card-link">Open guide →</span>
+        </Link>
+        <Link className="card" to="/store">
+          <span className="card-icon"><Icon d={I.store} size={24} /></span>
+          <h2>Channel store</h2>
+          <p>Browse public channels other people have made and add a copy to your own line-up in one tap.</p>
+          <span className="card-link">Browse store →</span>
         </Link>
         <Link className="card" to="/admin">
           <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
           <h2>Channel studio</h2>
-          <p>Create channels, add shows, share them with a code, and decide who can watch, edit or hold the remote.</p>
+          <p>Create channels with logos and numbers, schedule shows through the day, import playlists, and share with a code.</p>
           <span className="card-link">Design channels →</span>
         </Link>
       </div>
@@ -103,8 +326,8 @@ function Home() {
       <section className="steps">
         <h2>Up and running in three steps</h2>
         <ol>
-          <li><strong>Open /tv on the television</strong><span>A pairing code appears on screen.</span></li>
-          <li><strong>Login on your phone → Remote</strong><span>Enter the pairing code once.</span></li>
+          <li><strong>Open /tv on the television</strong><span>Scan the QR code, or note the pairing code on screen.</span></li>
+          <li><strong>Login on your phone → Remote</strong><span>Pair once — the phone remembers your TV.</span></li>
           <li><strong>Pick a channel</strong><span>The TV starts playing. Change channels from the sofa.</span></li>
         </ol>
         <p className="muted center">Demo login (before you set up a database): demo@example.com / demo1234</p>
@@ -123,7 +346,7 @@ function Login({ setUser }) {
     e.preventDefault(); setError(''); setBusy(true);
     try {
       const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: form });
-      setToken(d.token); setUser(d.user); navigate('/remote');
+      setToken(d.token); setUser(d.user); resetSocket(); navigate('/remote');
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
@@ -148,6 +371,239 @@ function Login({ setUser }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* EPG rows — shared by /guide, the remote guide panel and guests      */
+/* ------------------------------------------------------------------ */
+function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes }) {
+  if (!channels.length) return <p className="muted">No channels yet.</p>;
+  return (
+    <div className="epg">
+      {channels.map((c) => {
+        const sch = c.schedule || {};
+        const nowE = sch.now;
+        const nextE = sch.next;
+        const upcoming = (sch.upcoming || []).slice(0, 4);
+        const active = activeChannelId === c.id;
+        return (
+          <div key={c.id} className={`epg-row ${active ? 'active' : ''}`}
+            onClick={() => onSelect?.(c)} role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined}
+            onKeyDown={(e) => { if (onSelect && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(c); } }}>
+            <div className="epg-chan">
+              <span className="epg-num">{c.channelNumber ?? '–'}</span>
+              <Logo channel={c} size={42} />
+              <span className="guide-name">{c.name}<small>{c.description || c.myRole || ''}</small></span>
+              {active && <span className="live-pill">ON AIR</span>}
+            </div>
+            <div className="epg-now">
+              {nowE ? <>
+                <span className="epg-tag">NOW</span>
+                <strong>{entryShow(nowE)?.title || '—'}</strong>
+                <span className="epg-time">{fmtRange(nowE)}</span>
+                <span className="epg-progress"><i style={{ width: `${Math.round(progressOf(nowE) * 100)}%` }} /></span>
+              </> : <span className="muted">{c.shows?.[0] ? `First show: ${c.shows[0].title}` : 'Nothing scheduled'}</span>}
+            </div>
+            <div className="epg-next">
+              {nextE && (
+                <p className="epg-up">
+                  <span className="epg-tag next">NEXT</span> {entryShow(nextE)?.title} <span className="epg-time">{fmtRange(nextE)}</span>
+                  {onRemind && entryShow(nextE) && (
+                    <button className="bell-btn" aria-label={`Remind me ${minutes} minutes before ${entryShow(nextE).title}`}
+                      title={`Reminder ${minutes} min before`}
+                      onClick={(e) => { e.stopPropagation(); onRemind(entryShow(nextE), c); }}>
+                      <Icon d={I.bell} size={15} />
+                    </button>
+                  )}
+                </p>
+              )}
+              {upcoming.map((u, i) => {
+                const s = entryShow(u);
+                if (!s) return null;
+                return (
+                  <p key={s.id || i} className="epg-up">
+                    <span className="epg-time">{fmtTime(u.startsAt) || s.scheduleTime || ''}</span> {s.title}
+                    {onRemind && (
+                      <button className="bell-btn" aria-label={`Remind me ${minutes} minutes before ${s.title}`}
+                        title={`Reminder ${minutes} min before`}
+                        onClick={(e) => { e.stopPropagation(); onRemind(s, c); }}>
+                        <Icon d={I.bell} size={15} />
+                      </button>
+                    )}
+                  </p>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ReminderMinutes({ minutes, setMinutes }) {
+  return (
+    <label className="reminder-min">Remind me
+      <select aria-label="Reminder minutes before" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+        <option value={5}>5 min before</option>
+        <option value={15}>15 min before</option>
+        <option value={30}>30 min before</option>
+      </select>
+    </label>
+  );
+}
+
+async function createReminder(show, channel, minutes, setNotice, setError) {
+  try {
+    await api('/api/reminders', { method: 'POST', body: { showId: show.id, minutesBefore: minutes } });
+    setNotice(`Reminder set: ${show.title} on ${channel.name}, ${minutes} minutes before.`);
+    setError('');
+  } catch (err) { setError(err.message); }
+}
+
+/* ------------------------------------------------------------------ */
+/* /guide — full EPG                                                   */
+/* ------------------------------------------------------------------ */
+function Guide({ user }) {
+  const [channels, setChannels] = useState([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [minutes, setMinutes] = useState(15);
+  const [activeId, setActiveId] = useState('');
+  const clock = useClock();
+  const tvId = localStorage.getItem('stb_remote_tv') || '';
+
+  const load = useCallback(() => {
+    api('/api/epg').then((d) => setChannels(d.channels || [])).catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    if (!user) return;
+    load();
+    const t = setInterval(load, 30000);
+    let socket;
+    let onPlayback;
+    if (tvId) {
+      socket = getSocket();
+      socket.emit('tv:join', tvId);
+      onPlayback = (p) => { if (p?.tv?.id === tvId) { setActiveId(p.playback?.channelId || ''); load(); } };
+      socket.on('playback:change', onPlayback);
+      api(`/api/tvs/${tvId}/playback`).then((p) => setActiveId(p.playback?.channelId || '')).catch(() => {});
+    }
+    return () => { clearInterval(t); if (socket && onPlayback) socket.off('playback:change', onPlayback); };
+  }, [user, load, tvId]);
+
+  if (!user) {
+    return (
+      <main className="page narrow center">
+        <div className="auth-card">
+          <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
+          <h1>TV guide</h1>
+          <p className="muted">Login to see what is on across your channels. Guests can open the guide from their guest remote.</p>
+          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+        </div>
+      </main>
+    );
+  }
+  const select = (c) => {
+    setError(''); setNotice('');
+    if (!tvId) { setError('Pair a TV first — open the Remote and enter the code shown on the TV, then tap a channel here to switch it.'); return; }
+    getSocket().emit('remote:command', { tvId, command: { type: 'selectChannel', channelId: c.id } }, (ack) => {
+      if (ack && !ack.ok) setError(ack.error);
+      else setNotice(`Switched TV to ${chanLabel(c)}.`);
+    });
+  };
+  return (
+    <main className="page">
+      <div className="page-head">
+        <div>
+          <p className="eyebrow"><Icon d={I.guide} size={14} /> TV guide</p>
+          <h1>What’s on</h1>
+        </div>
+        <div className="guide-head-tools">
+          <span className="live-clock"><Icon d={I.clock} size={17} /> {fmtClock(clock)}<small>{fmtDate(clock)}</small></span>
+          <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />
+        </div>
+      </div>
+      {!tvId && <p className="notice banner">No TV paired on this device yet — <Link className="inline-link" to="/remote">pair one on the Remote page</Link>, then tapping a row switches the TV.</p>}
+      {error && <p className="error banner" role="alert">{error}</p>}
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      <EpgRows channels={channels} activeChannelId={activeId} onSelect={select} minutes={minutes}
+        onRemind={(s, c) => createReminder(s, c, minutes, setNotice, setError)} />
+    </main>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* /store — public channels                                            */
+/* ------------------------------------------------------------------ */
+function Store({ user }) {
+  const [q, setQ] = useState('');
+  const [channels, setChannels] = useState([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busyId, setBusyId] = useState('');
+
+  const load = useCallback((query) => {
+    api(`/api/store${query ? `?q=${encodeURIComponent(query)}` : ''}`)
+      .then((d) => setChannels(d.channels || []))
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => { load(''); }, [load]);
+  useEffect(() => {
+    const t = setTimeout(() => load(q.trim()), 350);
+    return () => clearTimeout(t);
+  }, [q, load]);
+
+  const add = async (c) => {
+    setBusyId(c.id); setError(''); setNotice('');
+    try {
+      const d = await api(`/api/store/${c.id}/add`, { method: 'POST', body: {} });
+      setNotice(`Added “${d.channel?.name || c.name}” with ${d.copiedShows ?? ''} shows to your line-up. Find it in Studio and on your remote.`);
+    } catch (err) { setError(err.message); } finally { setBusyId(''); }
+  };
+  return (
+    <main className="page">
+      <div className="page-head">
+        <div>
+          <p className="eyebrow"><Icon d={I.store} size={14} /> Channel store</p>
+          <h1>Public channels</h1>
+          <p className="muted">Channels other people have made public. Adding one copies it into your own line-up — your copy is yours to edit.</p>
+        </div>
+        <Link className="btn btn-glass" to="/admin">Open Studio</Link>
+      </div>
+      <div className="row store-search">
+        <input aria-label="Search public channels" placeholder="Search public channels…" value={q}
+          onChange={(e) => setQ(e.target.value)} />
+        <button className="btn btn-glass" onClick={() => load(q.trim())}><Icon d={I.search} size={17} /> Search</button>
+      </div>
+      {error && <p className="error banner" role="alert">{error}</p>}
+      {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/admin">Open Studio</Link></p>}
+      {channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
+      <div className="store-grid">
+        {channels.map((c) => (
+          <article key={c.id} className="store-card">
+            <div className="store-card-head">
+              <Logo channel={c} size={54} />
+              <div>
+                <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
+                <p className="muted small">by {c.ownerName || 'a SetupBox user'} · {c.showCount ?? 0} shows</p>
+              </div>
+            </div>
+            <p className="muted">{c.description || 'No description.'}</p>
+            {c.isMine ? (
+              <button className="btn btn-ghost full" disabled>Your channel</button>
+            ) : user ? (
+              <button className="btn btn-primary full" disabled={busyId === c.id} onClick={() => add(c)}>
+                {busyId === c.id ? 'Adding…' : 'Add to my channels'}
+              </button>
+            ) : (
+              <Link className="btn btn-primary full" to="/login">Login to add</Link>
+            )}
+          </article>
+        ))}
+      </div>
+    </main>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* TV screen — custom locked player.                                   */
 /* On-screen controls ONLY: volume, channel up/down, previous channel. */
 /* No play/pause, no seek, no show picking, no video-site chrome.      */
@@ -166,13 +622,42 @@ function loadYouTubeApi() {
   }
   return ytApiPromise;
 }
+const QUALITY_MAP = { auto: 'default', 360: 'medium', 480: 'large', 720: 'hd720', 1080: 'hd1080' };
+
+function ScreensaverExtras({ weather, clock, pairingCode, saverMin, setSaverMin, showSelect }) {
+  return (
+    <>
+      <div className="saver-clock">{fmtClock(clock)}</div>
+      <p className="saver-date">{fmtDate(clock)}{weather ? ` · ${weather.temp}°C · ${weather.label}` : ''}</p>
+      {pairingCode && <p className="saver-pair">Pairing code <strong>{pairingCode}</strong></p>}
+      {showSelect && (
+        <label className="saver-select">Screensaver when paused
+          <select aria-label="Screensaver delay" value={saverMin}
+            onChange={(e) => setSaverMin(e.target.value)}>
+            <option value="1">after 1 minute</option>
+            <option value="5">after 5 minutes</option>
+            <option value="10">after 10 minutes</option>
+            <option value="never">never</option>
+          </select>
+        </label>
+      )}
+    </>
+  );
+}
 
 function Tv() {
-  const [state, setState] = useState(null); // { tv, playback, channel, shows }
+  const [state, setState] = useState(null); // nowPlaying payload
   const [controlsOn, setControlsOn] = useState(true);
   const [osdOn, setOsdOn] = useState(false);
   const [soundOn, setSoundOn] = useState(false); // browsers require a tap before sound
   const [toast, setToast] = useState('');
+  const [qrUrl, setQrUrl] = useState('');
+  const [saverOn, setSaverOn] = useState(false);
+  const [saverMin, setSaverMinState] = useState(() => localStorage.getItem('stb_saver_min') || '5');
+  const [saverSeed, setSaverSeed] = useState(1);
+  const [saverImgOk, setSaverImgOk] = useState(true);
+  const clock = useClock();
+  const weather = useWeather();
   const tvIdRef = useRef(localStorage.getItem('stb_tv_id') || '');
   const playerRef = useRef(null);
   const playerReadyRef = useRef(false);
@@ -183,11 +668,15 @@ function Tv() {
   const hideTimer = useRef(null);
   const osdTimer = useRef(null);
   const toastTimer = useRef(null);
+  const pausedSinceRef = useRef(null);
+  const lastActorRef = useRef(null);
   stateRef.current = state;
   soundRef.current = soundOn;
 
   const playback = state?.playback;
-  const show = state?.shows?.find((s) => s.id === playback?.showId) || state?.shows?.[0];
+  const show = state?.shows?.find((s) => s.id === playback?.showId)
+    || entryShow(state?.schedule?.now) || state?.shows?.[0];
+  const setSaverMin = (v) => { setSaverMinState(v); localStorage.setItem('stb_saver_min', v); };
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -195,7 +684,9 @@ function Tv() {
     toastTimer.current = setTimeout(() => setToast(''), 4000);
   }, []);
 
-  const wakeControls = useCallback(() => {
+  const wake = useCallback(() => {
+    setSaverOn(false);
+    pausedSinceRef.current = Date.now(); // restart the idle countdown
     setControlsOn(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setControlsOn(false), 3500);
@@ -224,9 +715,64 @@ function Tv() {
       socket.on('tv:claimed', onClaimed);
       cleanup = () => { socket.off('playback:change', onPlayback); socket.off('tv:claimed', onClaimed); };
     })();
-    wakeControls();
+    wake();
     return () => cleanup();
-  }, [wakeControls]);
+  }, [wake]);
+
+  /* QR code for pairing: scan with phone -> /remote?pair=CODE */
+  const pairingCode = state?.tv?.pairingCode;
+  useEffect(() => {
+    if (!pairingCode) return;
+    QRCode.toDataURL(`${window.location.origin}/remote?pair=${pairingCode}`,
+      { width: 320, margin: 1, color: { dark: '#0b0c20', light: '#ffffff' } })
+      .then(setQrUrl).catch(() => setQrUrl(''));
+  }, [pairingCode]);
+
+  /* Who's controlling: toast on actor change (skip first load + TV itself) */
+  useEffect(() => {
+    const actor = state?.lastActor;
+    const key = actor ? `${actor.name}|${actor.action}|${actor.at}` : '';
+    if (!key) return;
+    if (lastActorRef.current === null) { lastActorRef.current = key; return; }
+    if (lastActorRef.current === key) return;
+    lastActorRef.current = key;
+    if (actor.name === 'TV') return;
+    if (actor.name === 'Schedule') {
+      const title = entryShow(state?.schedule?.now)?.title || show?.title;
+      if (title) showToast(`Now: ${title}`);
+    } else {
+      showToast(`${actor.name}: ${actor.action}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state?.lastActor]);
+
+  /* Screensaver when paused too long; wake on any playback change
+     (e.g. a command from the phone) and restart the idle countdown */
+  const prevUpdatedRef = useRef(undefined);
+  useEffect(() => {
+    const changed = prevUpdatedRef.current !== undefined
+      && prevUpdatedRef.current !== playback?.updatedAt;
+    prevUpdatedRef.current = playback?.updatedAt;
+    if (playback?.playing) { setSaverOn(false); pausedSinceRef.current = null; }
+    else if (show && (pausedSinceRef.current === null || changed)) {
+      if (changed) setSaverOn(false);
+      pausedSinceRef.current = Date.now();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playback?.playing, playback?.updatedAt, !!show]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (saverMin === 'never' || playback?.playing || !show || !pausedSinceRef.current) return;
+      if (Date.now() - pausedSinceRef.current >= Number(saverMin) * 60000) setSaverOn(true);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [saverMin, playback?.playing, show]);
+  useEffect(() => {
+    if (!saverOn) return;
+    setSaverImgOk(true);
+    const t = setInterval(() => { setSaverSeed((s) => s + 1); setSaverImgOk(true); }, 30000);
+    return () => clearInterval(t);
+  }, [saverOn]);
 
   /* Apply playback state to the embedded player (programmatically only) */
   const applyToPlayer = useCallback(() => {
@@ -234,15 +780,20 @@ function Tv() {
     const st = stateRef.current;
     if (!player || !playerReadyRef.current || !st) return;
     const pb = st.playback;
-    const cur = st.shows?.find((s) => s.id === pb?.showId) || st.shows?.[0];
+    const cur = st.shows?.find((s) => s.id === pb?.showId) || entryShow(st.schedule?.now) || st.shows?.[0];
     if (!cur) return;
+    const quality = QUALITY_MAP[pb?.quality] || 'default';
     try {
       if (currentVideoRef.current !== cur.youtubeVideoId) {
         currentVideoRef.current = cur.youtubeVideoId;
-        if (pb?.playing) player.loadVideoById(cur.youtubeVideoId);
-        else player.cueVideoById(cur.youtubeVideoId);
+        const schedNow = st.schedule?.now;
+        const offset = entryShow(schedNow)?.id === cur.id && schedNow?.offsetSec > 5 ? schedNow.offsetSec : 0;
+        const arg = { videoId: cur.youtubeVideoId, startSeconds: offset, suggestedQuality: quality };
+        if (pb?.playing) player.loadVideoById(arg);
+        else player.cueVideoById(arg);
       } else if (pb?.playing) player.playVideo();
       else player.pauseVideo();
+      player.setPlaybackQuality?.(quality); // best-effort: player may adapt anyway
       player.setVolume(pb?.volume ?? 50);
       if (pb?.muted || !soundRef.current) player.mute(); else player.unMute();
     } catch { /* player not ready yet; onReady reapplies */ }
@@ -265,10 +816,16 @@ function Tv() {
         events: {
           onReady: () => { playerReadyRef.current = true; currentVideoRef.current = show.youtubeVideoId; applyToPlayer(); },
           onStateChange: (e) => {
-            // Loop the current show like a broadcast channel; only the
-            // phone remote can pause or pick something else.
+            // Auto-next: ask the server for the next show; if that fails,
+            // loop the current one like a broadcast channel.
             if (e.data === window.YT.PlayerState.ENDED && stateRef.current?.playback?.playing) {
-              try { playerRef.current.seekTo(0); playerRef.current.playVideo(); } catch { /* ignore */ }
+              getSocket().emit('remote:command',
+                { tvId: tvIdRef.current, command: { type: 'nextShow' } },
+                (ack) => {
+                  if (ack && !ack.ok) {
+                    try { playerRef.current.seekTo(0); playerRef.current.playVideo(); } catch { /* ignore */ }
+                  }
+                });
             }
           },
           onError: () => showToast('This show could not be played — pick another from your phone remote.'),
@@ -281,12 +838,10 @@ function Tv() {
 
   useEffect(() => { applyToPlayer(); }, [state, soundOn, applyToPlayer]);
 
-  /* Channel banner (OSD) whenever channel/show/volume changes */
-  const osdKey = `${playback?.channelId}|${playback?.showId}|${playback?.volume}|${playback?.muted}|${playback?.playing}`;
-  const firstOsd = useRef(true);
+  /* Channel banner (OSD) whenever channel/show/volume/quality changes */
+  const osdKey = `${playback?.channelId}|${playback?.showId}|${playback?.volume}|${playback?.muted}|${playback?.playing}|${playback?.quality}`;
   useEffect(() => {
     if (!state?.channel) return;
-    if (firstOsd.current) { firstOsd.current = false; }
     setOsdOn(true);
     clearTimeout(osdTimer.current);
     osdTimer.current = setTimeout(() => setOsdOn(false), 3200);
@@ -296,11 +851,11 @@ function Tv() {
   /* The ONLY commands the TV screen can send */
   const command = useCallback((cmd) => {
     setSoundOn(true); // any interaction counts as the sound-unlock tap
-    wakeControls();
+    wake();
     getSocket().emit('remote:command', { tvId: tvIdRef.current, command: cmd }, (ack) => {
       if (ack && !ack.ok) showToast(ack.error);
     });
-  }, [wakeControls, showToast]);
+  }, [wake, showToast]);
 
   /* TV remote / keyboard keys */
   useEffect(() => {
@@ -312,21 +867,26 @@ function Tv() {
         b: { type: 'previousChannel' }, B: { type: 'previousChannel' },
       };
       if (map[e.key]) { e.preventDefault(); command(map[e.key]); }
-      else wakeControls();
+      else wake();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [command, wakeControls]);
+  }, [command, wake]);
+
+  const sched = state?.schedule || {};
+  const nowE = sched.now;
+  const nextE = sched.next;
+  const accent = ACCENTS.includes(state?.ownerTheme?.accent) ? state.ownerTheme.accent : undefined;
 
   return (
-    <main className="tv" onMouseMove={wakeControls} onTouchStart={wakeControls}>
+    <main className="tv" data-accent={accent} onMouseMove={wake} onTouchStart={wake}>
       <div className="tv-player"><div ref={mountRef} /></div>
 
       {/* Click shield: taps can never pause/seek/open the video site.
-          A tap only unlocks sound and wakes our controls. */}
+          A tap only unlocks sound and wakes our controls/screensaver. */}
       <button
         className="tv-shield" aria-label="Wake TV controls"
-        onClick={() => { setSoundOn(true); wakeControls(); }}
+        onClick={() => { setSoundOn(true); wake(); }}
       />
 
       {!show && (
@@ -334,23 +894,84 @@ function Tv() {
           <div className="tv-idle-glow" aria-hidden="true" />
           <span className="logo-mark big"><Icon d={I.tv} size={30} /></span>
           <h1>SetupBox</h1>
+          <ScreensaverExtras weather={weather} clock={clock} saverMin={saverMin} setSaverMin={setSaverMin} showSelect />
           <p>Pair this TV from your phone</p>
-          <div className="pairing">{state?.tv?.pairingCode || '······'}</div>
-          <p className="tv-idle-sub">On your phone: login → Remote → enter this code.<br />Then choose a channel and press play.</p>
+          <div className="pairing">{pairingCode || '······'}</div>
+          {qrUrl && (
+            <div className="tv-qr">
+              <img src={qrUrl} alt={`QR code to pair this TV, code ${pairingCode}`} />
+              <span><Icon d={I.qr} size={15} /> Scan to open the remote, already paired</span>
+            </div>
+          )}
+          <p className="tv-idle-sub">Or on your phone: login → Remote → enter this code.<br />Then choose a channel and press play.</p>
         </div>
       )}
 
-      {show && playback && !playback.playing && (
+      {show && playback && !playback.playing && !saverOn && (
         <div className="tv-paused">
           <span className="tv-paused-icon"><Icon d={I.pause} size={44} /></span>
-          <h2>{state?.channel?.name}</h2>
+          <h2>{chanLabel(state?.channel)}</h2>
           <p>{show.title}</p>
           <span className="tv-paused-note">Paused from remote — press play on your phone to continue</span>
         </div>
       )}
 
+      {saverOn && (
+        <div className="tv-saver" aria-hidden="true">
+          {saverImgOk && (
+            <img key={saverSeed} className="tv-saver-img" alt=""
+              src={`https://picsum.photos/seed/setupbox${saverSeed}/1920/1080`}
+              onError={() => setSaverImgOk(false)} />
+          )}
+          <div className="tv-saver-shade" />
+          <div className="tv-saver-content">
+            <ScreensaverExtras weather={weather} clock={clock} pairingCode={pairingCode} />
+            {state?.channel && (
+              <p className="saver-now">
+                {chanLabel(state.channel)}
+                {nowE && <> · Now: {entryShow(nowE)?.title}</>}
+                {nextE && <> · Next: {entryShow(nextE)?.title} {fmtTime(nextE.startsAt)}</>}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Display-only guide overlay, opened/closed from the phone */}
+      {playback?.guideOn && state?.channel && (
+        <div className="tv-guide" aria-live="polite">
+          <div className="tv-guide-head">
+            <Logo channel={state.channel} size={56} />
+            <div>
+              <h2>{chanLabel(state.channel)}</h2>
+              <p>TV guide · {fmtClock(clock)}</p>
+            </div>
+          </div>
+          {nowE && (
+            <div className="tv-guide-now">
+              <span className="epg-tag">NOW</span>
+              <strong>{entryShow(nowE)?.title}</strong>
+              <span className="epg-time">{fmtRange(nowE)}</span>
+              <span className="epg-progress big"><i style={{ width: `${Math.round(progressOf(nowE) * 100)}%` }} /></span>
+            </div>
+          )}
+          {nextE && <p className="tv-guide-line"><span className="epg-tag next">NEXT</span> {entryShow(nextE)?.title} <span className="epg-time">{fmtRange(nextE)}</span></p>}
+          {(sched.upcoming || []).slice(0, 5).map((u, i) => (
+            <p key={entryShow(u)?.id || i} className="tv-guide-line">
+              <span className="epg-time">{fmtTime(u.startsAt)}</span> {entryShow(u)?.title}
+            </p>
+          ))}
+          {!nowE && !nextE && (state.shows || []).slice(0, 6).map((s) => (
+            <p key={s.id} className={`tv-guide-line ${s.id === playback.showId ? 'current' : ''}`}>
+              {s.scheduleTime && <span className="epg-time">{s.scheduleTime}</span>} {s.title}
+            </p>
+          ))}
+          <p className="tv-guide-note">Guide controlled from phone — press GUIDE on the remote to close.</p>
+        </div>
+      )}
+
       {show && playback?.playing && !soundOn && (
-        <button className="tv-sound-pill" onClick={() => { setSoundOn(true); wakeControls(); }}>
+        <button className="tv-sound-pill" onClick={() => { setSoundOn(true); wake(); }}>
           <Icon d={I.mute} size={18} /> Tap for sound
         </button>
       )}
@@ -359,10 +980,14 @@ function Tv() {
 
       {/* Channel banner */}
       <div className={`tv-osd ${osdOn && state?.channel ? 'on' : ''}`} aria-live="polite">
-        <div className="tv-osd-badge">{(state?.channel?.name || '?').slice(0, 1).toUpperCase()}</div>
+        <Logo channel={state?.channel} size={54} className="tv-osd-logo" />
         <div className="tv-osd-main">
-          <strong>{state?.channel?.name || 'No channel'}</strong>
-          <span>{show?.title || 'Waiting for a channel…'}</span>
+          <strong>{state?.channel ? chanLabel(state.channel) : 'No channel'}</strong>
+          <span>
+            {nowE ? `Now: ${entryShow(nowE)?.title} ${fmtRange(nowE)}` : show?.title || 'Waiting for a channel…'}
+            {nextE ? ` · Next: ${entryShow(nextE)?.title} ${fmtTime(nextE.startsAt)}` : ''}
+          </span>
+          <span className="tv-osd-quality">{playback?.quality && playback.quality !== 'auto' ? `${playback.quality}p` : 'Auto quality'}</span>
         </div>
         <div className="tv-osd-vol">
           <Icon d={playback?.muted ? I.mute : I.vol} size={18} />
@@ -387,110 +1012,392 @@ function Tv() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Phone remote — looks and feels like a real physical remote          */
+/* Phone remote — looks and feels like a real physical remote.         */
+/* Also hosts guest mode, QR pairing, voice, owner lock/guest tools.   */
 /* ------------------------------------------------------------------ */
 function Remote({ user }) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
   const [tvs, setTvs] = useState([]);
   const [tvId, setTvId] = useState(localStorage.getItem('stb_remote_tv') || '');
   const [channels, setChannels] = useState([]);
   const [now, setNow] = useState(null);
   const [pairingCode, setPairingCode] = useState('');
   const [guideOn, setGuideOn] = useState(false);
+  const [epg, setEpg] = useState([]);
+  const [minutes, setMinutes] = useState(15);
   const [error, setError] = useState('');
-  const navigate = useNavigate();
+  const [notice, setNotice] = useState('');
+  const [buffer, setBuffer] = useState('');
+  const bufferTimer = useRef(null);
+  const [guestToken, setGuestTokenState] = useState(getGuestToken());
+  const [guestName, setGuestName] = useState(localStorage.getItem('stb_guest_name') || '');
+  const [guestForm, setGuestForm] = useState({ guestCode: '', pin: '', name: '' });
+  const [authTab, setAuthTab] = useState('login');
+  const [guests, setGuests] = useState([]);
+  const [guestCreate, setGuestCreate] = useState({ pin: '', hours: 4, name: '' });
+  const [createdGuest, setCreatedGuest] = useState(null);
+  const [heard, setHeard] = useState('');
+  const [voiceMsg, setVoiceMsg] = useState('');
+  const [typed, setTyped] = useState('');
+  const [listening, setListening] = useState(false);
+  const pairHandled = useRef(false);
+
+  const isGuest = !user && !!guestToken;
+  const pb = now?.playback;
+  const nowShow = now?.shows?.find((s) => s.id === pb?.showId) || entryShow(now?.schedule?.now);
+  const isOwner = !!user && !!now?.tv && now.tv.ownerId === user.id;
+  const locked = !!now?.tv?.remoteLocked;
 
   const refresh = useCallback(async () => {
-    const [t, c] = await Promise.all([api('/api/tvs'), api('/api/channels')]);
-    setTvs(t.tvs); setChannels(c.channels);
-    if (!tvId && t.tvs[0]) setTvId(t.tvs[0].id);
-  }, [tvId]);
-
-  useEffect(() => { if (user) refresh().catch((e) => setError(e.message)); }, [user, refresh]);
+    if (user) {
+      const [t, c] = await Promise.all([api('/api/tvs'), api('/api/channels')]);
+      setTvs(t.tvs); setChannels(c.channels);
+      setTvId((cur) => (cur && cur !== localStorage.getItem('stb_guest_tv') ? cur : t.tvs[0]?.id || cur || ''));
+    } else if (getGuestToken()) {
+      const d = await api('/api/guest/channels');
+      setChannels(d.channels || []);
+      if (d.tv) { setTvId(d.tv.id); localStorage.setItem('stb_guest_tv', d.tv.id); }
+      if (d.now) setNow(d.now);
+    }
+  }, [user]);
 
   useEffect(() => {
-    if (!tvId) return;
-    localStorage.setItem('stb_remote_tv', tvId);
-    api(`/api/tvs/${tvId}/playback`).then(setNow).catch(() => {});
+    if (user || guestToken) refresh().catch((e) => setError(e.message));
+  }, [user, guestToken, refresh]);
+
+  useEffect(() => {
+    if (!tvId || (!user && !guestToken)) return;
+    if (user) localStorage.setItem('stb_remote_tv', tvId);
+    if (user) api(`/api/tvs/${tvId}/playback`).then(setNow).catch(() => {});
     const socket = getSocket();
     socket.emit('tv:join', tvId);
     const onPlayback = (p) => p?.tv?.id === tvId && setNow(p);
     socket.on('playback:change', onPlayback);
     return () => socket.off('playback:change', onPlayback);
+  }, [tvId, user, guestToken]);
+
+  const command = useCallback((cmd, onDone) => {
+    setError('');
+    navigator.vibrate?.(12);
+    if (!tvId) { setError('Pair a TV first — enter the code shown on the TV screen.'); onDone?.(false); return; }
+    getSocket().emit('remote:command', { tvId, command: cmd }, (ack) => {
+      if (ack && !ack.ok) { setError(ack.error); onDone?.(false, ack.error); }
+      else onDone?.(true);
+    });
   }, [tvId]);
 
-  if (!user) {
+  const claimPair = useCallback(async (code) => {
+    const d = await api('/api/tvs/claim', { method: 'POST', body: { pairingCode: code } });
+    setTvId(d.tv.id);
+    localStorage.setItem('stb_remote_tv', d.tv.id);
+    setPairingCode('');
+    await refresh();
+    setNotice(`Paired with ${d.tv.name || 'your TV'}.`);
+  }, [refresh]);
+
+  /* QR pairing: ?pair=CODE, or a code stashed before login */
+  useEffect(() => {
+    if (pairHandled.current) return;
+    const fromUrl = params.get('pair');
+    const pending = sessionStorage.getItem('stb_pending_pair');
+    const code = fromUrl || pending;
+    if (!code) return;
+    setPairingCode(code.toUpperCase());
+    if (!user) {
+      sessionStorage.setItem('stb_pending_pair', code.toUpperCase());
+      setAuthTab('login');
+      return;
+    }
+    pairHandled.current = true;
+    sessionStorage.removeItem('stb_pending_pair');
+    claimPair(code.toUpperCase()).catch((e) => setError(e.message));
+  }, [params, user, claimPair]);
+
+  /* EPG panel data: full guide for users, channel list + now for guests */
+  const loadEpg = useCallback(() => {
+    if (user) api('/api/epg').then((d) => setEpg(d.channels || [])).catch(() => {});
+  }, [user]);
+  useEffect(() => { if (guideOn) loadEpg(); }, [guideOn, loadEpg]);
+  useEffect(() => { if (guideOn && user) loadEpg(); }, [pb?.updatedAt]); // eslint-disable-line
+  const guestEpg = channels.map((c) => (now?.channel?.id === c.id
+    ? { ...c, shows: now.shows || c.shows, schedule: now.schedule }
+    : c));
+
+  const toggleGuide = () => {
+    const next = !guideOn;
+    setGuideOn(next);
+    if (tvId) command({ type: next ? 'showGuide' : 'hideGuide' });
+  };
+
+  /* Multi-digit channel entry: buffer, 1.4s timeout, then jump */
+  const pressDigit = (n) => {
+    const next = (buffer + String(n)).slice(-4);
+    setBuffer(next);
+    navigator.vibrate?.(12);
+    clearTimeout(bufferTimer.current);
+    bufferTimer.current = setTimeout(() => {
+      setBuffer('');
+      command({ type: 'selectChannelNumber', channelNumber: Number(next) });
+    }, 1400);
+  };
+  const pressBack = () => {
+    if (buffer) {
+      const next = buffer.slice(0, -1);
+      setBuffer(next);
+      clearTimeout(bufferTimer.current);
+      if (next) {
+        bufferTimer.current = setTimeout(() => {
+          setBuffer('');
+          command({ type: 'selectChannelNumber', channelNumber: Number(next) });
+        }, 1400);
+      }
+    } else command({ type: 'previousChannel' });
+  };
+
+  /* Voice + typed commands */
+  const runVoiceCommand = useCallback((raw) => {
+    const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '');
+    setHeard(raw.trim());
+    const done = (msg) => setVoiceMsg(msg);
+    const numMatch = text.match(/(?:channel|ch)\s*(\d{1,4})/) || text.match(/^(\d{1,4})$/);
+    const qualityMatch = text.match(/quality\s*(auto|360|480|720|1080)/) || text.match(/^(360|480|720|1080)p?$/);
+    if (/channel up|next channel/.test(text)) { command({ type: 'channelUp' }); return done('Channel up'); }
+    if (/channel down|previous channel|last channel/.test(text) && !/back/.test(text)) { command({ type: 'channelDown' }); return done('Channel down'); }
+    if (/volume up|louder/.test(text)) { command({ type: 'volumeUp' }); return done('Volume up'); }
+    if (/volume down|quieter|softer/.test(text)) { command({ type: 'volumeDown' }); return done('Volume down'); }
+    if (/unmute/.test(text)) { if (pb?.muted) command({ type: 'toggleMute' }); return done('Unmuted'); }
+    if (/mute/.test(text)) { if (!pb?.muted) command({ type: 'toggleMute' }); return done('Muted'); }
+    if (/pause|stop/.test(text)) { if (pb?.playing) command({ type: 'togglePlay' }); return done('Paused'); }
+    if (/^(play|resume|start)/.test(text)) { if (!pb?.playing) command({ type: 'togglePlay' }); return done('Playing'); }
+    if (/guide/.test(text)) { if (!guideOn) toggleGuide(); return done('Guide open'); }
+    if (/next show/.test(text)) { command({ type: 'nextShow' }); return done('Next show'); }
+    if (/previous show|last show/.test(text)) { command({ type: 'previousShow' }); return done('Previous show'); }
+    if (/^(back|previous|go back)$/.test(text)) { command({ type: 'previousChannel' }); return done('Previous channel'); }
+    if (qualityMatch) {
+      const q = qualityMatch[1] === 'auto' ? 'auto' : qualityMatch[1];
+      command({ type: 'setQuality', quality: q });
+      return done(`Quality ${q === 'auto' ? 'Auto' : `${q}p`} (best effort)`);
+    }
+    if (numMatch) {
+      command({ type: 'selectChannelNumber', channelNumber: Number(numMatch[1]) });
+      return done(`Channel ${numMatch[1]}`);
+    }
+    const nameMatch = text.match(/(?:change to|switch to|go to|play|watch|channel)\s+(.+)/);
+    const wanted = (nameMatch ? nameMatch[1] : text).trim();
+    const found = channels.find((c) => c.name.toLowerCase() === wanted)
+      || channels.find((c) => c.name.toLowerCase().includes(wanted))
+      || channels.find((c) => wanted.includes(c.name.toLowerCase()));
+    if (found) {
+      command({ type: 'selectChannel', channelId: found.id });
+      return done(`Changed to ${chanLabel(found)}`);
+    }
+    return done(`Sorry, I didn't understand “${raw.trim()}”. Try “channel up”, “volume down”, “channel 102” or “change to <channel name>”.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channels, command, pb?.muted, pb?.playing, guideOn, tvId]);
+
+  const startListening = () => {
+    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      setVoiceMsg('Voice input is not supported in this browser (Safari support is limited) — type a command below instead.');
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = 'en-GB';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setListening(true);
+    setVoiceMsg('Listening…');
+    rec.onresult = (e) => { setListening(false); runVoiceCommand(e.results[0][0].transcript); };
+    rec.onerror = (e) => { setListening(false); setVoiceMsg(`Voice error: ${e.error}. You can type a command below.`); };
+    rec.onend = () => setListening(false);
+    try { rec.start(); } catch { setListening(false); }
+  };
+
+  /* Owner tools: lock + guest access */
+  useEffect(() => {
+    if (isOwner && tvId) {
+      api(`/api/tvs/${tvId}/guests`).then((d) => setGuests(d.guests || [])).catch(() => {});
+    }
+  }, [isOwner, tvId, createdGuest]);
+
+  if (!user && !guestToken) {
+    const claimGuest = async (e) => {
+      e.preventDefault(); setError('');
+      try {
+        const d = await api('/api/guest/claim', { method: 'POST', body: guestForm, token: '' });
+        setGuestToken(d.token);
+        localStorage.setItem('stb_guest_tv', d.tv.id);
+        localStorage.setItem('stb_guest_name', guestForm.name || '');
+        setGuestName(guestForm.name || '');
+        setGuestTokenState(d.token);
+        setTvId(d.tv.id);
+        setChannels(d.channels || []);
+        resetSocket();
+        setNotice('Guest remote connected.');
+      } catch (err) { setError(err.message); }
+    };
     return (
       <main className="page narrow center">
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.remote} size={26} /></span>
           <h1>Your remote is waiting</h1>
-          <p className="muted">Login on this phone to control your TV.</p>
-          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          <div className="tabs" role="tablist" aria-label="Remote access">
+            <button role="tab" aria-selected={authTab === 'login'} className={authTab === 'login' ? 'on' : ''}
+              onClick={() => setAuthTab('login')}>Login</button>
+            <button role="tab" aria-selected={authTab === 'guest'} className={authTab === 'guest' ? 'on' : ''}
+              onClick={() => setAuthTab('guest')}>Guest remote</button>
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          {authTab === 'login' ? <>
+            <p className="muted">
+              Login on this phone to control your TV.
+              {pairingCode && <> Your TV code <strong>{pairingCode}</strong> is saved — it will pair automatically after login.</>}
+            </p>
+            <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          </> : (
+            <form className="form" onSubmit={claimGuest}>
+              <p className="muted">Got a guest code and PIN from the TV owner? Use the remote without an account.</p>
+              <label>Guest code<input required placeholder="Guest code" value={guestForm.guestCode}
+                onChange={(e) => setGuestForm({ ...guestForm, guestCode: e.target.value.toUpperCase() })} /></label>
+              <label>PIN<input required inputMode="numeric" placeholder="PIN" value={guestForm.pin}
+                onChange={(e) => setGuestForm({ ...guestForm, pin: e.target.value })} /></label>
+              <label>Your name<input placeholder="e.g. Sam" value={guestForm.name}
+                onChange={(e) => setGuestForm({ ...guestForm, name: e.target.value })} /></label>
+              <button className="btn btn-primary btn-lg full">Connect guest remote</button>
+            </form>
+          )}
         </div>
       </main>
     );
   }
 
-  const command = (cmd) => {
-    setError('');
-    navigator.vibrate?.(12);
-    if (!tvId) { setError('Pair a TV first — enter the code shown on the TV screen.'); return; }
-    getSocket().emit('remote:command', { tvId, command: cmd }, (ack) => {
-      if (ack && !ack.ok) setError(ack.error);
-    });
+  const exitGuest = () => {
+    setGuestToken('');
+    localStorage.removeItem('stb_guest_tv');
+    localStorage.removeItem('stb_guest_name');
+    setGuestTokenState('');
+    setChannels([]); setNow(null); setTvId('');
+    resetSocket();
   };
-  const claim = async (e) => {
-    e.preventDefault(); setError('');
-    try {
-      const d = await api('/api/tvs/claim', { method: 'POST', body: { pairingCode } });
-      setTvId(d.tv.id); setPairingCode(''); await refresh();
-    } catch (err) { setError(err.message); }
-  };
-  const pressNumber = (n) => {
-    const idx = n === 0 ? 9 : n - 1;
-    const ch = channels[idx];
-    if (ch) command({ type: 'selectChannel', channelId: ch.id });
-    else setError(`No channel ${n} yet — you have ${channels.length} channel${channels.length === 1 ? '' : 's'}.`);
-  };
-  const stepShow = (dir) => {
-    const shows = now?.shows || [];
-    if (!shows.length) return;
-    const idx = shows.findIndex((s) => s.id === now?.playback?.showId);
-    const next = shows[(idx + dir + shows.length) % shows.length];
-    command({ type: 'selectShow', showId: next.id });
-  };
-
-  const pb = now?.playback;
-  const nowShow = now?.shows?.find((s) => s.id === pb?.showId);
+  const lastActor = now?.lastActor
+    || (pb?.lastActorName ? { name: pb.lastActorName, action: pb.lastAction } : null);
 
   return (
     <main className="page remote-page">
       {error && <p className="error banner" role="alert">{error}</p>}
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      {locked && !isOwner && (
+        <p className="error banner" role="alert"><Icon d={I.lock} size={15} /> This remote is locked by the TV owner — commands may be rejected until they unlock it.</p>
+      )}
+      {isGuest && (
+        <section className="pair-panel">
+          <p className="muted" style={{ margin: 0 }}>
+            Guest remote{guestName ? ` for ${guestName}` : ''} — access expires at the time the owner set.
+          </p>
+          <button className="btn btn-glass btn-sm" onClick={exitGuest}>Exit guest mode</button>
+        </section>
+      )}
 
-      <section className="pair-panel">
-        <form onSubmit={claim} className="row">
-          <input aria-label="TV pairing code" placeholder="TV pairing code (shown on TV)" value={pairingCode}
-            onChange={(e) => setPairingCode(e.target.value.toUpperCase())} />
-          <button className="btn btn-primary">Pair TV</button>
-        </form>
-        {tvs.length > 0 && (
-          <select aria-label="Choose TV" value={tvId} onChange={(e) => setTvId(e.target.value)}>
-            {tvs.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.pairingCode})</option>)}
-          </select>
-        )}
-      </section>
+      {user && (
+        <section className="pair-panel">
+          <form onSubmit={(e) => { e.preventDefault(); setError(''); claimPair(pairingCode).catch((err) => setError(err.message)); }} className="row">
+            <input aria-label="TV pairing code" placeholder="TV pairing code (shown on TV)" value={pairingCode}
+              onChange={(e) => setPairingCode(e.target.value.toUpperCase())} />
+            <button className="btn btn-primary">Pair TV</button>
+          </form>
+          {tvs.length > 0 && (
+            <select aria-label="Choose TV" value={tvId} onChange={(e) => setTvId(e.target.value)}>
+              {tvs.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.pairingCode})</option>)}
+            </select>
+          )}
+          {isOwner && tvId && (
+            <div className="owner-tools">
+              <div className="row owner-row">
+                <span className="guide-name">
+                  <span><Icon d={locked ? I.lock : I.unlock} size={15} /> Remote lock</span>
+                  <small>{locked ? 'Only you can control this TV right now.' : 'Anyone paired or with guest access can control this TV.'}</small>
+                </span>
+                <button className="btn btn-glass btn-sm" onClick={async () => {
+                  try {
+                    const d = await api(`/api/tvs/${tvId}/lock`, { method: 'POST', body: { locked: !locked } });
+                    setNow((n) => (n ? { ...n, tv: d.tv } : n));
+                    setNotice(d.tv.remoteLocked ? 'Remote locked — only you can control this TV.' : 'Remote unlocked.');
+                  } catch (err) { setError(err.message); }
+                }}>{locked ? 'Unlock remote' : 'Lock remote'}</button>
+              </div>
+              <form className="form inset" onSubmit={async (e) => {
+                e.preventDefault(); setError('');
+                try {
+                  const d = await api(`/api/tvs/${tvId}/guest`, {
+                    method: 'POST',
+                    body: { pin: guestCreate.pin, hours: Number(guestCreate.hours), name: guestCreate.name },
+                  });
+                  setCreatedGuest({ ...d.guest, pin: d.pin ?? guestCreate.pin });
+                  setGuestCreate({ pin: '', hours: 4, name: '' });
+                } catch (err) { setError(err.message); }
+              }}>
+                <h3>Guest access</h3>
+                <p className="muted small">Create a temporary guest code so a visitor can use this TV's remote without an account.</p>
+                <div className="form-grid">
+                  <label>PIN<input required inputMode="numeric" placeholder="e.g. 1234" value={guestCreate.pin}
+                    onChange={(e) => setGuestCreate({ ...guestCreate, pin: e.target.value })} /></label>
+                  <label>Valid for
+                    <select value={guestCreate.hours} onChange={(e) => setGuestCreate({ ...guestCreate, hours: e.target.value })}>
+                      <option value={1}>1 hour</option>
+                      <option value={4}>4 hours</option>
+                      <option value={12}>12 hours</option>
+                      <option value={24}>24 hours</option>
+                      <option value={72}>3 days</option>
+                    </select>
+                  </label>
+                  <label>Guest name<input placeholder="e.g. Sam" value={guestCreate.name}
+                    onChange={(e) => setGuestCreate({ ...guestCreate, name: e.target.value })} /></label>
+                </div>
+                <button className="btn btn-glass full">Create guest access</button>
+                {createdGuest && (
+                  <p className="notice guest-created" role="status">
+                    Share this with your guest — code <strong className="code-inline">{createdGuest.guestCode}</strong>,
+                    PIN <strong className="code-inline">{createdGuest.pin}</strong>
+                    {createdGuest.expiresAt && <>, expires {new Date(createdGuest.expiresAt).toLocaleString('en-GB')}</>}.
+                    They open Remote → Guest remote and enter both.
+                  </p>
+                )}
+              </form>
+              {guests.length > 0 && (
+                <div className="show-list">
+                  {guests.map((g) => (
+                    <div key={g.id} className="show-row">
+                      <span className="guide-name">{g.name || 'Guest'} · <span className="code-inline">{g.guestCode}</span>
+                        <small>{g.expiresAt ? `expires ${new Date(g.expiresAt).toLocaleString('en-GB')}` : ''}</small>
+                      </span>
+                      <button className="btn btn-danger-ghost btn-sm" onClick={async () => {
+                        await api(`/api/tvs/${tvId}/guests/${g.id}`, { method: 'DELETE' }).catch((err) => setError(err.message));
+                        setGuests((gs) => gs.filter((x) => x.id !== g.id));
+                      }}>Revoke</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* -------- the remote -------- */}
       <div className="remote-body" role="group" aria-label="TV remote">
         <div className="remote-display">
           <span className="remote-display-dot" />
+          {now?.channel && <Logo channel={now.channel} size={34} />}
           <div>
-            <strong>{now?.channel?.name || 'No channel selected'}</strong>
-            <span>{nowShow?.title || 'Pick a channel from the guide'}</span>
+            <strong>{buffer ? `CH ${buffer}…` : now?.channel ? chanLabel(now.channel) : 'No channel selected'}</strong>
+            <span>{buffer ? 'Back deletes a digit' : nowShow?.title || 'Pick a channel from the guide'}</span>
+            {lastActor && <span className="remote-last">Last: {lastActor.name} {lastActor.action}</span>}
           </div>
           <div className="remote-display-meta">
-            <span>{pb?.playing ? '▶' : '❚❚'}</span>
+            <span>{pb?.playing ? 'Playing' : 'Paused'}</span>
             <span>{pb?.muted ? 'Muted' : `Vol ${pb?.volume ?? 50}`}</span>
+            <span>{pb?.quality && pb.quality !== 'auto' ? `${pb.quality}p` : 'Auto'}</span>
           </div>
         </div>
 
@@ -499,14 +1406,14 @@ function Remote({ user }) {
             <Icon d={I.power} size={20} /><small>MUTE</small>
           </button>
           <span className="remote-brand">SETUPBOX</span>
-          <button className="rbtn" onClick={() => navigate('/admin')} aria-label="Channel studio">
-            <Icon d={I.sliders} size={20} /><small>STUDIO</small>
+          <button className="rbtn" onClick={() => navigate(user ? '/admin' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
+            <Icon d={user ? I.sliders : I.store} size={20} /><small>{user ? 'STUDIO' : 'STORE'}</small>
           </button>
         </div>
 
         <div className="remote-row">
           <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
-          <button className="rbtn" onClick={() => setGuideOn(!guideOn)} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
+          <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
           <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
         </div>
 
@@ -536,39 +1443,68 @@ function Remote({ user }) {
         </div>
 
         <div className="remote-row">
-          <button className="rbtn" onClick={() => stepShow(-1)} aria-label="Previous show"><Icon d={I.prev} size={19} /><small>SHOW</small></button>
+          <button className="rbtn" onClick={() => command({ type: 'previousShow' })} aria-label="Previous show"><Icon d={I.prev} size={19} /><small>SHOW</small></button>
           <button className="rbtn rbtn-wide" onClick={() => command({ type: 'togglePlay' })}>
             {pb?.playing ? <Icon d={I.pause} size={19} /> : <Icon d={I.play} size={19} />}
             <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
           </button>
-          <button className="rbtn" onClick={() => stepShow(1)} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
+          <button className="rbtn" onClick={() => command({ type: 'nextShow' })} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
         </div>
+
+        <div className="quality-ctl" role="group" aria-label="Video quality">
+          {['auto', '360', '480', '720', '1080'].map((q) => (
+            <button key={q} className={(pb?.quality || 'auto') === q ? 'on' : ''}
+              aria-pressed={(pb?.quality || 'auto') === q}
+              title="Quality is best-effort — the player may adapt to your connection"
+              onClick={() => command({ type: 'setQuality', quality: q })}>
+              {q === 'auto' ? 'Auto' : `${q}p`}
+            </button>
+          ))}
+        </div>
+        <p className="quality-note">Quality is best-effort — the player may adapt to your connection.</p>
 
         <div className="numpad" aria-label="Channel number pad">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
-            <button key={n} onClick={() => pressNumber(n)} aria-label={`Channel ${n}`}>{n}</button>
+            <button key={n} onClick={() => pressDigit(n)} aria-label={`Digit ${n}`}>{n}</button>
           ))}
           <button onClick={() => command({ type: 'toggleMute' })} aria-label="Mute"><Icon d={pb?.muted ? I.mute : I.vol} size={18} /></button>
-          <button onClick={() => pressNumber(0)} aria-label="Channel 10">0</button>
-          <button onClick={() => command({ type: 'previousChannel' })} aria-label="Previous channel"><Icon d={I.back} size={18} /></button>
+          <button onClick={() => pressDigit(0)} aria-label="Digit 0">0</button>
+          <button onClick={pressBack} aria-label={buffer ? 'Delete last digit' : 'Previous channel'}><Icon d={I.back} size={18} /></button>
         </div>
+        <p className="quality-note">Type a channel number, e.g. 102 — it jumps after a short pause.</p>
+
+        <div className="voice-ctl">
+          <button className={`rbtn voice-btn ${listening ? 'listening' : ''}`} onClick={startListening}
+            aria-label="Voice command">
+            <Icon d={I.mic} size={20} /><small>{listening ? 'LISTENING' : 'VOICE'}</small>
+          </button>
+          <form className="voice-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { runVoiceCommand(typed); setTyped(''); } }}>
+            <input aria-label="Type a command" placeholder='Try "channel 102" or "volume up"'
+              value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <button className="btn btn-glass btn-sm">Go</button>
+          </form>
+        </div>
+        {(heard || voiceMsg) && (
+          <p className="voice-msg" role="status">
+            {heard && <span>Heard: “{heard}” — </span>}{voiceMsg}
+          </p>
+        )}
       </div>
 
-      {/* -------- channel guide -------- */}
+      {/* -------- EPG guide panel -------- */}
       {guideOn && (
         <section className="guide">
-          <h2>Channel guide</h2>
-          {channels.length === 0 && <p className="muted">No channels yet — create one in <Link to="/admin">Studio</Link>.</p>}
-          <div className="guide-list">
-            {channels.map((c, i) => (
-              <button key={c.id} className={`guide-item ${pb?.channelId === c.id ? 'active' : ''}`}
-                onClick={() => command({ type: 'selectChannel', channelId: c.id })}>
-                <span className="guide-num">{i + 1}</span>
-                <span className="guide-name">{c.name}<small>{c.description || c.myRole}</small></span>
-                {pb?.channelId === c.id && <span className="live-pill">ON AIR</span>}
-              </button>
-            ))}
+          <div className="guide-panel-head">
+            <h2>TV guide</h2>
+            {user && <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />}
           </div>
+          <EpgRows
+            channels={user ? (epg.length ? epg : channels) : guestEpg}
+            activeChannelId={pb?.channelId}
+            minutes={minutes}
+            onSelect={(c) => command({ type: 'selectChannel', channelId: c.id })}
+            onRemind={user ? (s, c) => createReminder(s, c, minutes, setNotice, setError) : undefined}
+          />
           {now?.shows?.length > 0 && <>
             <h3>Shows on {now.channel?.name}</h3>
             <div className="guide-list">
@@ -576,7 +1512,11 @@ function Remote({ user }) {
                 <button key={s.id} className={`guide-item ${pb?.showId === s.id ? 'active' : ''}`}
                   onClick={() => command({ type: 'selectShow', showId: s.id })}>
                   <span className="guide-num"><Icon d={I.play} size={14} /></span>
-                  <span className="guide-name">{s.title}</span>
+                  <span className="guide-name">{s.title}
+                    {(s.scheduleTime || s.durationSec) && (
+                      <small>{s.scheduleTime || ''}{s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}</small>
+                    )}
+                  </span>
                   {pb?.showId === s.id && <span className="live-pill">PLAYING</span>}
                 </button>
               ))}
@@ -589,17 +1529,87 @@ function Remote({ user }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Studio (admin): channels, shows, sharing                            */
+/* Studio (admin): channels, shows, scheduling, sharing, import        */
 /* ------------------------------------------------------------------ */
+const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false });
+function channelPayload(f) {
+  return {
+    name: f.name,
+    description: f.description,
+    channelNumber: f.channelNumber === '' || f.channelNumber == null ? null : Number(f.channelNumber),
+    logoUrl: f.logoUrl || null,
+    isPublic: !!f.isPublic,
+  };
+}
+
+/** Logo URL + file upload (data URL, max 200KB) with preview. */
+function LogoField({ form, setForm, setError }) {
+  const onFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 200 * 1024) {
+      setError(`Logo image is ${Math.round(file.size / 1024)}KB — please pick one under 200KB.`);
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setForm({ ...form, logoUrl: String(reader.result) });
+    reader.readAsDataURL(file);
+  };
+  return (
+    <>
+      <label>Channel logo
+        <span className="logo-field">
+          <Logo channel={{ name: form.name, logoUrl: form.logoUrl }} size={44} />
+          <input placeholder="Logo image URL (optional)" value={form.logoUrl?.startsWith('data:') ? '' : form.logoUrl || ''}
+            onChange={(e) => setForm({ ...form, logoUrl: e.target.value })} />
+        </span>
+      </label>
+      <label>…or upload a logo (max 200KB)
+        <input type="file" accept="image/*" onChange={onFile} />
+      </label>
+      {form.logoUrl?.startsWith('data:') && (
+        <button type="button" className="link" onClick={() => setForm({ ...form, logoUrl: '' })}>Remove uploaded logo</button>
+      )}
+    </>
+  );
+}
+
+function ChannelFields({ form, setForm, setError, idPrefix }) {
+  return (
+    <>
+      <label>Channel name<input placeholder="e.g. Morning Shows" required value={form.name}
+        onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+      <label>Description<input placeholder="Optional" value={form.description}
+        onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+      <label>Channel number
+        <input type="number" min="1" max="9999" placeholder="e.g. 102 — type it on the remote to jump here"
+          value={form.channelNumber ?? ''} onChange={(e) => setForm({ ...form, channelNumber: e.target.value })} />
+      </label>
+      <LogoField form={form} setForm={setForm} setError={setError} />
+      <label className="toggle-row">
+        <input type="checkbox" checked={!!form.isPublic}
+          onChange={(e) => setForm({ ...form, isPublic: e.target.checked })} />
+        <span>Public channel
+          <small>Listed in the Channel Store so anyone can add a copy to their line-up. Private channels are only visible to members and people with the share code.</small>
+        </span>
+      </label>
+    </>
+  );
+}
+
 function Admin({ user }) {
   const [channels, setChannels] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [channelForm, setChannelForm] = useState({ name: '', description: '' });
-  const [editForm, setEditForm] = useState({ name: '', description: '' });
-  const [showForm, setShowForm] = useState({ title: '', youtubeUrl: '' });
+  const [channelForm, setChannelForm] = useState(emptyChannelForm());
+  const [editForm, setEditForm] = useState(emptyChannelForm());
+  const [showForm, setShowForm] = useState({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '' });
+  const [editingShow, setEditingShow] = useState(null);
+  const [editShowForm, setEditShowForm] = useState({ title: '', scheduleTime: '', durationMin: '' });
   const [joinCode, setJoinCode] = useState('');
   const [search, setSearch] = useState('');
   const [results, setResults] = useState([]);
+  const [importForm, setImportForm] = useState({ playlistUrl: '', name: '', target: 'new' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [params] = useSearchParams();
@@ -610,7 +1620,13 @@ function Admin({ user }) {
   const loadChannel = useCallback(async (id) => {
     const d = await api(`/api/channels/${id}`);
     setSelected(d);
-    setEditForm({ name: d.channel.name, description: d.channel.description || '' });
+    setEditForm({
+      name: d.channel.name,
+      description: d.channel.description || '',
+      channelNumber: d.channel.channelNumber ?? '',
+      logoUrl: d.channel.logoUrl || '',
+      isPublic: !!d.channel.isPublic,
+    });
   }, []);
 
   useEffect(() => {
@@ -648,6 +1664,12 @@ function Admin({ user }) {
   };
   const myRole = channels.find((c) => c.id === selected?.channel?.id)?.myRole;
   const canEdit = ['owner', 'editor'].includes(myRole);
+  const showPayload = (f) => ({
+    title: f.title,
+    ...(f.youtubeUrl !== undefined ? { youtubeUrl: f.youtubeUrl } : {}),
+    scheduleTime: f.scheduleTime || null,
+    durationSec: f.durationMin === '' || f.durationMin == null ? null : Math.round(Number(f.durationMin) * 60),
+  });
 
   return (
     <main className="page">
@@ -669,8 +1691,11 @@ function Admin({ user }) {
             {channels.map((c, i) => (
               <div key={c.id} className={`channel-row ${selected?.channel?.id === c.id ? 'active' : ''}`}>
                 <button className="channel-main" onClick={() => loadChannel(c.id)}>
-                  <span className="guide-num">{i + 1}</span>
-                  <span className="guide-name">{c.name}<small>{c.description || 'No description'} · {c.myRole}</small></span>
+                  <span className="epg-num">{c.channelNumber ?? i + 1}</span>
+                  <Logo channel={c} size={38} />
+                  <span className="guide-name">{c.name}
+                    <small>{c.description || 'No description'} · {c.myRole}{c.isPublic ? ' · public' : ''}</small>
+                  </span>
                 </button>
                 {c.myRole === 'owner' && (
                   <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
@@ -684,14 +1709,38 @@ function Admin({ user }) {
           </div>
 
           <form className="form inset" onSubmit={act(async () => {
-            const d = await api('/api/channels', { method: 'POST', body: channelForm });
-            setChannelForm({ name: '', description: '' }); await loadChannels(); await loadChannel(d.channel.id);
+            const d = await api('/api/channels', { method: 'POST', body: channelPayload(channelForm) });
+            setChannelForm(emptyChannelForm()); await loadChannels(); await loadChannel(d.channel.id);
             setNotice(`Channel "${d.channel.name}" created. Add shows on the right.`);
           })}>
             <h3>New channel</h3>
-            <label>Channel name<input placeholder="e.g. Morning Shows" required value={channelForm.name} onChange={(e) => setChannelForm({ ...channelForm, name: e.target.value })} /></label>
-            <label>Description<input placeholder="Optional" value={channelForm.description} onChange={(e) => setChannelForm({ ...channelForm, description: e.target.value })} /></label>
+            <ChannelFields form={channelForm} setForm={setChannelForm} setError={setError} idPrefix="new" />
             <button className="btn btn-primary full">Create channel</button>
+          </form>
+
+          <form className="form inset" onSubmit={act(async () => {
+            const body = { playlistUrl: importForm.playlistUrl };
+            if (importForm.name.trim()) body.name = importForm.name.trim();
+            if (importForm.target === 'selected' && selected?.channel?.id) body.channelId = selected.channel.id;
+            const d = await api('/api/channels/import-playlist', { method: 'POST', body });
+            setImportForm({ playlistUrl: '', name: '', target: 'new' });
+            await loadChannels();
+            if (d.channel?.id) await loadChannel(d.channel.id);
+            setNotice(`Imported ${d.added ?? 0} shows into “${d.channel?.name || 'channel'}”.`);
+          })}>
+            <h3>Import a YouTube playlist</h3>
+            <label>Playlist URL<input required placeholder="https://www.youtube.com/playlist?list=…"
+              value={importForm.playlistUrl} onChange={(e) => setImportForm({ ...importForm, playlistUrl: e.target.value })} /></label>
+            <label>Channel name (optional)<input placeholder="Defaults to the playlist title"
+              value={importForm.name} onChange={(e) => setImportForm({ ...importForm, name: e.target.value })} /></label>
+            <label>Add shows to
+              <select value={importForm.target} onChange={(e) => setImportForm({ ...importForm, target: e.target.value })}>
+                <option value="new">A new channel</option>
+                <option value="selected" disabled={!selected}>Selected channel{selected ? ` (${selected.channel.name})` : ' — pick one first'}</option>
+              </select>
+            </label>
+            <button className="btn btn-glass full">Import playlist</button>
+            <p className="muted small">Playlist import needs YOUTUBE_API_KEY set on the server — if it is missing you will see a message saying so.</p>
           </form>
 
           <form className="form inset" onSubmit={act(async () => {
@@ -710,14 +1759,14 @@ function Admin({ user }) {
             <div className="empty-state">
               <span className="card-icon"><Icon d={I.tv} size={26} /></span>
               <h2>Pick a channel</h2>
-              <p className="muted">Choose a channel on the left to add shows, share it, and manage who can watch or edit.</p>
+              <p className="muted">Choose a channel on the left to add shows, schedule them, share the channel, and manage who can watch or edit.</p>
             </div>
           ) : <>
             <div className="channel-head">
-              <span className="channel-avatar">{selected.channel.name.slice(0, 1).toUpperCase()}</span>
+              <Logo channel={selected.channel} size={58} />
               <div>
-                <h2>{selected.channel.name}</h2>
-                <p className="muted">{selected.channel.description || 'No description'} · your role: {myRole || 'viewer'}</p>
+                <h2>{chanLabel(selected.channel)}</h2>
+                <p className="muted">{selected.channel.description || 'No description'} · your role: {myRole || 'viewer'}{selected.channel.isPublic ? ' · public in Store' : ''}</p>
               </div>
             </div>
 
@@ -743,28 +1792,61 @@ function Admin({ user }) {
 
             {canEdit && (
               <form className="form inset" onSubmit={act(async () => {
-                await api(`/api/channels/${selected.channel.id}`, { method: 'PATCH', body: editForm });
+                await api(`/api/channels/${selected.channel.id}`, { method: 'PATCH', body: channelPayload(editForm) });
                 await loadChannels(); await loadChannel(selected.channel.id); setNotice('Channel updated.');
               })}>
                 <h3>Edit channel</h3>
-                <label>Name<input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} /></label>
-                <label>Description<input value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} /></label>
+                <ChannelFields form={editForm} setForm={setEditForm} setError={setError} idPrefix="edit" />
                 <button className="btn btn-glass">Save changes</button>
               </form>
             )}
 
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
+            <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
             <div className="show-list">
               {selected.shows.map((s, i) => (
-                <div key={s.id} className="show-row">
-                  <span className="guide-num">{i + 1}</span>
-                  <span className="guide-name">{s.title}</span>
-                  {canEdit && (
-                    <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
-                      await api(`/api/shows/${s.id}`, { method: 'DELETE' });
+                <div key={s.id} className="show-block">
+                  <div className="show-row">
+                    <span className="guide-num">{i + 1}</span>
+                    <span className="guide-name">{s.title}
+                      <small>
+                        {s.scheduleTime ? `Daily at ${s.scheduleTime}` : 'No set time'}
+                        {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}
+                      </small>
+                    </span>
+                    {canEdit && <>
+                      <button className="btn btn-glass btn-sm" onClick={() => {
+                        setEditingShow(editingShow === s.id ? null : s.id);
+                        setEditShowForm({
+                          title: s.title,
+                          scheduleTime: s.scheduleTime || '',
+                          durationMin: s.durationSec ? Math.round(s.durationSec / 60) : '',
+                        });
+                      }}>{editingShow === s.id ? 'Close' : 'Edit'}</button>
+                      <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
+                        await api(`/api/shows/${s.id}`, { method: 'DELETE' });
+                        await loadChannel(selected.channel.id);
+                      })}>Delete</button>
+                    </>}
+                  </div>
+                  {canEdit && editingShow === s.id && (
+                    <form className="form inset show-edit" onSubmit={act(async () => {
+                      await api(`/api/shows/${s.id}`, { method: 'PATCH', body: showPayload(editShowForm) });
+                      setEditingShow(null);
                       await loadChannel(selected.channel.id);
-                    })}>Delete</button>
+                      setNotice('Show updated.');
+                    })}>
+                      <label>Show title<input value={editShowForm.title}
+                        onChange={(e) => setEditShowForm({ ...editShowForm, title: e.target.value })} /></label>
+                      <div className="form-grid">
+                        <label>Daily start time<input type="time" value={editShowForm.scheduleTime}
+                          onChange={(e) => setEditShowForm({ ...editShowForm, scheduleTime: e.target.value })} /></label>
+                        <label>Duration (minutes)<input type="number" min="1" placeholder="e.g. 30" value={editShowForm.durationMin}
+                          onChange={(e) => setEditShowForm({ ...editShowForm, durationMin: e.target.value })} /></label>
+                      </div>
+                      <button className="btn btn-primary btn-sm">Save show</button>
+                    </form>
                   )}
                 </div>
               ))}
@@ -772,13 +1854,20 @@ function Admin({ user }) {
 
             {canEdit && <>
               <form className="form inset" onSubmit={act(async () => {
-                await api(`/api/channels/${selected.channel.id}/shows`, { method: 'POST', body: showForm });
-                setShowForm({ title: '', youtubeUrl: '' }); await loadChannel(selected.channel.id);
+                await api(`/api/channels/${selected.channel.id}/shows`, { method: 'POST', body: showPayload(showForm) });
+                setShowForm({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '' });
+                await loadChannel(selected.channel.id);
                 setNotice('Show added to the channel.');
               })}>
                 <h3>Add a show</h3>
                 <label>Show title<input placeholder="e.g. Evening bhajans" value={showForm.title} onChange={(e) => setShowForm({ ...showForm, title: e.target.value })} /></label>
                 <label>Video link<input placeholder="Paste a YouTube URL or video id" required value={showForm.youtubeUrl} onChange={(e) => setShowForm({ ...showForm, youtubeUrl: e.target.value })} /></label>
+                <div className="form-grid">
+                  <label>Daily start time (optional)<input type="time" value={showForm.scheduleTime}
+                    onChange={(e) => setShowForm({ ...showForm, scheduleTime: e.target.value })} /></label>
+                  <label>Duration minutes (optional)<input type="number" min="1" placeholder="e.g. 30" value={showForm.durationMin}
+                    onChange={(e) => setShowForm({ ...showForm, durationMin: e.target.value })} /></label>
+                </div>
                 <button className="btn btn-primary full">Add show</button>
               </form>
 
@@ -836,14 +1925,50 @@ function Admin({ user }) {
 
 export default function App() {
   const [user, setUser] = useUser();
+  const [theme, setTheme] = useState(loadTheme);
+  const [installPrompt, setInstallPrompt] = useState(null);
+
+  useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
+  /* Account theme wins on login / session restore */
+  useEffect(() => {
+    if (user?.theme && ACCENTS.includes(user.theme.accent)) {
+      const t = { mode: user.theme.mode === 'light' ? 'light' : 'dark', accent: user.theme.accent };
+      setTheme(t); applyTheme(t);
+    }
+  }, [user?.id]); // eslint-disable-line
+
+  useEffect(() => {
+    const onPrompt = (e) => { e.preventDefault(); setInstallPrompt(e); };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+  const onInstall = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    setInstallPrompt(null);
+  };
+
+  const onTheme = (t) => {
+    setTheme(t); applyTheme(t);
+    if (user) {
+      api('/api/auth/theme', { method: 'PATCH', body: t })
+        .then((d) => { if (d.user) setUser(d.user); })
+        .catch(() => {});
+    }
+  };
+
   return (
     <>
-      <Nav user={user} setUser={setUser} />
+      <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
+        installPrompt={installPrompt} onInstall={onInstall} />
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
         <Route path="/tv" element={<Tv />} />
         <Route path="/remote" element={<Remote user={user} />} />
+        <Route path="/guide" element={<Guide user={user} />} />
+        <Route path="/store" element={<Store user={user} />} />
         <Route path="/admin" element={<Admin user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>

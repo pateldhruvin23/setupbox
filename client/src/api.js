@@ -7,13 +7,20 @@ export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export const getToken = () => localStorage.getItem('stb_token') || '';
 export const setToken = (t) => (t ? localStorage.setItem('stb_token', t) : localStorage.removeItem('stb_token'));
+export const getGuestToken = () => localStorage.getItem('stb_guest_token') || '';
+export const setGuestToken = (t) => (t ? localStorage.setItem('stb_guest_token', t) : localStorage.removeItem('stb_guest_token'));
+
+/** User token wins; otherwise fall back to a guest-remote token. */
+export const activeToken = () => getToken() || getGuestToken();
 
 export async function api(path, options = {}) {
+  const token = options.token ?? activeToken();
+  const { token: _omit, ...rest } = options;
   const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
+    ...rest,
     headers: {
       'Content-Type': 'application/json',
-      ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -23,11 +30,28 @@ export async function api(path, options = {}) {
   return data;
 }
 
-/** One shared socket; reconnects with the current login token. */
+/** One shared socket. If the active token changes (login, logout,
+    guest claim/exit) the old socket is dropped and recreated so the
+    server always sees the right identity. */
 let socket;
+let socketToken = null;
 export function getSocket() {
-  if (!socket) socket = io(API_BASE || '/', { auth: { token: getToken() } });
-  socket.auth = { token: getToken() };
+  const token = activeToken();
+  if (socket && socketToken !== token) {
+    socket.disconnect();
+    socket = null;
+  }
+  if (!socket) {
+    socket = io(API_BASE || '/', { auth: { token } });
+    socketToken = token;
+  }
   if (!socket.connected) socket.connect();
   return socket;
+}
+
+export function resetSocket() {
+  if (socket) socket.disconnect();
+  socket = null;
+  socketToken = null;
+  return getSocket();
 }

@@ -14,8 +14,10 @@ and feels like the real thing.
 | Screen | Address | What it does |
 |---|---|---|
 | TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or go back to the previous channel. No play/pause, no seeking, no video-site buttons. |
-| Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, number pad (1–9, 0 = channel 10). Everything is controlled from here. |
+| Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, multi-digit number pad (type 102 for channel 102). Everything is controlled from here. |
 | Studio | `/admin` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
+| EPG guide | `/guide` | TV-guide grid: what's on now/next on every channel, with progress bars and reminder bells. |
+| Channel store | `/store` | Browse public channels other people made and add a copy to your account. |
 
 Multiple phones logged into the same account — or different people you give
 access to — can control the same TV at the same time. Edits to a shared
@@ -23,6 +25,53 @@ channel appear live on everyone else's screen.
 
 **TV keys:** ↑/↓ channel · ←/→ volume · Backspace / Esc / B previous channel.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
+
+## Advanced features (v3)
+
+- **EPG programme guide** — `/guide` and the remote's GUIDE button show
+  now/next/upcoming for every channel with times and a progress bar.
+  Tap a row on the phone to switch the TV. The TV can show a
+  display-only guide overlay when opened from the phone.
+- **Scheduled shows** — in Studio, give a show a start time and duration.
+  Schedules repeat **daily**: the channel runs like real TV, the right
+  show is on when you tune in (mid-show, like broadcast), and the TV
+  auto-switches when the next scheduled show starts. Shows without a
+  time rotate by duration (30 min default).
+- **Channel logos & numbers** — every channel gets a number (101, 102…)
+  and a logo (image URL or upload, max 200KB). Type the number on the
+  remote keypad to jump straight there.
+- **Screensaver** — idle/paused TV shows a clock, date, live weather
+  (Open-Meteo, no key needed) and rotating photos, with the pairing
+  code and QR still visible. Delay selectable on the TV idle screen.
+- **Picture quality** — Auto / 360 / 480 / 720 / 1080 from the phone
+  remote. Best-effort: the video player may still adapt quality to
+  your connection.
+- **Voice control** — mic button on the remote ("channel up",
+  "change to Music", "channel 102", "volume up", "pause"…). Needs a
+  browser with speech recognition (Chrome/Android best; Safari support
+  is limited) — a typed command box is always available as fallback.
+- **QR pairing** — scan the QR on the TV with your phone camera; the
+  remote opens and pairs automatically after login. Typed code still works.
+- **Guest mode + remote lock** — owner creates guest access with a code
+  + PIN that expires (1/6/24 hours) and can be revoked; guests control
+  the TV without an account. Owner can also lock the remote so only
+  their own phones work.
+- **Who's controlling** — the TV briefly shows who did what
+  ("Dhruvin changed channel to Music").
+- **YouTube playlist import** — Studio → paste a playlist link and it
+  becomes a channel (up to 100 videos, with durations).
+  **Needs `YOUTUBE_API_KEY`** on the backend (same key as search).
+- **Auto-next show** — when a show ends, the next show in the channel
+  starts automatically.
+- **Channel store** — mark a channel public in Studio and it appears
+  in `/store` for anyone to browse and add (they get their own copy).
+- **Installable app (PWA)** — "Install app" button / Add to Home
+  Screen on phone; opens full-screen like a real app.
+- **Themes** — dark/light mode + 5 accent colours, saved to your account.
+- **Show reminders** — bell on any upcoming show in the guide; you get
+  an in-app + browser notification before it starts. Notifications fire
+  while the app/browser is open (true background push would need a
+  push service — not included).
 
 ---
 
@@ -64,9 +113,9 @@ connections for Node, click **Allow**.
 
 1. Create a free project at https://neon.tech and copy its connection string.
 2. In Neon's **SQL Editor**, run **`neon-database.sql`** (in this folder).
-   It creates all 7 tables and is safe to run more than once.
+   It creates all tables and is safe to run more than once.
 3. Optional: run **`neon-seed-demo.sql`** too, so the demo login
-   (`demo@example.com` / `demo1234`) and one demo channel exist in Neon.
+   (`demo@example.com` / `demo1234`) and demo channels exist in Neon.
    Delete the demo user before going public.
 4. Put the connection string in `server/.env`:
 
@@ -75,9 +124,10 @@ connections for Node, click **Allow**.
    ```
 
 > **Already have the old database?** You don't need to run anything.
-> The new `muted` and `previous_channel_id` columns are added
-> automatically by the server on boot (auto-migration).
-> `neon-update.sql` is included only if you prefer to run them yourself.
+> All new v3 columns/tables (channel numbers/logos, schedules, guest
+> sessions, reminders, themes, quality…) are added automatically by
+> the server on boot (auto-migration). `neon-update.sql` is included
+> only if you prefer to run them yourself.
 
 ---
 
@@ -85,12 +135,12 @@ connections for Node, click **Allow**.
 
 Your repo: https://github.com/pateldhruvin23/setupbox
 
-Copy the new files over your old project folder, then:
+Copy the new files over your old project folder (keep your `server/.env`), then:
 
 ```bash
 cd set-top-box
 git add .
-git commit -m "Redesign: real remote, locked TV player, new theme"
+git commit -m "v3: EPG, schedules, voice, QR pairing, guest mode, store, PWA, themes"
 git push
 ```
 
@@ -125,7 +175,7 @@ git push -u origin main
    |---|---|
    | `DATABASE_URL` | Your Neon connection string |
    | `JWT_SECRET` | Any long random string |
-   | `YOUTUBE_API_KEY` | Your YouTube API key (optional — search only; pasting video links works without it) |
+   | `YOUTUBE_API_KEY` | Your YouTube API key (needed for search + playlist import; pasting video links works without it) |
    | `CLIENT_ORIGIN` | Leave blank for now — you fill it in step 6 |
 
 4. Deploy and copy your backend URL, e.g. `https://setupbox-api.onrender.com`.
@@ -192,15 +242,18 @@ set-top-box/
   render.yaml               Render Blueprint (free backend)
   .env.example              backend env template -> copy to server/.env
   client/                   React frontend (Vercel Root Directory)
-    vercel.json             SPA routing for /tv /remote /admin
+    vercel.json             SPA routing for /tv /remote /admin /guide /store
     .env.example            VITE_API_URL template
-    src/App.jsx             home, login, TV player, phone remote, studio
+    src/App.jsx             home, login, TV, remote, studio, EPG, store
+    public/                 PWA manifest, service worker, app icons
     src/styles.css          full design system
     src/api.js              API + Socket.IO client (VITE_API_URL aware)
   server/                   Express backend (Render Root Directory)
     schema.sql              database schema (auto-created on boot)
     src/index.js            API routes + Socket.IO realtime + remote logic
     src/store.js            PostgreSQL / in-memory data layer + auto-migration
+    src/schedule.js         daily schedule / EPG now-next engine
+    src/youtube.js          YouTube URL/playlist parsing helpers
 ```
 
 ## Honest notes
@@ -220,3 +273,9 @@ set-top-box/
   convenience in `server/src/index.js`) — lock that down for a public launch.
 - **Render free sleep:** see step 4. Upgrade the instance if the wake-up
   delay bothers you.
+- **Login says "Request failed (404)" on Vercel?** The frontend isn't
+  connected to the backend: deploy Render first, set `VITE_API_URL` on
+  Vercel to the Render URL, then **redeploy Vercel** (env vars only
+  apply to new deployments), and set `CLIENT_ORIGIN` on Render.
+- **Voice / quality / notifications:** see the limitations noted under
+  Advanced features above — they depend on browser/player support.
