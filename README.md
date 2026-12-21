@@ -1,0 +1,222 @@
+# SetupBox — your TV, your channels, your phone is the remote
+
+A set-top-box style website. Design your own channels and shows, open the
+player on any TV, and control it from your phone with a remote that looks
+and feels like the real thing.
+
+- **Frontend:** React (Vite) — deploy on **Vercel**
+- **Backend:** Express + Node + Socket.IO (realtime) — deploy on **Render** (free)
+- **Database:** PostgreSQL on **Neon**
+- **Video:** YouTube player + optional YouTube search API
+
+## How it works
+
+| Screen | Address | What it does |
+|---|---|---|
+| TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or go back to the previous channel. No play/pause, no seeking, no video-site buttons. |
+| Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, number pad (1–9, 0 = channel 10). Everything is controlled from here. |
+| Studio | `/admin` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
+
+Multiple phones logged into the same account — or different people you give
+access to — can control the same TV at the same time. Edits to a shared
+channel appear live on everyone else's screen.
+
+**TV keys:** ↑/↓ channel · ←/→ volume · Backspace / Esc / B previous channel.
+The on-screen TV controls and channel banner auto-hide after a few seconds.
+
+---
+
+## 1. Run it locally (demo mode, no database needed)
+
+```bash
+cd set-top-box
+npm run install:all
+cp .env.example server/.env
+npm run dev:server     # terminal 1 — backend  http://localhost:4000
+npm run dev:client     # terminal 2 — website  http://localhost:5173
+```
+
+Open http://localhost:5173 and login with the demo account:
+
+- Email: `demo@example.com`
+- Password: `demo1234`
+
+Demo mode keeps data in memory (it resets when the server restarts) until
+you connect Neon below.
+
+### Open it on your phone (same Wi-Fi, before deploying)
+
+The client already starts with `--host`, so the terminal prints a
+**Network** address like `http://192.168.1.25:5173/`. On your phone
+(same Wi-Fi as your computer) open that address with `/remote` at the end:
+
+```
+http://192.168.1.25:5173/remote
+```
+
+Use your actual Network IP. Don't type `localhost` on the phone — on the
+phone that means the phone itself. If macOS asks to allow incoming
+connections for Node, click **Allow**.
+
+---
+
+## 2. Database — Neon PostgreSQL
+
+1. Create a free project at https://neon.tech and copy its connection string.
+2. In Neon's **SQL Editor**, run **`neon-database.sql`** (in this folder).
+   It creates all 7 tables and is safe to run more than once.
+3. Optional: run **`neon-seed-demo.sql`** too, so the demo login
+   (`demo@example.com` / `demo1234`) and one demo channel exist in Neon.
+   Delete the demo user before going public.
+4. Put the connection string in `server/.env`:
+
+   ```ini
+   DATABASE_URL=postgresql://user:password@your-neon-host/neondb?sslmode=require
+   ```
+
+> **Already have the old database?** You don't need to run anything.
+> The new `muted` and `previous_channel_id` columns are added
+> automatically by the server on boot (auto-migration).
+> `neon-update.sql` is included only if you prefer to run them yourself.
+
+---
+
+## 3. Push the code to GitHub
+
+Your repo: https://github.com/pateldhruvin23/setupbox
+
+Copy the new files over your old project folder, then:
+
+```bash
+cd set-top-box
+git add .
+git commit -m "Redesign: real remote, locked TV player, new theme"
+git push
+```
+
+Your `server/.env` is in `.gitignore`, so your Neon password and YouTube
+API key are **never** uploaded. Only `.env.example` (empty placeholders) goes up.
+
+First time ever (empty repo)?
+
+```bash
+git init
+git add .
+git commit -m "Initial commit: SetupBox website"
+git branch -M main
+git remote add origin https://github.com/pateldhruvin23/setupbox.git
+git push -u origin main
+```
+
+---
+
+## 4. Deploy the backend on Render (free) — do this first
+
+1. Go to https://render.com → **New → Web Service** → connect the `setupbox` repo.
+   (Or **New → Blueprint** — this repo includes a ready `render.yaml`.)
+2. Settings:
+   - **Root Directory:** `server`
+   - **Build Command:** `npm install`
+   - **Start Command:** `npm start`
+   - **Instance type:** Free
+3. Environment variables:
+
+   | Key | Value |
+   |---|---|
+   | `DATABASE_URL` | Your Neon connection string |
+   | `JWT_SECRET` | Any long random string |
+   | `YOUTUBE_API_KEY` | Your YouTube API key (optional — search only; pasting video links works without it) |
+   | `CLIENT_ORIGIN` | Leave blank for now — you fill it in step 6 |
+
+4. Deploy and copy your backend URL, e.g. `https://setupbox-api.onrender.com`.
+   Check it works: open `https://setupbox-api.onrender.com/api/health` —
+   you should see `{"ok":true,...}`.
+
+> Render's free tier sleeps after ~15 minutes idle, so the first load
+> after a break can take up to a minute to wake up. That's normal.
+
+## 5. Deploy the frontend on Vercel
+
+1. Go to https://vercel.com → **Add New → Project** → import the `setupbox` repo.
+2. Settings:
+   - **Root Directory:** `client`
+   - **Framework Preset:** Vite (auto-detected)
+3. Environment variable:
+
+   | Key | Value |
+   |---|---|
+   | `VITE_API_URL` | Your Render backend URL from step 4, **no slash at the end** |
+
+4. Deploy and copy your frontend URL, e.g. `https://setupbox.vercel.app`.
+
+## 6. Connect them (CORS)
+
+Back in Render → your service → **Environment** → set:
+
+```
+CLIENT_ORIGIN=https://setupbox.vercel.app
+```
+
+(use your real Vercel URL). Save — Render redeploys automatically.
+Now open your Vercel URL on the TV (`/tv`) and phone (`/remote`) from
+anywhere. No same-Wi-Fi needed anymore.
+
+---
+
+## Environment variables reference
+
+**Backend** (`server/.env` locally, Render dashboard in production):
+
+```ini
+PORT=4000
+CLIENT_ORIGIN=http://localhost:5173
+DATABASE_URL=postgresql://user:password@your-neon-host/neondb?sslmode=require
+JWT_SECRET=any-long-random-string
+YOUTUBE_API_KEY=
+```
+
+**Frontend** (Vercel dashboard; leave empty locally — Vite proxies `/api`):
+
+```ini
+VITE_API_URL=https://setupbox-api.onrender.com
+```
+
+## Project structure
+
+```
+set-top-box/
+  README.md                 this file
+  neon-database.sql         run in Neon SQL Editor (creates all tables)
+  neon-seed-demo.sql        optional demo login + channel for Neon
+  neon-update.sql           optional; server auto-migrates anyway
+  render.yaml               Render Blueprint (free backend)
+  .env.example              backend env template -> copy to server/.env
+  client/                   React frontend (Vercel Root Directory)
+    vercel.json             SPA routing for /tv /remote /admin
+    .env.example            VITE_API_URL template
+    src/App.jsx             home, login, TV player, phone remote, studio
+    src/styles.css          full design system
+    src/api.js              API + Socket.IO client (VITE_API_URL aware)
+  server/                   Express backend (Render Root Directory)
+    schema.sql              database schema (auto-created on boot)
+    src/index.js            API routes + Socket.IO realtime + remote logic
+    src/store.js            PostgreSQL / in-memory data layer + auto-migration
+```
+
+## Honest notes
+
+- **Video branding:** the TV player hides the video site's controls,
+  title and buttons (controls off, click-shield overlay, our own banner
+  and controls only). The embedded player may still show minimal
+  branding briefly in some situations (for example while buffering),
+  because that is part of the embed itself. A 100% white-label player
+  with zero third-party branding would need licensed/self-hosted video
+  content instead of embeds.
+- **Sound on TV:** browsers block sound until someone interacts with the
+  page, so the TV starts muted with a "Tap for sound" pill. One tap (or
+  any TV control/key) enables sound.
+- **Before going public:** delete the demo user, and note that account
+  registration currently lets a user request the `admin` role (demo
+  convenience in `server/src/index.js`) — lock that down for a public launch.
+- **Render free sleep:** see step 4. Upgrade the instance if the wake-up
+  delay bothers you.

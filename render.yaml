@@ -1,0 +1,28 @@
+# Render Blueprint: free backend web service.
+# Render Dashboard > New > Blueprint > pick this repo, or create a
+# Web Service manually with Root Directory = server.
+services:
+  - type: web
+    name: setupbox-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Paste your Neon connection string in the Render dashboard.
+      - key: DATABASE_URL
+        sync: false
+      # Long random string.
+      - key: JWT_SECRET
+        generateValue: true
+      # Your Vercel frontend URL, e.g. https://setupbox.vercel.app
+      # (comma-separate multiple origins if needed)
+      - key: CLIENT_ORIGIN
+        sync: false
+      # Optional, server-side only.
+      - key: YOUTUBE_API_KEY
+        sync: false
