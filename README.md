@@ -27,6 +27,42 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v5.1 — email fix (Brevo HTTPS API)
+
+Verification / password-reset emails now send through the **Brevo
+transactional email HTTPS API** when `BREVO_API_KEY` + `EMAIL_FROM` are
+set. This fixes "no email arrives" on Render's free tier, which blocks
+outbound SMTP ports 25/465/587 (so Gmail SMTP settings alone can never
+send from Render free). SMTP is kept as a fallback for local/paid hosts.
+`/api/health` reports `emailProvider: "brevo" | "smtp" | "none"`.
+No database or frontend changes; no manual SQL.
+
+### Email setup (Brevo free + Render)
+
+1. Create a free account at [brevo.com](https://www.brevo.com).
+2. In Brevo, verify your sender email: **Settings → Senders, Domains &
+   Dedicated IPs → Senders → Add a sender**, enter your name + Gmail
+   address, then click the confirmation link Brevo emails you. (Single
+   sender verification — no domain needed.)
+3. Create an API key: **SMTP & API → API Keys → Generate a new API
+   key**, name it `SetupBox`, copy the key (shown once).
+4. On Render → your backend service → **Environment**, add:
+   - `BREVO_API_KEY` = the key from step 3
+   - `EMAIL_FROM` = `SetupBox <your verified sender email>`
+   - `APP_URL` = your Vercel URL, e.g. `https://setupbox-eight.vercel.app`
+5. **Save Changes** and wait for Render to redeploy. Open
+   `https://<your-backend>.onrender.com/api/health` — it should show
+   `"emailConfigured":true,"emailProvider":"brevo"`.
+6. Test: register a new account or use **Forgot password**, then check
+   inbox and Spam/Promotions. Existing accounts are already verified,
+   so just logging in sends nothing. If mail still fails, Render →
+   **Logs** shows `[email] brevo send failed …` with the reason
+   (usually an unverified sender or wrong API key).
+
+You can delete the old `SMTP_*` variables on Render — they are ignored
+while Brevo is configured. Never paste the Brevo API key into chat or
+commit it to GitHub; it lives only in Render's Environment settings.
+
 ## v5 — view-only store, profile & verification, search, custom sources
 
 - **No TV on phones** — phones see Remote/Guide/Studio/Store/Profile only;
@@ -67,10 +103,10 @@ The on-screen TV controls and channel banner auto-hide after a few seconds.
   New accounts verify by email; unverified accounts can watch/use the
   remote but cannot publish/share/guest until verified. Existing
   accounts are grandfathered verified. Forgot/reset password included.
-  **Real emails need SMTP** set on Render: `SMTP_HOST`, `SMTP_PORT`,
-  `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `APP_URL` (your Vercel URL).
-  Without SMTP no email is sent in production (demo mode logs the link
-  to the server console). Auth endpoints are rate-limited.
+  **Real emails use the Brevo HTTPS API** (see "Email setup" below) —
+  Render's free tier blocks outbound SMTP ports 25/465/587, so Gmail
+  SMTP cannot send from Render free. SMTP remains a fallback for local
+  development / paid hosts. Auth endpoints are rate-limited.
 - TV on-screen **⌂ Home** button goes to the main screen; remote Back
   still means previous channel. **Esc exits fullscreen.**
 

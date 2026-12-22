@@ -14,6 +14,7 @@ const {
   SOURCE_TYPES, normalizeSourceType, normalizeMediaType,
   resolveShowSource, titleFromSourceUrl,
 } = require('./sources');
+const { emailProvider, emailConfigured, sendLinkEmail: sendProviderLinkEmail } = require('./email');
 
 const PORT = process.env.PORT || 4000;
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-change-me';
@@ -116,7 +117,8 @@ function rateLimit({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
 const authRateLimit = rateLimit();
 
 /* ---------- email (verification / password reset) ---------- */
-const emailConfigured = () => !!(process.env.SMTP_HOST && process.env.SMTP_FROM);
+// Brevo HTTPS API first (Render free blocks outbound SMTP ports), SMTP
+// fallback for local/paid hosts. See server/src/email.js.
 const appUrl = () => String(
   process.env.APP_URL || String(process.env.CLIENT_ORIGIN || '').split(',')[0] || 'http://localhost:5173',
 ).replace(/\/+$/, '');
@@ -124,34 +126,18 @@ const hashToken = (token) => crypto.createHash('sha256').update(String(token)).d
 const newToken = () => crypto.randomBytes(32).toString('hex');
 
 /**
- * Send mail via SMTP when configured. Without SMTP, log the link
- * server-side in non-production/demo mode only (never returned via API),
- * so local/demo flows still work. Returns true if an email was sent.
+ * Returns true if a provider accepted the email. With no provider,
+ * log the link server-side in non-production/demo mode only (never
+ * returned via API), so local/demo flows still work.
  */
 async function sendLinkEmail(to, subject, link, intro) {
   if (emailConfigured()) {
-    try {
-      const nodemailer = require('nodemailer');
-      const port = Number(process.env.SMTP_PORT) || 587;
-      const transport = nodemailer.createTransport({
-        host: process.env.SMTP_HOST, port, secure: port === 465,
-        ...(process.env.SMTP_USER
-          ? { auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' } } : {}),
-      });
-      await transport.sendMail({
-        from: process.env.SMTP_FROM, to, subject,
-        text: `${intro}\n\n${link}\n\nIf you did not request this, you can ignore this email.`,
-      });
-      return true;
-    } catch (e) {
-      console.error('Failed to send email:', e.message);
-      return false;
-    }
+    return sendProviderLinkEmail({ to, subject, link, intro });
   }
   if (process.env.NODE_ENV !== 'production' || store.mode === 'memory') {
-    console.log(`[email] ${subject} for ${to}: ${link}`);
+    console.log(`[email] no provider configured; ${subject} for ${to}: ${link}`);
   } else {
-    console.warn('[email] SMTP is not configured — cannot send:', subject, 'to', to);
+    console.warn('[email] no email provider configured (set BREVO_API_KEY + EMAIL_FROM) — cannot send:', subject, 'to', to);
   }
   return false;
 }
@@ -769,6 +755,7 @@ app.get('/api/health', (_req, res) => res.json({
   sourceTypes: SOURCE_TYPES,
   youtubeSearch: !!process.env.YOUTUBE_API_KEY,
   emailConfigured: emailConfigured(),
+  emailProvider: emailProvider(),
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {

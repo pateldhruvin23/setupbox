@@ -30,8 +30,16 @@ services:
       # e.g. https://setupbox.vercel.app (defaults to CLIENT_ORIGIN).
       - key: APP_URL
         sync: false
-      # Optional SMTP for verification + password-reset emails.
-      # Without SMTP_HOST + SMTP_FROM no email is sent.
+      # Email (verification + password reset) via Brevo HTTPS API.
+      # Render free blocks outbound SMTP ports 25/465/587, so Gmail SMTP
+      # will not work here — use Brevo (free) instead. Verify your sender
+      # email in Brevo, create an API key (SMTP & API -> API Keys).
+      - key: BREVO_API_KEY
+        sync: false
+      # Verified Brevo sender, e.g. SetupBox <you@example.com>
+      - key: EMAIL_FROM
+        sync: false
+      # Optional SMTP fallback (paid hosts / local only).
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
