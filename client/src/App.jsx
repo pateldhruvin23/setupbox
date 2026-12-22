@@ -45,12 +45,17 @@ const I = {
   search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z|M20 20l-3.8-3.8',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 7v5l3 2',
   x: 'M6 6l12 12|M18 6L6 18',
+  expand: 'M8 3H3v5|M16 3h5v5|M8 21H3v-5|M16 21h5v-5',
+  shrink: 'M8 3v5H3|M16 3v5h5|M8 21v-5H3|M16 21v-5h5',
 };
 
 /* ------------------------------------------------------------------ */
 /* Theme                                                               */
 /* ------------------------------------------------------------------ */
 const ACCENTS = ['violet', 'cyan', 'amber', 'emerald', 'rose'];
+// 'violet' slot is re-tuned to the deep-teal cinema default in CSS;
+// the stored value stays 'violet' so saved preferences keep working.
+const ACCENT_LABELS = { violet: 'Cinema', cyan: 'Cyan', amber: 'Amber', emerald: 'Emerald', rose: 'Rose' };
 function loadTheme() {
   try {
     const t = JSON.parse(localStorage.getItem('stb_theme') || '{}');
@@ -111,6 +116,33 @@ function Logo({ channel, size = 40, className = '' }) {
   );
 }
 const chanLabel = (c) => (c?.channelNumber != null ? `${c.channelNumber} · ${c.name}` : c?.name || '');
+
+/* Poster artwork: YouTube thumbnails from show ids (or ready-made URLs).
+   /api/store is auth-only and carries no show thumbnails, so logged-out
+   surfaces fall back to the demo-seed show ids from the server seed. */
+const DEMO_POSTERS = ['aqz-KE-bpKQ', '5qap5aO4i9A', 'LXb3EKWsInQ', 'M7lc1UVf-VE'];
+const posterSrc = (poster) => (!poster ? ''
+  : /^https?:\/\//.test(poster) ? poster : `https://i.ytimg.com/vi/${poster}/hqdefault.jpg`);
+function PosterCollage({ posters, className = '' }) {
+  const list = [...new Set((posters || []).filter(Boolean))].slice(0, 12);
+  if (!list.length) return <div className={`poster-collage poster-collage--empty ${className}`} aria-hidden="true" />;
+  return (
+    <div className={`poster-collage ${className}`} aria-hidden="true">
+      {list.map((poster, i) => (
+        <img key={`${poster}-${i}`} src={posterSrc(poster)} alt="" loading="lazy"
+          style={{ '--i': i }} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+      ))}
+    </div>
+  );
+}
+/* Simple loading placeholders (guide / store / studio). */
+function SkeletonRows({ count = 4, className = '' }) {
+  return (
+    <div className={`skeleton-list ${className}`} aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => <div key={i} className="skeleton skeleton-row" style={{ '--i': i }} />)}
+    </div>
+  );
+}
 
 /* Weather via Open-Meteo (no API key), cached 30 min. */
 const WEATHER_LABELS = [
@@ -217,7 +249,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
             </button>
             {ACCENTS.map((a) => (
               <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
-                aria-label={`${a} accent`} title={a} onClick={() => onTheme({ ...theme, accent: a })} />
+                aria-label={`${ACCENT_LABELS[a]} accent`} title={ACCENT_LABELS[a]} onClick={() => onTheme({ ...theme, accent: a })} />
             ))}
           </span>
           {user && (
@@ -268,10 +300,45 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
 function Home({ installPrompt, onInstall }) {
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+  const [posters, setPosters] = useState(DEMO_POSTERS);
+  const heroPostersRef = useRef(null);
+  /* Real artwork when logged in (EPG show thumbnails, then store logos);
+     curated demo posters otherwise. */
+  useEffect(() => {
+    if (!getToken()) return;
+    let cancelled = false;
+    api('/api/epg').then((d) => {
+      if (cancelled) return;
+      const ids = (d.channels || []).flatMap((c) => [
+        entryShow(c.schedule?.now)?.youtubeVideoId,
+        entryShow(c.schedule?.next)?.youtubeVideoId,
+        c.shows?.[0]?.youtubeVideoId,
+      ]).filter(Boolean);
+      if (ids.length >= 2) { setPosters([...new Set([...ids, ...DEMO_POSTERS])].slice(0, 12)); return; }
+      return api('/api/store').then((st) => {
+        const logos = (st.channels || []).map((c) => c.logoUrl).filter(Boolean);
+        if (!cancelled && logos.length >= 2) setPosters([...new Set([...logos, ...DEMO_POSTERS])].slice(0, 12));
+      });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  /* Gentle poster parallax — fine pointers only, respects reduced motion. */
+  const onHeroMove = (e) => {
+    const el = heroPostersRef.current;
+    if (!el || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      || window.matchMedia?.('(pointer: coarse)').matches) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width - 0.5) * 14;
+    const y = ((e.clientY - r.top) / r.height - 0.5) * 10;
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+  };
   return (
-    <main className="page">
-      <section className="hero">
+    <main className="page page-in">
+      <section className="hero hero--cinema" onMouseMove={onHeroMove}
+        onMouseLeave={() => { if (heroPostersRef.current) heroPostersRef.current.style.transform = ''; }}>
+        <PosterCollage posters={posters} className="poster-collage--hero" />
         <div className="hero-glow" aria-hidden="true" />
+        <div className="hero-copy">
         <p className="eyebrow"><Icon d={I.spark} size={14} /> Your own TV network</p>
         <h1>Your TV. Your channels.<br /><span className="grad">Your phone is the remote.</span></h1>
         <p className="hero-sub">
@@ -285,12 +352,30 @@ function Home({ installPrompt, onInstall }) {
             <button className="btn btn-glass btn-lg" onClick={onInstall}><Icon d={I.download} /> Install app</button>
           )}
         </div>
+        <div className="pill-row" aria-label="Highlights">
+          <span className="pill">Live TV guide</span>
+          <span className="pill">Voice control</span>
+          <span className="pill">Guest remotes</span>
+          <span className="pill">QR pairing</span>
+        </div>
         {isIos && !standalone && (
           <p className="muted small ios-hint">On iPhone/iPad: tap Share, then “Add to Home Screen” to install SetupBox like an app.</p>
         )}
+        </div>
+        <div className="hero-posters" ref={heroPostersRef} aria-hidden="true">
+          {posters.slice(0, 4).map((poster, i) => (
+            <img key={`${poster}-${i}`} className="hero-poster" src={posterSrc(poster)} alt=""
+              loading="lazy" style={{ '--i': i }}
+              onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+          ))}
+        </div>
       </section>
 
-      <div className="cards">
+      <div className="section-head">
+        <p className="eyebrow"><Icon d={I.spark} size={14} /> One box, every screen</p>
+        <h2>Everything a set-top box should do</h2>
+      </div>
+      <div className="cards stagger">
         <Link className="card" to="/tv">
           <span className="card-icon"><Icon d={I.tv} size={24} /></span>
           <h2>TV player</h2>
@@ -324,8 +409,11 @@ function Home({ installPrompt, onInstall }) {
       </div>
 
       <section className="steps">
-        <h2>Up and running in three steps</h2>
-        <ol>
+        <div className="section-head">
+          <p className="eyebrow"><Icon d={I.qr} size={14} /> Pair in seconds</p>
+          <h2>Up and running in three steps</h2>
+        </div>
+        <ol className="stagger">
           <li><strong>Open /tv on the television</strong><span>Scan the QR code, or note the pairing code on screen.</span></li>
           <li><strong>Login on your phone → Remote</strong><span>Pair once — the phone remembers your TV.</span></li>
           <li><strong>Pick a channel</strong><span>The TV starts playing. Change channels from the sofa.</span></li>
@@ -350,8 +438,10 @@ function Login({ setUser }) {
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
-    <main className="page narrow">
-      <div className="auth-card">
+    <main className="page narrow page-in">
+      <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+        <div className="auth-card">
         <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
         <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
         <p className="muted">{isRegister ? 'One account for your TV, phone remote and channels.' : 'Login to pick up the remote.'}</p>
@@ -365,6 +455,7 @@ function Login({ setUser }) {
         <button className="link" onClick={() => setIsRegister(!isRegister)}>
           {isRegister ? 'Already have an account? Login' : 'New here? Create an account'}
         </button>
+        </div>
       </div>
     </main>
   );
@@ -376,7 +467,7 @@ function Login({ setUser }) {
 function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes }) {
   if (!channels.length) return <p className="muted">No channels yet.</p>;
   return (
-    <div className="epg">
+    <div className="epg stagger">
       {channels.map((c) => {
         const sch = c.schedule || {};
         const nowE = sch.now;
@@ -467,11 +558,13 @@ function Guide({ user }) {
   const [notice, setNotice] = useState('');
   const [minutes, setMinutes] = useState(15);
   const [activeId, setActiveId] = useState('');
+  const [loading, setLoading] = useState(true);
   const clock = useClock();
   const tvId = localStorage.getItem('stb_remote_tv') || '';
 
   const load = useCallback(() => {
-    api('/api/epg').then((d) => setChannels(d.channels || [])).catch((e) => setError(e.message));
+    api('/api/epg').then((d) => setChannels(d.channels || []))
+      .catch((e) => setError(e.message)).finally(() => setLoading(false));
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -491,12 +584,15 @@ function Guide({ user }) {
 
   if (!user) {
     return (
-      <main className="page narrow center">
+      <main className="page narrow center page-in">
+        <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
           <h1>TV guide</h1>
           <p className="muted">Login to see what is on across your channels. Guests can open the guide from their guest remote.</p>
           <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+        </div>
         </div>
       </main>
     );
@@ -510,8 +606,8 @@ function Guide({ user }) {
     });
   };
   return (
-    <main className="page">
-      <div className="page-head">
+    <main className="page page-in">
+      <div className="page-head section-head">
         <div>
           <p className="eyebrow"><Icon d={I.guide} size={14} /> TV guide</p>
           <h1>What’s on</h1>
@@ -524,8 +620,10 @@ function Guide({ user }) {
       {!tvId && <p className="notice banner">No TV paired on this device yet — <Link className="inline-link" to="/remote">pair one on the Remote page</Link>, then tapping a row switches the TV.</p>}
       {error && <p className="error banner" role="alert">{error}</p>}
       {notice && <p className="notice banner" role="status">{notice}</p>}
-      <EpgRows channels={channels} activeChannelId={activeId} onSelect={select} minutes={minutes}
-        onRemind={(s, c) => createReminder(s, c, minutes, setNotice, setError)} />
+      {loading && channels.length === 0
+        ? <SkeletonRows count={5} />
+        : <EpgRows channels={channels} activeChannelId={activeId} onSelect={select} minutes={minutes}
+            onRemind={(s, c) => createReminder(s, c, minutes, setNotice, setError)} />}
     </main>
   );
 }
@@ -539,11 +637,13 @@ function Store({ user }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback((query) => {
     api(`/api/store${query ? `?q=${encodeURIComponent(query)}` : ''}`)
       .then((d) => setChannels(d.channels || []))
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
   }, []);
   useEffect(() => { load(''); }, [load]);
   useEffect(() => {
@@ -559,8 +659,8 @@ function Store({ user }) {
     } catch (err) { setError(err.message); } finally { setBusyId(''); }
   };
   return (
-    <main className="page">
-      <div className="page-head">
+    <main className="page page-in">
+      <div className="page-head section-head">
         <div>
           <p className="eyebrow"><Icon d={I.store} size={14} /> Channel store</p>
           <h1>Public channels</h1>
@@ -575,8 +675,9 @@ function Store({ user }) {
       </div>
       {error && <p className="error banner" role="alert">{error}</p>}
       {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/admin">Open Studio</Link></p>}
-      {channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
-      <div className="store-grid">
+      {loading && channels.length === 0 && <SkeletonRows count={3} className="skeleton-grid" />}
+      {!loading && channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
+      <div className="store-grid stagger">
         {channels.map((c) => (
           <article key={c.id} className="store-card">
             <div className="store-card-head">
@@ -656,6 +757,9 @@ function Tv() {
   const [saverMin, setSaverMinState] = useState(() => localStorage.getItem('stb_saver_min') || '5');
   const [saverSeed, setSaverSeed] = useState(1);
   const [saverImgOk, setSaverImgOk] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fsDismissed, setFsDismissed] = useState(false);
+  const [cursorHidden, setCursorHidden] = useState(false);
   const clock = useClock();
   const weather = useWeather();
   const tvIdRef = useRef(localStorage.getItem('stb_tv_id') || '');
@@ -670,6 +774,11 @@ function Tv() {
   const toastTimer = useRef(null);
   const pausedSinceRef = useRef(null);
   const lastActorRef = useRef(null);
+  const rootRef = useRef(null);
+  const cursorTimer = useRef(null);
+  const wakeLockRef = useRef(null);
+  const fsTriedRef = useRef(false); // auto-fullscreen is attempted once, on first interaction
+  const fsPendingRef = useRef(false);
   stateRef.current = state;
   soundRef.current = soundOn;
 
@@ -690,7 +799,74 @@ function Tv() {
     setControlsOn(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setControlsOn(false), 3500);
+    setCursorHidden(false);
+    clearTimeout(cursorTimer.current);
+    cursorTimer.current = setTimeout(() => setCursorHidden(true), 3000);
   }, []);
+
+  /* Fullscreen: browsers block auto-fullscreen, so we ask on the prompt,
+     on the first pointer/key interaction, and via F / Enter / the button
+     in the auto-hiding controls. */
+  const enterFullscreen = useCallback(async () => {
+    const el = rootRef.current;
+    if (!el || fsPendingRef.current || document.fullscreenElement || document.webkitFullscreenElement) return;
+    fsPendingRef.current = true;
+    try {
+      if (el.requestFullscreen) await el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else showToast('Fullscreen is not supported in this browser — try Add to Home Screen for a full-screen app.');
+    } catch { /* user/browser declined; the prompt and button remain available */ }
+    finally { fsPendingRef.current = false; }
+  }, [showToast]);
+  const toggleFullscreen = useCallback(async () => {
+    setSoundOn(true);
+    wake();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try { await (document.exitFullscreen?.() || document.webkitExitFullscreen?.()); } catch { /* ignore */ }
+    } else {
+      fsTriedRef.current = true;
+      await enterFullscreen();
+    }
+  }, [enterFullscreen, wake]);
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!(document.fullscreenElement || document.webkitFullscreenElement));
+    document.addEventListener('fullscreenchange', onChange);
+    document.addEventListener('webkitfullscreenchange', onChange);
+    onChange();
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      document.removeEventListener('webkitfullscreenchange', onChange);
+    };
+  }, []);
+  /* Keep the TV awake while this screen is open (best effort). */
+  useEffect(() => {
+    let released = false;
+    const acquire = async () => {
+      try {
+        if (navigator.wakeLock && document.visibilityState === 'visible' && !wakeLockRef.current) {
+          wakeLockRef.current = await navigator.wakeLock.request('screen');
+          wakeLockRef.current?.addEventListener?.('release', () => { wakeLockRef.current = null; });
+        }
+      } catch { /* wake lock unavailable / denied — playback continues regardless */ }
+    };
+    const onVisible = () => { if (!released) acquire(); };
+    acquire();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      try { wakeLockRef.current?.release(); } catch { /* ignore */ }
+      wakeLockRef.current = null;
+    };
+  }, []);
+  /* First pointer interaction doubles as the fullscreen request
+     (unless the prompt was dismissed — then only explicit taps count). */
+  const firstInteraction = (e) => {
+    if (fsTriedRef.current || fsDismissed || isFullscreen) return;
+    if (e.target?.closest?.('.tv-fullscreen-dismiss')) return;
+    fsTriedRef.current = true;
+    enterFullscreen();
+  };
 
   /* Join TV room, load current state */
   useEffect(() => {
@@ -860,6 +1036,16 @@ function Tv() {
   /* TV remote / keyboard keys */
   useEffect(() => {
     const onKey = (e) => {
+      if (e.key === 'f' || e.key === 'F' || e.key === 'Enter') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+      if (!fsTriedRef.current && !fsDismissed
+        && !document.fullscreenElement && !document.webkitFullscreenElement) {
+        fsTriedRef.current = true;
+        enterFullscreen();
+      }
       const map = {
         ArrowUp: { type: 'channelUp' }, ArrowDown: { type: 'channelDown' },
         ArrowRight: { type: 'volumeUp' }, ArrowLeft: { type: 'volumeDown' },
@@ -871,7 +1057,7 @@ function Tv() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [command, wake]);
+  }, [command, wake, toggleFullscreen, enterFullscreen, fsDismissed]);
 
   const sched = state?.schedule || {};
   const nowE = sched.now;
@@ -879,7 +1065,15 @@ function Tv() {
   const accent = ACCENTS.includes(state?.ownerTheme?.accent) ? state.ownerTheme.accent : undefined;
 
   return (
-    <main className="tv" data-accent={accent} onMouseMove={wake} onTouchStart={wake}>
+    <main ref={rootRef} data-accent={accent}
+      className={`tv ${cursorHidden ? 'cursor-hidden' : ''} ${isFullscreen ? 'is-fullscreen' : ''}`}
+      onMouseMove={wake} onTouchStart={wake} onPointerDownCapture={firstInteraction}>
+      {show?.youtubeVideoId && playback?.playing && (
+        <div className="tv-ambient" aria-hidden="true">
+          <img src={`https://i.ytimg.com/vi/${show.youtubeVideoId}/hqdefault.jpg`} alt=""
+            onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+        </div>
+      )}
       <div className="tv-player"><div ref={mountRef} /></div>
 
       {/* Click shield: taps can never pause/seek/open the video site.
@@ -976,6 +1170,26 @@ function Tv() {
         </button>
       )}
 
+      {!isFullscreen && !fsDismissed && (
+        <div className="tv-fullscreen-prompt">
+          <button className="tv-fullscreen-prompt-main"
+            onClick={() => { fsTriedRef.current = true; setSoundOn(true); wake(); enterFullscreen(); }}>
+            <Icon d={I.expand} size={22} />
+            <span>
+              <strong>Tap for fullscreen</strong>
+              <small>Browsers need a tap before a page can go full screen. Press F or Enter any time.</small>
+            </span>
+          </button>
+          <button className="tv-fullscreen-dismiss" aria-label="Dismiss fullscreen prompt"
+            onClick={() => setFsDismissed(true)}>
+            <Icon d={I.x} size={16} />
+          </button>
+        </div>
+      )}
+      {isFullscreen && controlsOn && (
+        <p className="tv-fullscreen-hint">Press Esc or F to exit fullscreen</p>
+      )}
+
       {toast && <div className="tv-toast" role="status">{toast}</div>}
 
       {/* Channel banner */}
@@ -1006,6 +1220,12 @@ function Tv() {
         <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">CH+</button>
         <i className="tv-controls-sep" />
         <button onClick={() => command({ type: 'previousChannel' })} aria-label="Previous channel"><Icon d={I.back} size={18} /> Back</button>
+        <i className="tv-controls-sep" />
+        <button className="tv-fullscreen-btn" onClick={toggleFullscreen}
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          aria-pressed={isFullscreen}>
+          <Icon d={isFullscreen ? I.shrink : I.expand} size={18} /> {isFullscreen ? 'Exit' : 'Fullscreen'}
+        </button>
       </div>
     </main>
   );
@@ -1015,7 +1235,7 @@ function Tv() {
 /* Phone remote — looks and feels like a real physical remote.         */
 /* Also hosts guest mode, QR pairing, voice, owner lock/guest tools.   */
 /* ------------------------------------------------------------------ */
-function Remote({ user }) {
+function Remote({ user, theme, onTheme }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [tvs, setTvs] = useState([]);
@@ -1041,6 +1261,7 @@ function Remote({ user }) {
   const [voiceMsg, setVoiceMsg] = useState('');
   const [typed, setTyped] = useState('');
   const [listening, setListening] = useState(false);
+  const [numpadOpen, setNumpadOpen] = useState(false); // collapsed: main controls fit one phone screen
   const pairHandled = useRef(false);
 
   const isGuest = !user && !!guestToken;
@@ -1238,7 +1459,9 @@ function Remote({ user }) {
       } catch (err) { setError(err.message); }
     };
     return (
-      <main className="page narrow center">
+      <main className="page narrow center page-in">
+        <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.remote} size={26} /></span>
           <h1>Your remote is waiting</h1>
@@ -1268,6 +1491,7 @@ function Remote({ user }) {
             </form>
           )}
         </div>
+        </div>
       </main>
     );
   }
@@ -1283,13 +1507,190 @@ function Remote({ user }) {
   const lastActor = now?.lastActor
     || (pb?.lastActorName ? { name: pb.lastActorName, action: pb.lastAction } : null);
 
+  const remotePosters = (now?.shows || []).map((sh) => sh.youtubeVideoId).filter(Boolean);
+
   return (
-    <main className="page remote-page">
+    <main className="page remote-page page-in">
       {error && <p className="error banner" role="alert">{error}</p>}
       {notice && <p className="notice banner" role="status">{notice}</p>}
       {locked && !isOwner && (
         <p className="error banner" role="alert"><Icon d={I.lock} size={15} /> This remote is locked by the TV owner — commands may be rejected until they unlock it.</p>
       )}
+      {user && !tvId && (
+        <p className="notice banner" role="status">No TV paired yet — enter the code shown on your TV in <a className="inline-link" href="#remote-settings">Pairing &amp; settings</a> below.</p>
+      )}
+
+      {/* -------- the remote -------- */}
+      <div className="remote-body" role="group" aria-label="TV remote">
+        <div className="remote-zone remote-zone--display">
+          <span className="remote-zone-label">Display</span>
+          {remotePosters.length > 0 && (
+            <PosterCollage posters={remotePosters} className="poster-collage--remote" />
+          )}
+          <div className="remote-display">
+            <span className="remote-display-dot" />
+            {now?.channel && <Logo channel={now.channel} size={34} />}
+            <div>
+              <strong>{buffer ? `CH ${buffer}…` : now?.channel ? chanLabel(now.channel) : 'No channel selected'}</strong>
+              <span>{buffer ? 'Back deletes a digit' : nowShow?.title || 'Pick a channel from the guide'}</span>
+              {lastActor && <span className="remote-last">Last: {lastActor.name} {lastActor.action}</span>}
+            </div>
+            <div className="remote-display-meta">
+              <span>{pb?.playing ? 'Playing' : 'Paused'}</span>
+              <span>{pb?.muted ? 'Muted' : `Vol ${pb?.volume ?? 50}`}</span>
+              <span>{pb?.quality && pb.quality !== 'auto' ? `${pb.quality}p` : 'Auto'}</span>
+            </div>
+          </div>
+          {buffer && <div className="entry-display" aria-live="polite">{buffer}</div>}
+          <div className="remote-row remote-row-top">
+            <span className="remote-brand">SETUPBOX</span>
+          </div>
+        </div>
+
+        <div className="remote-zone remote-zone--channel-volume">
+          <span className="remote-zone-label">Channel &amp; volume</span>
+          <div className="remote-middle">
+            <div className="rocker" aria-label="Volume">
+              <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up">+</button>
+              <span>VOL</span>
+              <button onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down">−</button>
+            </div>
+
+            <div className="dpad" aria-label="Navigation pad">
+              <button className="dpad-btn dpad-up" onClick={() => command({ type: 'channelUp' })} aria-label="Channel up"><Icon d={I.chevU} /></button>
+              <button className="dpad-btn dpad-left" onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.chevL} /></button>
+              <button className="dpad-ok" onClick={() => command({ type: 'togglePlay' })} aria-label="Play or pause">
+                {pb?.playing ? <Icon d={I.pause} size={22} /> : <Icon d={I.play} size={22} />}
+                <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
+              </button>
+              <button className="dpad-btn dpad-right" onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.chevR} /></button>
+              <button className="dpad-btn dpad-down" onClick={() => command({ type: 'channelDown' })} aria-label="Channel down"><Icon d={I.chevD} /></button>
+            </div>
+
+            <div className="rocker" aria-label="Channel">
+              <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">+</button>
+              <span>CH</span>
+              <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">−</button>
+            </div>
+          </div>
+        </div>
+
+        <div className="remote-zone remote-zone--playback">
+          <span className="remote-zone-label">Playback</span>
+          <div className="remote-row">
+            <button className="rbtn" onClick={() => command({ type: 'previousShow' })} aria-label="Previous show"><Icon d={I.prev} size={19} /><small>SHOW</small></button>
+            <button className="rbtn rbtn-wide" onClick={() => command({ type: 'togglePlay' })}>
+              {pb?.playing ? <Icon d={I.pause} size={19} /> : <Icon d={I.play} size={19} />}
+              <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
+            </button>
+            <button className="rbtn" onClick={() => command({ type: 'nextShow' })} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
+            <button className="rbtn rbtn-power" onClick={() => command({ type: 'toggleMute' })} aria-label="Mute / unmute">
+              <Icon d={pb?.muted ? I.mute : I.power} size={19} /><small>MUTE</small>
+            </button>
+          </div>
+        </div>
+
+        <div className="remote-zone remote-zone--more">
+          <span className="remote-zone-label">More</span>
+          <div className="remote-row">
+            <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
+            <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
+            <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
+            <button className="rbtn" onClick={() => navigate(user ? '/admin' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
+              <Icon d={user ? I.sliders : I.store} size={19} /><small>{user ? 'STUDIO' : 'STORE'}</small>
+            </button>
+          </div>
+          <div className="voice-ctl">
+            <button className={`rbtn voice-btn ${listening ? 'listening' : ''}`} onClick={startListening}
+              aria-label="Voice command">
+              <Icon d={I.mic} size={20} /><small>{listening ? 'LISTENING' : 'VOICE'}</small>
+            </button>
+            <form className="voice-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { runVoiceCommand(typed); setTyped(''); } }}>
+              <input aria-label="Type a command" placeholder='Try "channel 102" or "volume up"'
+                value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <button className="btn btn-glass btn-sm">Go</button>
+            </form>
+          </div>
+          {(heard || voiceMsg) && (
+            <p className="voice-msg" role="status">
+              {heard && <span>Heard: “{heard}” — </span>}{voiceMsg}
+            </p>
+          )}
+          <div className="quality-ctl" role="group" aria-label="Video quality">
+            {['auto', '360', '480', '720', '1080'].map((q) => (
+              <button key={q} className={(pb?.quality || 'auto') === q ? 'on' : ''}
+                aria-pressed={(pb?.quality || 'auto') === q}
+                title="Quality is best-effort — the player may adapt to your connection"
+                onClick={() => command({ type: 'setQuality', quality: q })}>
+                {q === 'auto' ? 'Auto' : `${q}p`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="remote-zone remote-zone--numpad">
+          <button type="button" className="numpad-toggle" aria-expanded={numpadOpen}
+            onClick={() => setNumpadOpen(!numpadOpen)}>
+            <span className="remote-zone-label">Number pad</span>
+            {buffer && <span className="entry-display entry-display--inline" aria-live="polite">{buffer}</span>}
+            <Icon d={numpadOpen ? I.chevU : I.chevD} size={18} />
+          </button>
+          {numpadOpen && (
+            <>
+              <div className="numpad" aria-label="Channel number pad">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                  <button key={n} onClick={() => pressDigit(n)} aria-label={`Digit ${n}`}>{n}</button>
+                ))}
+                <button onClick={() => command({ type: 'toggleMute' })} aria-label="Mute"><Icon d={pb?.muted ? I.mute : I.vol} size={18} /></button>
+                <button onClick={() => pressDigit(0)} aria-label="Digit 0">0</button>
+                <button onClick={pressBack} aria-label={buffer ? 'Delete last digit' : 'Previous channel'}><Icon d={I.back} size={18} /></button>
+              </div>
+              <p className="quality-note">Type a channel number, e.g. 102 — it jumps after a short pause.</p>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* -------- EPG guide panel -------- */}
+      {guideOn && (
+        <section className="guide page-in">
+          <div className="guide-panel-head">
+            <h2>TV guide</h2>
+            {user && <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />}
+          </div>
+          <EpgRows
+            channels={user ? (epg.length ? epg : channels) : guestEpg}
+            activeChannelId={pb?.channelId}
+            minutes={minutes}
+            onSelect={(c) => command({ type: 'selectChannel', channelId: c.id })}
+            onRemind={user ? (s, c) => createReminder(s, c, minutes, setNotice, setError) : undefined}
+          />
+          {now?.shows?.length > 0 && <>
+            <h3>Shows on {now.channel?.name}</h3>
+            <div className="guide-list stagger">
+              {now.shows.map((s) => (
+                <button key={s.id} className={`guide-item ${pb?.showId === s.id ? 'active' : ''}`}
+                  onClick={() => command({ type: 'selectShow', showId: s.id })}>
+                  <span className="guide-num"><Icon d={I.play} size={14} /></span>
+                  <span className="guide-name">{s.title}
+                    {(s.scheduleTime || s.durationSec) && (
+                      <small>{s.scheduleTime || ''}{s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}</small>
+                    )}
+                  </span>
+                  {pb?.showId === s.id && <span className="live-pill">PLAYING</span>}
+                </button>
+              ))}
+            </div>
+          </>}
+        </section>
+      )}
+
+      {/* -------- pairing, guest, lock, theme -------- */}
+      <section className="remote-settings" id="remote-settings">
+        <div className="section-head">
+          <p className="eyebrow"><Icon d={I.sliders} size={14} /> Remote</p>
+          <h2>Pairing &amp; settings</h2>
+        </div>
       {isGuest && (
         <section className="pair-panel">
           <p className="muted" style={{ margin: 0 }}>
@@ -1365,7 +1766,7 @@ function Remote({ user }) {
                 )}
               </form>
               {guests.length > 0 && (
-                <div className="show-list">
+                <div className="show-list stagger">
                   {guests.map((g) => (
                     <div key={g.id} className="show-row">
                       <span className="guide-name">{g.name || 'Guest'} · <span className="code-inline">{g.guestCode}</span>
@@ -1383,147 +1784,26 @@ function Remote({ user }) {
           )}
         </section>
       )}
-
-      {/* -------- the remote -------- */}
-      <div className="remote-body" role="group" aria-label="TV remote">
-        <div className="remote-display">
-          <span className="remote-display-dot" />
-          {now?.channel && <Logo channel={now.channel} size={34} />}
-          <div>
-            <strong>{buffer ? `CH ${buffer}…` : now?.channel ? chanLabel(now.channel) : 'No channel selected'}</strong>
-            <span>{buffer ? 'Back deletes a digit' : nowShow?.title || 'Pick a channel from the guide'}</span>
-            {lastActor && <span className="remote-last">Last: {lastActor.name} {lastActor.action}</span>}
-          </div>
-          <div className="remote-display-meta">
-            <span>{pb?.playing ? 'Playing' : 'Paused'}</span>
-            <span>{pb?.muted ? 'Muted' : `Vol ${pb?.volume ?? 50}`}</span>
-            <span>{pb?.quality && pb.quality !== 'auto' ? `${pb.quality}p` : 'Auto'}</span>
-          </div>
-        </div>
-
-        <div className="remote-row remote-row-top">
-          <button className="rbtn rbtn-power" onClick={() => command({ type: 'toggleMute' })} aria-label="Mute / unmute">
-            <Icon d={I.power} size={20} /><small>MUTE</small>
-          </button>
-          <span className="remote-brand">SETUPBOX</span>
-          <button className="rbtn" onClick={() => navigate(user ? '/admin' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
-            <Icon d={user ? I.sliders : I.store} size={20} /><small>{user ? 'STUDIO' : 'STORE'}</small>
-          </button>
-        </div>
-
-        <div className="remote-row">
-          <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
-          <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
-          <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
-        </div>
-
-        <div className="remote-middle">
-          <div className="rocker" aria-label="Volume">
-            <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up">+</button>
-            <span>VOL</span>
-            <button onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down">−</button>
-          </div>
-
-          <div className="dpad" aria-label="Navigation pad">
-            <button className="dpad-btn dpad-up" onClick={() => command({ type: 'channelUp' })} aria-label="Channel up"><Icon d={I.chevU} /></button>
-            <button className="dpad-btn dpad-left" onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.chevL} /></button>
-            <button className="dpad-ok" onClick={() => command({ type: 'togglePlay' })} aria-label="Play or pause">
-              {pb?.playing ? <Icon d={I.pause} size={22} /> : <Icon d={I.play} size={22} />}
-              <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
-            </button>
-            <button className="dpad-btn dpad-right" onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.chevR} /></button>
-            <button className="dpad-btn dpad-down" onClick={() => command({ type: 'channelDown' })} aria-label="Channel down"><Icon d={I.chevD} /></button>
-          </div>
-
-          <div className="rocker" aria-label="Channel">
-            <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">+</button>
-            <span>CH</span>
-            <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">−</button>
-          </div>
-        </div>
-
-        <div className="remote-row">
-          <button className="rbtn" onClick={() => command({ type: 'previousShow' })} aria-label="Previous show"><Icon d={I.prev} size={19} /><small>SHOW</small></button>
-          <button className="rbtn rbtn-wide" onClick={() => command({ type: 'togglePlay' })}>
-            {pb?.playing ? <Icon d={I.pause} size={19} /> : <Icon d={I.play} size={19} />}
-            <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
-          </button>
-          <button className="rbtn" onClick={() => command({ type: 'nextShow' })} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
-        </div>
-
-        <div className="quality-ctl" role="group" aria-label="Video quality">
-          {['auto', '360', '480', '720', '1080'].map((q) => (
-            <button key={q} className={(pb?.quality || 'auto') === q ? 'on' : ''}
-              aria-pressed={(pb?.quality || 'auto') === q}
-              title="Quality is best-effort — the player may adapt to your connection"
-              onClick={() => command({ type: 'setQuality', quality: q })}>
-              {q === 'auto' ? 'Auto' : `${q}p`}
-            </button>
-          ))}
-        </div>
-        <p className="quality-note">Quality is best-effort — the player may adapt to your connection.</p>
-
-        <div className="numpad" aria-label="Channel number pad">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
-            <button key={n} onClick={() => pressDigit(n)} aria-label={`Digit ${n}`}>{n}</button>
-          ))}
-          <button onClick={() => command({ type: 'toggleMute' })} aria-label="Mute"><Icon d={pb?.muted ? I.mute : I.vol} size={18} /></button>
-          <button onClick={() => pressDigit(0)} aria-label="Digit 0">0</button>
-          <button onClick={pressBack} aria-label={buffer ? 'Delete last digit' : 'Previous channel'}><Icon d={I.back} size={18} /></button>
-        </div>
-        <p className="quality-note">Type a channel number, e.g. 102 — it jumps after a short pause.</p>
-
-        <div className="voice-ctl">
-          <button className={`rbtn voice-btn ${listening ? 'listening' : ''}`} onClick={startListening}
-            aria-label="Voice command">
-            <Icon d={I.mic} size={20} /><small>{listening ? 'LISTENING' : 'VOICE'}</small>
-          </button>
-          <form className="voice-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { runVoiceCommand(typed); setTyped(''); } }}>
-            <input aria-label="Type a command" placeholder='Try "channel 102" or "volume up"'
-              value={typed} onChange={(e) => setTyped(e.target.value)} />
-            <button className="btn btn-glass btn-sm">Go</button>
-          </form>
-        </div>
-        {(heard || voiceMsg) && (
-          <p className="voice-msg" role="status">
-            {heard && <span>Heard: “{heard}” — </span>}{voiceMsg}
-          </p>
-        )}
-      </div>
-
-      {/* -------- EPG guide panel -------- */}
-      {guideOn && (
-        <section className="guide">
-          <div className="guide-panel-head">
-            <h2>TV guide</h2>
-            {user && <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />}
-          </div>
-          <EpgRows
-            channels={user ? (epg.length ? epg : channels) : guestEpg}
-            activeChannelId={pb?.channelId}
-            minutes={minutes}
-            onSelect={(c) => command({ type: 'selectChannel', channelId: c.id })}
-            onRemind={user ? (s, c) => createReminder(s, c, minutes, setNotice, setError) : undefined}
-          />
-          {now?.shows?.length > 0 && <>
-            <h3>Shows on {now.channel?.name}</h3>
-            <div className="guide-list">
-              {now.shows.map((s) => (
-                <button key={s.id} className={`guide-item ${pb?.showId === s.id ? 'active' : ''}`}
-                  onClick={() => command({ type: 'selectShow', showId: s.id })}>
-                  <span className="guide-num"><Icon d={I.play} size={14} /></span>
-                  <span className="guide-name">{s.title}
-                    {(s.scheduleTime || s.durationSec) && (
-                      <small>{s.scheduleTime || ''}{s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}</small>
-                    )}
-                  </span>
-                  {pb?.showId === s.id && <span className="live-pill">PLAYING</span>}
-                </button>
+        {theme && onTheme && (
+          <div className="pair-panel remote-theme">
+            <span className="guide-name">Theme
+              <small>{ACCENT_LABELS[theme.accent] || theme.accent} · {theme.mode}</small>
+            </span>
+            <span className="theme-ctl" role="group" aria-label="Theme">
+              <button className="icon-btn" aria-label={theme.mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                onClick={() => onTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' })}>
+                <Icon d={theme.mode === 'dark' ? I.sun : I.moon} size={17} />
+              </button>
+              {ACCENTS.map((a) => (
+                <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
+                  aria-label={`${ACCENT_LABELS[a]} accent`} title={ACCENT_LABELS[a]}
+                  onClick={() => onTheme({ ...theme, accent: a })} />
               ))}
-            </div>
-          </>}
-        </section>
-      )}
+            </span>
+          </div>
+        )}
+        <p className="quality-note">Quality is best-effort — the player may adapt to your connection.</p>
+      </section>
     </main>
   );
 }
@@ -1612,10 +1892,11 @@ function Admin({ user }) {
   const [importForm, setImportForm] = useState({ playlistUrl: '', name: '', target: 'new' });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
   const [params] = useSearchParams();
 
   const loadChannels = useCallback(async () => {
-    const d = await api('/api/channels'); setChannels(d.channels);
+    const d = await api('/api/channels'); setChannels(d.channels); setLoading(false);
   }, []);
   const loadChannel = useCallback(async (id) => {
     const d = await api(`/api/channels/${id}`);
@@ -1631,7 +1912,7 @@ function Admin({ user }) {
 
   useEffect(() => {
     if (!user) return;
-    loadChannels().catch((e) => setError(e.message));
+    loadChannels().catch((e) => { setError(e.message); setLoading(false); });
     const join = params.get('join');
     if (join) setJoinCode(join);
   }, [user, loadChannels, params]);
@@ -1648,12 +1929,15 @@ function Admin({ user }) {
 
   if (!user) {
     return (
-      <main className="page narrow center">
+      <main className="page narrow center page-in">
+        <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.sliders} size={26} /></span>
           <h1>Channel studio</h1>
           <p className="muted">Login to design your channels and shows.</p>
           <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+        </div>
         </div>
       </main>
     );
@@ -1672,11 +1956,12 @@ function Admin({ user }) {
   });
 
   return (
-    <main className="page">
-      <div className="page-head">
+    <main className="page page-in">
+      <div className="page-head section-head">
         <div>
-          <p className="eyebrow">Studio</p>
+          <p className="eyebrow"><Icon d={I.sliders} size={14} /> Studio</p>
           <h1>Design your channels</h1>
+          <p className="muted">Logos, numbers, schedules and sharing — your line-up, your rules.</p>
         </div>
         <Link className="btn btn-glass" to="/remote"><Icon d={I.remote} size={18} /> Open remote</Link>
       </div>
@@ -1685,9 +1970,13 @@ function Admin({ user }) {
 
       <div className="grid2">
         <section className="panel">
-          <h2>My channels</h2>
-          {channels.length === 0 && <p className="muted">No channels yet. Create your first one below.</p>}
-          <div className="channel-list">
+          <div className="section-head">
+            <p className="eyebrow">Line-up</p>
+            <h2>My channels</h2>
+          </div>
+          {loading && channels.length === 0 && <SkeletonRows count={3} />}
+          {!loading && channels.length === 0 && <p className="muted">No channels yet. Create your first one below.</p>}
+          <div className="channel-list stagger">
             {channels.map((c, i) => (
               <div key={c.id} className={`channel-row ${selected?.channel?.id === c.id ? 'active' : ''}`}>
                 <button className="channel-main" onClick={() => loadChannel(c.id)}>
@@ -1804,7 +2093,7 @@ function Admin({ user }) {
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
             <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
-            <div className="show-list">
+            <div className="show-list stagger">
               {selected.shows.map((s, i) => (
                 <div key={s.id} className="show-block">
                   <div className="show-row">
@@ -1878,7 +2167,7 @@ function Admin({ user }) {
                 <input aria-label="Search videos" placeholder="Search videos (needs YOUTUBE_API_KEY)" value={search} onChange={(e) => setSearch(e.target.value)} />
                 <button className="btn btn-glass">Search</button>
               </form>
-              <div className="show-list">
+              <div className="show-list stagger">
                 {results.map((r) => (
                   <div key={r.videoId} className="show-row">
                     {r.thumbnail && <img className="show-thumb" src={r.thumbnail} alt="" loading="lazy" />}
@@ -1893,7 +2182,7 @@ function Admin({ user }) {
             </>}
 
             <h3>Members <span className="count-pill">{selected.members.length}</span></h3>
-            <div className="show-list">
+            <div className="show-list stagger">
               {selected.members.map((m) => (
                 <div key={m.userId} className="show-row">
                   <span className="member-avatar">{(m.name || m.email || '?').slice(0, 1).toUpperCase()}</span>
@@ -1921,6 +2210,12 @@ function Admin({ user }) {
       </div>
     </main>
   );
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
 }
 
 export default function App() {
@@ -1960,13 +2255,14 @@ export default function App() {
 
   return (
     <>
+      <ScrollToTop />
       <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} />
       <Routes>
         <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
         <Route path="/tv" element={<Tv />} />
-        <Route path="/remote" element={<Remote user={user} />} />
+        <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
         <Route path="/guide" element={<Guide user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
         <Route path="/admin" element={<Admin user={user} />} />

@@ -23,8 +23,28 @@ Multiple phones logged into the same account — or different people you give
 access to — can control the same TV at the same time. Edits to a shared
 channel appear live on everyone else's screen.
 
-**TV keys:** ↑/↓ channel · ←/→ volume · Backspace / Esc / B previous channel.
+**TV keys:** ↑/↓ channel · ←/→ volume · Backspace / Esc / B previous channel · **F / Enter fullscreen**.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
+
+
+## v4 — premium cinema redesign + TV fullscreen
+
+- **New look:** deep petrol-teal "Cinema" theme with sky-cyan pill buttons,
+  glass cards, poster artwork from your own shows faded into page backdrops,
+  Sora + Manrope type, and smooth animations (page transitions, staggered
+  cards, hover shine, aurora drift, Ken Burns screensaver). Light theme and
+  accent colours still work in the theme picker; "Cinema" is the new default.
+- **Remote reorganised:** grouped zones — Display, Channel & Volume,
+  Playback, More — with the number pad behind a toggle and pairing / guest /
+  lock / theme controls in a tidy settings section below the remote.
+- **TV fills the whole browser window** in any browser (no margins, no
+  scrollbars, ambient blurred backdrop instead of black bars). One honest
+  browser rule: a page **cannot** go true-fullscreen by itself on load —
+  tap the "Tap for fullscreen" prompt once (or press **F** / **Enter**, or
+  tap anywhere) and it goes fullscreen and stays there. Esc exits; the
+  auto-hiding TV controls have a fullscreen button to re-enter. The TV also
+  keeps the screen awake (Wake Lock) and hides the cursor when idle.
+  Installed as a PWA it opens fullscreen automatically.
 
 ## Advanced features (v3)
 
