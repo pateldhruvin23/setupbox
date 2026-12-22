@@ -750,6 +750,14 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
 }
 
 /* ---------- health / auth ---------- */
+// Tiny keep-alive endpoint for the GitHub Actions pinger (v5.2): no DB,
+// no auth, no logging — just enough inbound traffic to stop Render's
+// free tier spinning the service down after ~15 idle minutes.
+app.get('/api/ping', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
+
 app.get('/api/health', (_req, res) => res.json({
   ok: true, mode: store.mode,
   sourceTypes: SOURCE_TYPES,

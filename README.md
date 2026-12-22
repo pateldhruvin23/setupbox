@@ -27,6 +27,49 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v5.2 — keep-alive (stop Render free spinning down)
+
+Render's free tier spins the backend down after **~15 minutes with no
+inbound traffic**, so the next visitor waits about a minute for it to
+wake up. v5.2 keeps it awake with a tiny external ping:
+
+- **`GET /api/ping`** — a minimal endpoint that just returns
+  `{"ok":true}`. No database, no auth, no logging, so it does not
+  affect the web app at all.
+- **`.github/workflows/keep-alive.yml`** — a GitHub Actions workflow
+  that curls `/api/ping` **every 10 minutes**. Ten minutes is enough:
+  it is safely under Render's 15-minute idle limit, so pinging every
+  minute would add nothing but noise. The ping has to come from
+  outside (GitHub) — a timer inside the server cannot run once the
+  server has already spun down.
+- The frontend also fires a silent warm-up ping to `/api/ping` when
+  the site first loads, so waking starts immediately. No UI effect.
+
+After pushing, the workflow runs automatically from your GitHub repo —
+check the repo's **Actions** tab ("Keep backend awake") to see the
+runs; you can also press **Run workflow** there to test it manually.
+Actions must be enabled for the repo. Notes:
+
+- The **first ping may take ~1 minute** while a sleeping server wakes;
+  after that responses are instant.
+- GitHub scheduled workflows can occasionally be **delayed** at busy
+  times, and GitHub disables scheduled workflows in forks / after
+  long repository inactivity — if the server starts sleeping again,
+  check the Actions tab and re-enable.
+- To ping a different backend URL, set a repository variable
+  `BACKEND_URL` (Settings → Secrets and variables → Actions →
+  Variables). Default: `https://setupbox-2xzt.onrender.com`.
+- **Free-hours warning:** keeping a service awake 24/7 uses roughly
+  **720–744 of Render's 750 free instance hours per month**. That is
+  fine for this one service, but do not keep other free Render
+  services awake the same way — if the hours run out, Render suspends
+  your free services until the next month. A paid Render instance is
+  the guaranteed always-on option.
+- To turn keep-alive off: delete `.github/workflows/keep-alive.yml`
+  or disable the workflow in the Actions tab.
+
+No database changes; no manual SQL; no new environment variables.
+
 ## v5.1 — email fix (Brevo HTTPS API)
 
 Verification / password-reset emails now send through the **Brevo

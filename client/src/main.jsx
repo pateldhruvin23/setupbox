@@ -2,7 +2,12 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
+import { API_BASE } from './api.js';
 import './styles.css';
+
+// Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
+// waking the moment the site opens. No UI effect, errors ignored.
+try { fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {}); } catch { /* ignore */ }
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
