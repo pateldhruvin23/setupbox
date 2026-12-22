@@ -1,5 +1,7 @@
--- Set-top-box schema (PostgreSQL, v3: schedule/EPG, guest remote, store,
--- themes, reminders, quality, remote lock)
+-- Set-top-box schema (PostgreSQL, v5: custom video sources, store
+-- subscriptions, screensaver,
+-- quality/restart, profile + email verification, schedule/EPG, guest
+-- remote, themes, reminders, remote lock)
 -- Run: psql "$DATABASE_URL" -f server/schema.sql
 -- The server also creates/migrates these tables on boot when DATABASE_URL
 -- is set (CREATE TABLE IF NOT EXISTS + ADD COLUMN IF NOT EXISTS), so no
@@ -13,6 +15,14 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user')),
   theme         TEXT,                   -- JSON string, e.g. {"mode":"dark","accent":"violet"}
+  avatar_url    TEXT NOT NULL DEFAULT '',  -- http(s) URL or <=500KB data URL
+  email_verified BOOLEAN NOT NULL DEFAULT false,
+  token_version INTEGER NOT NULL DEFAULT 0,  -- bumped to sign out everywhere
+  verification_token_hash TEXT,         -- sha256 of the emailed token
+  verification_expires_at TIMESTAMPTZ,
+  reset_token_hash TEXT,
+  reset_expires_at TIMESTAMPTZ,
+  screensaver_settings TEXT,            -- JSON string, per-user screensaver prefs
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -34,6 +44,7 @@ CREATE TABLE IF NOT EXISTS channel_members (
   channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   role       TEXT NOT NULL CHECK (role IN ('owner','editor','viewer','remote')),
+  source     TEXT NOT NULL DEFAULT 'share',  -- 'owner' | 'share' | 'store' (view-only subscription)
   PRIMARY KEY (channel_id, user_id)
 );
 
@@ -41,8 +52,16 @@ CREATE TABLE IF NOT EXISTS shows (
   id               TEXT PRIMARY KEY,
   channel_id       TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
   title            TEXT NOT NULL,
-  youtube_video_id TEXT NOT NULL,
+  youtube_video_id TEXT NOT NULL DEFAULT '',  -- '' for non-YouTube sources
   youtube_url      TEXT NOT NULL DEFAULT '',
+  source_type      TEXT NOT NULL DEFAULT 'youtube'
+                   CHECK (source_type IN ('youtube','mp4','webm','hls','embed')),
+  source_url       TEXT NOT NULL DEFAULT '',  -- direct media / embed URL ('' for youtube)
+  poster_url       TEXT NOT NULL DEFAULT '',  -- http(s) URL or <=500KB data URL
+  media_type       TEXT NOT NULL DEFAULT 'show'
+                   CHECK (media_type IN ('show','movie','episode')),
+  season_number    INTEGER CHECK (season_number >= 0),
+  episode_number   INTEGER CHECK (episode_number >= 0),
   start_time       TIMESTAMPTZ,          -- legacy optional EPG slot
   schedule_time    TEXT,                 -- daily repeating start "HH:MM" (local)
   duration_sec     INTEGER,              -- programme length for EPG/schedule
@@ -79,10 +98,15 @@ CREATE TABLE IF NOT EXISTS playback_state (
   playing    BOOLEAN NOT NULL DEFAULT true,
   volume     INTEGER NOT NULL DEFAULT 50 CHECK (volume BETWEEN 0 AND 100),
   muted      BOOLEAN NOT NULL DEFAULT false,
-  quality    TEXT NOT NULL DEFAULT 'auto',  -- auto|360|480|720|1080
+  quality    TEXT NOT NULL DEFAULT 'auto',  -- requested: auto|360|480|720|1080
+  actual_quality TEXT,                      -- reported by the TV itself
   guide_on   BOOLEAN NOT NULL DEFAULT false,
   last_actor_name TEXT,
   last_action     TEXT,
+  seek_to    DOUBLE PRECISION,              -- one-shot seek (restartShow: 0)
+  restart_at TIMESTAMPTZ,                   -- when the restart was requested
+  restart_override_show_id TEXT REFERENCES shows(id) ON DELETE SET NULL,
+  restart_override_at TIMESTAMPTZ,          -- schedule tick holds off until next boundary
   previous_channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
   updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -117,16 +141,45 @@ CREATE TABLE IF NOT EXISTS reminders (
 -- exactly these statements on every boot, so they never need running by
 -- hand (they are mirrored in neon-update.sql for reference).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
+-- Existing users are grandfathered verified: add nullable, backfill true,
+-- then default false for new registrations.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN;
+UPDATE users SET email_verified = true WHERE email_verified IS NULL;
+ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT false;
+ALTER TABLE users ALTER COLUMN email_verified SET NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_expires_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS screensaver_settings TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS channel_number INTEGER;
+ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'share';
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS schedule_time TEXT;
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'youtube'
+  CHECK (source_type IN ('youtube','mp4','webm','hls','embed'));
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS source_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS poster_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'show'
+  CHECK (media_type IN ('show','movie','episode'));
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS season_number INTEGER CHECK (season_number >= 0);
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS episode_number INTEGER CHECK (episode_number >= 0);
+-- Non-YouTube shows store youtube_video_id = '' (column stays NOT NULL).
+ALTER TABLE shows ALTER COLUMN youtube_video_id SET DEFAULT '';
 ALTER TABLE tvs ADD COLUMN IF NOT EXISTS remote_locked BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS previous_channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS quality TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS actual_quality TEXT;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS guide_on BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS last_actor_name TEXT;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS last_action TEXT;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS seek_to DOUBLE PRECISION;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_at TIMESTAMPTZ;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_override_show_id TEXT REFERENCES shows(id) ON DELETE SET NULL;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_override_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS channels_public_idx ON channels(is_public) WHERE is_public;
 CREATE INDEX IF NOT EXISTS reminders_user_idx ON reminders(user_id);

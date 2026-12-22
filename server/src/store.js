@@ -44,8 +44,18 @@ function nextChannelNumber(ownedChannels) {
 
 const PLAYBACK_DEFAULTS = {
   channelId: null, showId: null, playing: true, volume: 50, muted: false,
-  quality: 'auto', guideOn: false, lastActorName: null, lastAction: null,
+  quality: 'auto', actualQuality: null, guideOn: false, lastActorName: null, lastAction: null,
   previousChannelId: null, updatedBy: null,
+  // restartShow: seekTo/restartAt tell the TV to seek to 0 once (keyed by
+  // restartAt); restartOverride* stops the schedule tick switching away
+  // from the restarted show until the next scheduled boundary.
+  seekTo: null, restartAt: null, restartOverrideShowId: null, restartOverrideAt: null,
+};
+
+const parseJson = (t) => {
+  if (!t) return null;
+  if (typeof t === 'object') return t;
+  try { return JSON.parse(t); } catch { return null; }
 };
 
 /* ---------------- in-memory implementation ---------------- */
@@ -61,10 +71,51 @@ function memoryStore() {
   return {
     mode: 'memory',
     async init() {},
-    async createUser(u) { const row = { id: id(), theme: null, createdAt: new Date(), ...u }; row.theme = parseTheme(row.theme); users.set(row.id, row); return row; },
+    async createUser(u) {
+      const row = {
+        id: id(), theme: null, createdAt: new Date(), avatarUrl: '', emailVerified: false,
+        tokenVersion: 0, verificationTokenHash: null, verificationExpiresAt: null,
+        resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null, ...u,
+      };
+      row.theme = parseTheme(row.theme);
+      row.screensaverSettings = parseJson(row.screensaverSettings);
+      row.avatarUrl = row.avatarUrl || '';
+      row.emailVerified = !!row.emailVerified;
+      row.tokenVersion = Number(row.tokenVersion) || 0;
+      users.set(row.id, row); return row;
+    },
     async findUserByEmail(email) { return [...users.values()].find((u) => u.email === email) || null; },
     async findUserById(uid) { return users.get(uid) || null; },
+    async findUserByVerificationHash(hash) {
+      return [...users.values()].find((u) => u.verificationTokenHash && u.verificationTokenHash === hash) || null;
+    },
+    async findUserByResetHash(hash) {
+      return [...users.values()].find((u) => u.resetTokenHash && u.resetTokenHash === hash) || null;
+    },
+    async updateUser(uid, patch) { const u = users.get(uid); if (!u) return null; return assignDefined(u, patch); },
     async updateUserTheme(uid, theme) { const u = users.get(uid); if (!u) return null; u.theme = theme; return u; },
+    async deleteUser(uid) {
+      if (!users.has(uid)) return false;
+      // Owned channels (and their shows/members/reminders) go with the user.
+      for (const c of [...channels.values()].filter((x) => x.ownerId === uid)) {
+        channels.delete(c.id);
+        for (const [k, s] of shows) if (s.channelId === c.id) shows.delete(k);
+        for (const [k, m] of members) if (m.channelId === c.id) members.delete(k);
+        for (const [k, r] of reminders) if (r.channelId === c.id) reminders.delete(k);
+      }
+      // Owned TVs are deleted (playback/guests/permissions with them);
+      // memberships, reminders and remote permissions elsewhere are removed.
+      for (const t of [...tvs.values()].filter((x) => x.ownerId === uid)) {
+        tvs.delete(t.id); playback.delete(t.id);
+        for (const [k, g] of guests) if (g.tvId === t.id) guests.delete(k);
+        for (const k of [...remotePerms]) if (k.startsWith(`${t.id}:`)) remotePerms.delete(k);
+      }
+      for (const [k, m] of members) if (m.userId === uid) members.delete(k);
+      for (const [k, r] of reminders) if (r.userId === uid) reminders.delete(k);
+      for (const k of [...remotePerms]) if (k.endsWith(`:${uid}`)) remotePerms.delete(k);
+      users.delete(uid);
+      return true;
+    },
 
     async createChannel(c) {
       const owned = [...channels.values()].filter((x) => x.ownerId === c.ownerId);
@@ -76,7 +127,7 @@ function memoryStore() {
       if (row.channelNumber == null) row.channelNumber = nextChannelNumber(owned);
       row.logoUrl = row.logoUrl || ''; row.isPublic = !!row.isPublic;
       channels.set(row.id, row);
-      members.set(mkey(row.id, row.ownerId), { channelId: row.id, userId: row.ownerId, role: 'owner' });
+      members.set(mkey(row.id, row.ownerId), { channelId: row.id, userId: row.ownerId, role: 'owner', source: 'owner' });
       return row;
     },
     async getChannel(cid) { return channels.get(cid) || null; },
@@ -84,7 +135,10 @@ function memoryStore() {
     async listChannelsForUser(uid) {
       const ids = [...members.values()].filter((m) => m.userId === uid).map((m) => m.channelId);
       const list = ids.map((cid) => channels.get(cid)).filter(Boolean)
-        .map((c) => ({ ...c, myRole: members.get(mkey(c.id, uid)).role }));
+        .map((c) => {
+          const m = members.get(mkey(c.id, uid));
+          return { ...c, myRole: m.role, source: m.source || 'share', memberSource: m.source || 'share' };
+        });
       return withDisplayNumbers(list);
     },
     async listPublicChannels(q = '') {
@@ -106,21 +160,42 @@ function memoryStore() {
       for (const [k, m] of members) if (m.channelId === cid) members.delete(k);
       for (const [k, r] of reminders) if (r.channelId === cid) reminders.delete(k);
     },
-    async addMember(channelId, userId, role) {
+    async addMember(channelId, userId, role, source = 'share') {
       const existing = members.get(mkey(channelId, userId));
-      if (existing) return existing;
-      const row = { channelId, userId, role }; members.set(mkey(channelId, userId), row); return row;
+      if (existing) {
+        // Subscribing via the store marks an existing non-owner membership
+        // as a store subscription (role is never downgraded/upgraded here).
+        if (source === 'store' && existing.role !== 'owner') existing.source = 'store';
+        return existing;
+      }
+      const row = { channelId, userId, role, source }; members.set(mkey(channelId, userId), row); return row;
     },
     async getMember(channelId, userId) { return members.get(mkey(channelId, userId)) || null; },
     async listMembers(channelId) {
       return [...members.values()].filter((m) => m.channelId === channelId)
-        .map((m) => ({ ...m, email: users.get(m.userId)?.email || '', name: users.get(m.userId)?.name || '' }));
+        .map((m) => ({ ...m, source: m.source || 'share', email: users.get(m.userId)?.email || '', name: users.get(m.userId)?.name || '' }));
     },
     async setMemberRole(channelId, userId, role) { const m = members.get(mkey(channelId, userId)); if (m) m.role = role; return m || null; },
-    async removeMember(channelId, userId) { members.delete(mkey(channelId, userId)); },
+    async removeMember(channelId, userId) {
+      members.delete(mkey(channelId, userId));
+      for (const [k, r] of reminders) if (r.channelId === channelId && r.userId === userId) reminders.delete(k);
+    },
 
     async createShow(s) {
-      const row = { id: id(), createdAt: new Date(), sortOrder: 0, startTime: null, scheduleTime: null, durationSec: null, ...s };
+      const row = {
+        id: id(), createdAt: new Date(), sortOrder: 0, startTime: null, scheduleTime: null,
+        durationSec: null, youtubeVideoId: '', youtubeUrl: '',
+        sourceType: 'youtube', sourceUrl: '', posterUrl: '', mediaType: 'show',
+        seasonNumber: null, episodeNumber: null, ...s,
+      };
+      row.youtubeVideoId = row.youtubeVideoId || '';
+      row.youtubeUrl = row.youtubeUrl || '';
+      row.sourceType = row.sourceType || 'youtube';
+      row.sourceUrl = row.sourceUrl || '';
+      row.posterUrl = row.posterUrl || '';
+      row.mediaType = row.mediaType || 'show';
+      row.seasonNumber = row.seasonNumber ?? null;
+      row.episodeNumber = row.episodeNumber ?? null;
       shows.set(row.id, row); return row;
     },
     async getShow(sid) { return shows.get(sid) || null; },
@@ -132,6 +207,10 @@ function memoryStore() {
     async deleteShow(sid) {
       shows.delete(sid);
       for (const [k, r] of reminders) if (r.showId === sid) reminders.delete(k);
+    },
+    async reorderShows(channelId, orderedIds) {
+      orderedIds.forEach((sid, i) => { const s = shows.get(sid); if (s && s.channelId === channelId) s.sortOrder = i; });
+      return this.listShows(channelId);
     },
 
     async createTv(t) { const row = { id: id(), pairingCode: code(6), ownerId: null, remoteLocked: false, createdAt: new Date(), ...t }; row.remoteLocked = !!row.remoteLocked; tvs.set(row.id, row); return row; },
@@ -195,17 +274,44 @@ function memoryStore() {
 // manual SQL is ever needed. Mirrored in neon-update.sql.
 const MIGRATION_SQL = `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN;
+UPDATE users SET email_verified = true WHERE email_verified IS NULL;
+ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT false;
+ALTER TABLE users ALTER COLUMN email_verified SET NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_token_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_expires_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS screensaver_settings TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS channel_number INTEGER;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS logo_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE channel_members ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'share';
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS schedule_time TEXT;
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'youtube'
+  CHECK (source_type IN ('youtube','mp4','webm','hls','embed'));
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS source_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS poster_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'show'
+  CHECK (media_type IN ('show','movie','episode'));
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS season_number INTEGER CHECK (season_number >= 0);
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS episode_number INTEGER CHECK (episode_number >= 0);
+-- Non-YouTube shows store youtube_video_id = '' (column stays NOT NULL).
+ALTER TABLE shows ALTER COLUMN youtube_video_id SET DEFAULT '';
 ALTER TABLE tvs ADD COLUMN IF NOT EXISTS remote_locked BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS previous_channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS quality TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS actual_quality TEXT;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS guide_on BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS last_actor_name TEXT;
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS last_action TEXT;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS seek_to DOUBLE PRECISION;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_at TIMESTAMPTZ;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_override_show_id TEXT REFERENCES shows(id) ON DELETE SET NULL;
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_override_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS guest_sessions (
   id TEXT PRIMARY KEY,
   tv_id TEXT NOT NULL REFERENCES tvs(id) ON DELETE CASCADE,
@@ -232,22 +338,45 @@ function pgStore(connectionString) {
   const pool = new Pool({ connectionString });
   const q = (text, params) => pool.query(text, params).then((r) => r.rows);
   const one = async (text, params) => (await q(text, params))[0] || null;
-  const user = (r) => r && ({ id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash, role: r.role, theme: parseTheme(r.theme), createdAt: r.created_at });
+  const user = (r) => r && ({
+    id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash, role: r.role,
+    theme: parseTheme(r.theme), createdAt: r.created_at,
+    avatarUrl: r.avatar_url || '', emailVerified: !!r.email_verified,
+    tokenVersion: Number(r.token_version) || 0,
+    verificationTokenHash: r.verification_token_hash || null,
+    verificationExpiresAt: r.verification_expires_at || null,
+    resetTokenHash: r.reset_token_hash || null,
+    resetExpiresAt: r.reset_expires_at || null,
+    screensaverSettings: parseJson(r.screensaver_settings),
+  });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
     channelNumber: r.channel_number ?? null, logoUrl: r.logo_url || '', isPublic: !!r.is_public,
     createdAt: r.created_at,
     ...(r.my_role ? { myRole: r.my_role } : {}),
+    ...(r.my_source ? { source: r.my_source, memberSource: r.my_source } : {}),
     ...(r.show_count !== undefined ? { showCount: Number(r.show_count) } : {}),
     ...(r.owner_name !== undefined ? { ownerName: r.owner_name || '' } : {}),
   });
-  const show = (r) => r && ({ id: r.id, channelId: r.channel_id, title: r.title, youtubeVideoId: r.youtube_video_id, youtubeUrl: r.youtube_url, startTime: r.start_time, scheduleTime: r.schedule_time || null, durationSec: r.duration_sec, sortOrder: r.sort_order, createdAt: r.created_at });
+  const show = (r) => r && ({
+    id: r.id, channelId: r.channel_id, title: r.title,
+    youtubeVideoId: r.youtube_video_id || '', youtubeUrl: r.youtube_url || '',
+    sourceType: r.source_type || 'youtube', sourceUrl: r.source_url || '',
+    posterUrl: r.poster_url || '', mediaType: r.media_type || 'show',
+    seasonNumber: r.season_number ?? null, episodeNumber: r.episode_number ?? null,
+    startTime: r.start_time, scheduleTime: r.schedule_time || null,
+    durationSec: r.duration_sec, sortOrder: r.sort_order, createdAt: r.created_at,
+  });
   const tv = (r) => r && ({ id: r.id, ownerId: r.owner_id, name: r.name, pairingCode: r.pairing_code, remoteLocked: !!r.remote_locked, createdAt: r.created_at });
   const play = (r) => r && ({
     tvId: r.tv_id, channelId: r.channel_id, showId: r.show_id, playing: r.playing, volume: r.volume,
-    muted: !!r.muted, quality: r.quality || 'auto', guideOn: !!r.guide_on,
+    muted: !!r.muted, quality: r.quality || 'auto', actualQuality: r.actual_quality || null,
+    guideOn: !!r.guide_on,
     lastActorName: r.last_actor_name || null, lastAction: r.last_action || null,
     previousChannelId: r.previous_channel_id || null, updatedBy: r.updated_by, updatedAt: r.updated_at,
+    seekTo: r.seek_to ?? null, restartAt: r.restart_at || null,
+    restartOverrideShowId: r.restart_override_show_id || null,
+    restartOverrideAt: r.restart_override_at || null,
   });
   const guest = (r) => r && ({ id: r.id, tvId: r.tv_id, guestCode: r.guest_code, pinHash: r.pin_hash, name: r.name || '', expiresAt: r.expires_at, revoked: !!r.revoked, createdAt: r.created_at });
   const reminder = (r) => r && ({ id: r.id, userId: r.user_id, channelId: r.channel_id, showId: r.show_id, minutesBefore: r.minutes_before, notifiedAt: r.notified_at, createdAt: r.created_at });
@@ -260,14 +389,46 @@ function pgStore(connectionString) {
       await pool.query(MIGRATION_SQL);
     },
     async createUser(u) {
-      return user(await one('INSERT INTO users(id,email,name,password_hash,role,theme) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
-        [id(), u.email, u.name || '', u.passwordHash, u.role || 'user', u.theme ? JSON.stringify(u.theme) : null]));
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+        [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
+          u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
+          Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
+          u.resetTokenHash || null, u.resetExpiresAt || null,
+          u.screensaverSettings ? JSON.stringify(u.screensaverSettings) : null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
+    async findUserByVerificationHash(hash) {
+      return user(await one('SELECT * FROM users WHERE verification_token_hash=$1', [hash]));
+    },
+    async findUserByResetHash(hash) {
+      return user(await one('SELECT * FROM users WHERE reset_token_hash=$1', [hash]));
+    },
+    async updateUser(uid, patch) {
+      const cur = await store.findUserById(uid); if (!cur) return null;
+      const n = { ...cur };
+      for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
+      return user(await one(`UPDATE users SET email=$2, name=$3, password_hash=$4, role=$5, theme=$6,
+          avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
+          verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14
+        WHERE id=$1 RETURNING *`,
+        [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
+          n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
+          Number(n.tokenVersion) || 0, n.verificationTokenHash || null, n.verificationExpiresAt || null,
+          n.resetTokenHash || null, n.resetExpiresAt || null,
+          n.screensaverSettings ? JSON.stringify(n.screensaverSettings) : null]));
+    },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',
         [uid, theme ? JSON.stringify(theme) : null]));
+    },
+    async deleteUser(uid) {
+      // Owned TVs deleted explicitly; owned channels/memberships/reminders
+      // cascade from the users row (see schema FKs).
+      await q('DELETE FROM tvs WHERE owner_id=$1', [uid]);
+      const rows = await q('DELETE FROM users WHERE id=$1 RETURNING id', [uid]);
+      return rows.length > 0;
     },
 
     async createChannel(c) {
@@ -280,13 +441,13 @@ function pgStore(connectionString) {
       const row = channel(await one(
         'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
         [id(), c.ownerId, c.name, c.description || '', code(8), number, c.logoUrl || '', !!c.isPublic]));
-      await q("INSERT INTO channel_members(channel_id,user_id,role) VALUES($1,$2,'owner')", [row.id, c.ownerId]);
+      await q("INSERT INTO channel_members(channel_id,user_id,role,source) VALUES($1,$2,'owner','owner')", [row.id, c.ownerId]);
       return row;
     },
     async getChannel(cid) { return channel(await one('SELECT * FROM channels WHERE id=$1', [cid])); },
     async findChannelByShareCode(sc) { return channel(await one('SELECT * FROM channels WHERE share_code=$1', [sc])); },
     async listChannelsForUser(uid) {
-      const rows = (await q(`SELECT c.*, m.role AS my_role FROM channels c
+      const rows = (await q(`SELECT c.*, m.role AS my_role, m.source AS my_source FROM channels c
         JOIN channel_members m ON m.channel_id=c.id WHERE m.user_id=$1
         ORDER BY c.channel_number NULLS LAST, c.created_at`, [uid])).map(channel);
       return withDisplayNumbers(rows);
@@ -310,29 +471,40 @@ function pgStore(connectionString) {
         [cid, n.name, n.description || '', n.shareCode, n.channelNumber ?? null, n.logoUrl || '', !!n.isPublic]));
     },
     async deleteChannel(cid) { await q('DELETE FROM channels WHERE id=$1', [cid]); },
-    async addMember(channelId, userId, role) {
-      await q('INSERT INTO channel_members(channel_id,user_id,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [channelId, userId, role]);
+    async addMember(channelId, userId, role, source = 'share') {
+      await q(`INSERT INTO channel_members(channel_id,user_id,role,source) VALUES($1,$2,$3,$4)
+        ON CONFLICT (channel_id,user_id) DO UPDATE SET source =
+          CASE WHEN EXCLUDED.source='store' AND channel_members.role <> 'owner'
+               THEN 'store' ELSE channel_members.source END`,
+        [channelId, userId, role, source]);
       return store.getMember(channelId, userId);
     },
     async getMember(channelId, userId) {
       const r = await one('SELECT * FROM channel_members WHERE channel_id=$1 AND user_id=$2', [channelId, userId]);
-      return r && ({ channelId: r.channel_id, userId: r.user_id, role: r.role });
+      return r && ({ channelId: r.channel_id, userId: r.user_id, role: r.role, source: r.source || 'share' });
     },
     async listMembers(channelId) {
       return (await q(`SELECT m.*, u.email, u.name FROM channel_members m JOIN users u ON u.id=m.user_id WHERE m.channel_id=$1`, [channelId]))
-        .map((r) => ({ channelId: r.channel_id, userId: r.user_id, role: r.role, email: r.email, name: r.name }));
+        .map((r) => ({ channelId: r.channel_id, userId: r.user_id, role: r.role, source: r.source || 'share', email: r.email, name: r.name }));
     },
     async setMemberRole(channelId, userId, role) {
       await q('UPDATE channel_members SET role=$3 WHERE channel_id=$1 AND user_id=$2', [channelId, userId, role]);
       return store.getMember(channelId, userId);
     },
-    async removeMember(channelId, userId) { await q('DELETE FROM channel_members WHERE channel_id=$1 AND user_id=$2', [channelId, userId]); },
+    async removeMember(channelId, userId) {
+      await q('DELETE FROM reminders WHERE channel_id=$1 AND user_id=$2', [channelId, userId]);
+      await q('DELETE FROM channel_members WHERE channel_id=$1 AND user_id=$2', [channelId, userId]);
+    },
 
     async createShow(s) {
-      return show(await one(`INSERT INTO shows(id,channel_id,title,youtube_video_id,youtube_url,start_time,schedule_time,duration_sec,sort_order)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [id(), s.channelId, s.title, s.youtubeVideoId, s.youtubeUrl || '', s.startTime || null,
-          s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0]));
+      return show(await one(`INSERT INTO shows(id,channel_id,title,youtube_video_id,youtube_url,
+          source_type,source_url,poster_url,media_type,season_number,episode_number,
+          start_time,schedule_time,duration_sec,sort_order)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+        [id(), s.channelId, s.title, s.youtubeVideoId || '', s.youtubeUrl || '',
+          s.sourceType || 'youtube', s.sourceUrl || '', s.posterUrl || '',
+          s.mediaType || 'show', s.seasonNumber ?? null, s.episodeNumber ?? null,
+          s.startTime || null, s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0]));
     },
     async getShow(sid) { return show(await one('SELECT * FROM shows WHERE id=$1', [sid])); },
     async listShows(channelId) { return (await q('SELECT * FROM shows WHERE channel_id=$1 ORDER BY sort_order, created_at', [channelId])).map(show); },
@@ -340,10 +512,22 @@ function pgStore(connectionString) {
       const cur = await store.getShow(sid); if (!cur) return null;
       const n = { ...cur };
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
-      return show(await one(`UPDATE shows SET title=$2,youtube_video_id=$3,youtube_url=$4,start_time=$5,schedule_time=$6,duration_sec=$7,sort_order=$8 WHERE id=$1 RETURNING *`,
-        [sid, n.title, n.youtubeVideoId, n.youtubeUrl || '', n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0]));
+      return show(await one(`UPDATE shows SET title=$2,youtube_video_id=$3,youtube_url=$4,
+          source_type=$5,source_url=$6,poster_url=$7,media_type=$8,season_number=$9,episode_number=$10,
+          start_time=$11,schedule_time=$12,duration_sec=$13,sort_order=$14
+        WHERE id=$1 RETURNING *`,
+        [sid, n.title, n.youtubeVideoId || '', n.youtubeUrl || '',
+          n.sourceType || 'youtube', n.sourceUrl || '', n.posterUrl || '',
+          n.mediaType || 'show', n.seasonNumber ?? null, n.episodeNumber ?? null,
+          n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0]));
     },
     async deleteShow(sid) { await q('DELETE FROM shows WHERE id=$1', [sid]); },
+    async reorderShows(channelId, orderedIds) {
+      for (let i = 0; i < orderedIds.length; i += 1) {
+        await q('UPDATE shows SET sort_order=$3 WHERE id=$1 AND channel_id=$2', [orderedIds[i], channelId, i]);
+      }
+      return store.listShows(channelId);
+    },
 
     async createTv(t) {
       return tv(await one('INSERT INTO tvs(id,owner_id,name,pairing_code,remote_locked) VALUES($1,$2,$3,$4,$5) RETURNING *',
@@ -375,12 +559,14 @@ function pgStore(connectionString) {
     async setPlayback(tvId, patch) {
       const cur = (await store.getPlayback(tvId)) || { ...PLAYBACK_DEFAULTS };
       const n = { ...cur, ...patch };
-      return play(await one(`INSERT INTO playback_state(tv_id,channel_id,show_id,playing,volume,muted,quality,guide_on,last_actor_name,last_action,previous_channel_id,updated_by,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
-        ON CONFLICT (tv_id) DO UPDATE SET channel_id=$2,show_id=$3,playing=$4,volume=$5,muted=$6,quality=$7,guide_on=$8,last_actor_name=$9,last_action=$10,previous_channel_id=$11,updated_by=$12,updated_at=now()
+      return play(await one(`INSERT INTO playback_state(tv_id,channel_id,show_id,playing,volume,muted,quality,actual_quality,guide_on,last_actor_name,last_action,previous_channel_id,updated_by,seek_to,restart_at,restart_override_show_id,restart_override_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
+        ON CONFLICT (tv_id) DO UPDATE SET channel_id=$2,show_id=$3,playing=$4,volume=$5,muted=$6,quality=$7,actual_quality=$8,guide_on=$9,last_actor_name=$10,last_action=$11,previous_channel_id=$12,updated_by=$13,seek_to=$14,restart_at=$15,restart_override_show_id=$16,restart_override_at=$17,updated_at=now()
         RETURNING *`,
-        [tvId, n.channelId, n.showId, n.playing, n.volume, !!n.muted, n.quality || 'auto', !!n.guideOn,
-          n.lastActorName || null, n.lastAction || null, n.previousChannelId || null, n.updatedBy || null]));
+        [tvId, n.channelId, n.showId, n.playing, n.volume, !!n.muted, n.quality || 'auto',
+          n.actualQuality || null, !!n.guideOn,
+          n.lastActorName || null, n.lastAction || null, n.previousChannelId || null, n.updatedBy || null,
+          n.seekTo ?? null, n.restartAt || null, n.restartOverrideShowId || null, n.restartOverrideAt || null]));
     },
 
     async createGuestSession(g) {

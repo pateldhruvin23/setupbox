@@ -47,6 +47,12 @@ const I = {
   x: 'M6 6l12 12|M18 6L6 18',
   expand: 'M8 3H3v5|M16 3h5v5|M8 21H3v-5|M16 21h5v-5',
   shrink: 'M8 3v5H3|M16 3v5h5|M8 21v-5H3|M16 21v-5h5',
+  menu: 'M4 7h16|M4 12h16|M4 17h16',
+  restart: 'M3 12a9 9 0 1 0 3-6.7L3 8|M3 3v5h5',
+  user: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c1.5-4 5-6 8-6s6.5 2 8 6',
+  check: 'M4 12.5l5 5L20 6.5',
+  grip: 'M9 5h.01|M15 5h.01|M9 12h.01|M15 12h.01|M9 19h.01|M15 19h.01',
+  mail: 'M3 6h18v12H3z|M3 7l9 6 9-6',
 };
 
 /* ------------------------------------------------------------------ */
@@ -79,6 +85,80 @@ const useUser = () => {
   return [user, setUser];
 };
 
+/* Phone = narrow + coarse pointer. TV screen is television-only there. */
+const PHONE_MQ = '(max-width: 768px) and (pointer: coarse)';
+function useIsPhone() {
+  const [phone, setPhone] = useState(() => window.matchMedia?.(PHONE_MQ).matches || false);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE_MQ);
+    const on = () => setPhone(mq.matches);
+    on();
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return phone;
+}
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches
+  || window.matchMedia?.('(display-mode: fullscreen)').matches || navigator.standalone === true;
+const isViewOnly = (c) => !!(c?.viewOnly || c?.access === 'view' || c?.access === 'view-only' || c?.subscribed);
+const fmtDuration = (sec) => {
+  if (!sec && sec !== 0) return '';
+  const m = Math.round(Number(sec) / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.max(1, m)} min`;
+};
+const qualityLabel = (q) => (!q || q === 'auto' ? 'Auto' : `${String(q).replace(/p$/, '')}p`);
+/* Custom sources: youtube | mp4 | webm | hls | embed */
+const showSourceUrl = (sh) => sh?.source_url || sh?.sourceUrl || '';
+const showPoster = (sh) => sh?.poster_url || sh?.posterUrl || sh?.thumbnail
+  || (sh?.youtubeVideoId ? `https://i.ytimg.com/vi/${sh.youtubeVideoId}/hqdefault.jpg` : '');
+function detectSourceType(url) {
+  const clean = String(url || '').split(/[?#]/)[0].toLowerCase();
+  if (/\.(mp4|m4v)$/.test(clean)) return 'mp4';
+  if (/\.webm$/.test(clean)) return 'webm';
+  if (/\.m3u8$/.test(clean)) return 'hls';
+  return '';
+}
+const showSourceType = (sh) => sh?.source_type || sh?.sourceType
+  || detectSourceType(showSourceUrl(sh))
+  || (showSourceUrl(sh) ? 'embed' : 'youtube');
+const seBadge = (sh) => {
+  const season = sh?.season_number ?? sh?.seasonNumber;
+  const ep = sh?.episode_number ?? sh?.episodeNumber;
+  if (season == null && ep == null) return '';
+  return `S${String(season ?? 1).padStart(2, '0')}E${String(ep ?? 1).padStart(2, '0')}`;
+};
+const mediaTypeOf = (sh) => sh?.media_type || sh?.mediaType || 'show';
+const mediaBadge = (sh) => seBadge(sh)
+  || (mediaTypeOf(sh) === 'movie' ? 'Movie' : mediaTypeOf(sh) === 'episode' ? 'Episode' : '');
+function Avatar({ user, size = 34 }) {
+  const [broken, setBroken] = useState(false);
+  const src = user?.avatar_url || user?.avatarUrl || '';
+  useEffect(() => setBroken(false), [src]);
+  if (src && !broken) {
+    return <img className="avatar" style={{ width: size, height: size }} src={src} alt=""
+      onError={() => setBroken(true)} />;
+  }
+  return (
+    <span className="avatar avatar-fallback" style={{ width: size, height: size, fontSize: size * 0.42 }}>
+      {(user?.name || user?.email || '?').slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+/* 403 email_unverified -> friendly message with a route to Profile. */
+function GatedNotice({ error }) {
+  if (!error) return null;
+  if (error.code === 'email_unverified' || error.status === 403 && /verif/i.test(error.message || '')) {
+    return (
+      <p className="error banner" role="alert">
+        <Icon d={I.mail} size={16} /> Please verify your email first to do that.
+        <Link className="inline-link" to="/profile">Verify in Profile</Link>
+      </p>
+    );
+  }
+  return <p className="error banner" role="alert">{error.message || String(error)}</p>;
+}
+const asErr = (e) => (e instanceof Error ? e : new Error(String(e)));
+
 function useClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -104,10 +184,11 @@ function progressOf(entry) {
 /** Channel logo with initial-letter fallback. */
 function Logo({ channel, size = 40, className = '' }) {
   const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [channel?.logoUrl]);
-  if (channel?.logoUrl && !broken) {
+  const src = channel?.logoUrl || channel?.logo_url || '';
+  useEffect(() => setBroken(false), [src]);
+  if (src && !broken) {
     return <img className={`chan-logo ${className}`} style={{ width: size, height: size }}
-      src={channel.logoUrl} alt="" onError={() => setBroken(true)} />;
+      src={src} alt="" onError={() => setBroken(true)} />;
   }
   return (
     <span className={`chan-logo chan-logo-fallback ${className}`} style={{ width: size, height: size, fontSize: size * 0.42 }}>
@@ -154,16 +235,15 @@ const WEATHER_LABELS = [
   [85, 'Snow showers'], [86, 'Snow showers'], [95, 'Thunderstorm'], [96, 'Thunderstorm'], [99, 'Thunderstorm'],
 ];
 const weatherLabel = (code) => WEATHER_LABELS.find(([c]) => c === code)?.[1] || 'Weather';
-function useWeather() {
-  const [weather, setWeather] = useState(() => {
-    try {
-      const c = JSON.parse(localStorage.getItem('stb_weather') || 'null');
-      return c && Date.now() - c.at < 30 * 60 * 1000 ? c : null;
-    } catch { return null; }
-  });
+function useWeather(city = '') {
+  const cacheKey = `stb_weather_${(city || 'here').toLowerCase()}`;
+  const [weather, setWeather] = useState(null);
   useEffect(() => {
-    if (weather) return;
     let cancelled = false;
+    try {
+      const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+      if (c && Date.now() - c.at < 30 * 60 * 1000) { setWeather(c); return undefined; }
+    } catch { /* refetch below */ }
     const fetchFor = (lat, lon) => {
       fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`)
         .then((r) => r.json())
@@ -174,12 +254,20 @@ function useWeather() {
             temp: Math.round(d.current.temperature_2m),
             label: weatherLabel(d.current.weather_code),
           };
-          localStorage.setItem('stb_weather', JSON.stringify(w));
+          localStorage.setItem(cacheKey, JSON.stringify(w));
           setWeather(w);
         })
         .catch(() => {});
     };
-    if (navigator.geolocation) {
+    if (city) {
+      fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`)
+        .then((r) => r.json())
+        .then((d) => {
+          const hit = d.results?.[0];
+          if (!cancelled && hit) fetchFor(hit.latitude, hit.longitude);
+        })
+        .catch(() => {});
+    } else if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (p) => fetchFor(p.coords.latitude.toFixed(4), p.coords.longitude.toFixed(4)),
         () => fetchFor(51.5074, -0.1278), // London fallback
@@ -188,16 +276,18 @@ function useWeather() {
     } else fetchFor(51.5074, -0.1278);
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [city]);
   return weather;
 }
 
 /* ------------------------------------------------------------------ */
 /* Nav: links, theme control, reminders bell, install prompt           */
 /* ------------------------------------------------------------------ */
-function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
+function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone }) {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [bellOpen, setBellOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [reminders, setReminders] = useState([]);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(null);
@@ -207,6 +297,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
     api('/api/reminders').then((d) => setReminders(d.reminders || [])).catch(() => {});
   }, [user]);
   useEffect(loadReminders, [loadReminders]);
+  useEffect(() => { setMenuOpen(false); setBellOpen(false); }, [pathname]);
 
   useEffect(() => {
     if (!user) return;
@@ -225,81 +316,124 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall }) {
     return () => socket.off('notification:reminder', onReminder);
   }, [user, loadReminders]);
 
-  if (pathname === '/tv') return null; // TV screen is pure player, no website chrome
-  const link = (to, label) => <Link to={to} className={pathname === to ? 'active' : ''}>{label}</Link>;
+  if (pathname === '/tv' && !isPhone) return null; // TV screen is pure player; phone block keeps chrome
+  const link = (to, label, icon) => (
+    <Link key={to} to={to} className={pathname === to ? 'active' : ''}>
+      {icon && <Icon d={icon} size={16} />}{label}
+    </Link>
+  );
+  const links = [
+    ...(!isPhone ? [['/tv', 'TV', I.tv]] : []),
+    ['/remote', 'Remote', I.remote],
+    ['/guide', 'Guide', I.guide],
+    ['/store', 'Store', I.store],
+    ['/admin', 'Studio', I.sliders],
+  ];
+  const logout = () => { setToken(''); setUser(null); resetSocket(); setMenuOpen(false); navigate('/'); };
+  const themeCtl = (
+    <span className="theme-ctl" role="group" aria-label="Theme">
+      <button className="icon-btn" aria-label={theme.mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        onClick={() => onTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' })}>
+        <Icon d={theme.mode === 'dark' ? I.sun : I.moon} size={17} />
+      </button>
+      {ACCENTS.map((a) => (
+        <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
+          aria-label={`${ACCENT_LABELS[a]} accent`} title={ACCENT_LABELS[a]} onClick={() => onTheme({ ...theme, accent: a })} />
+      ))}
+    </span>
+  );
+  const bell = user && (
+    <span className="bell-wrap">
+      <button className="icon-btn" aria-label="Reminders" aria-expanded={bellOpen}
+        onClick={() => { setBellOpen(!bellOpen); loadReminders(); }}>
+        <Icon d={I.bell} size={18} />
+        {reminders.length > 0 && <span className="bell-count">{reminders.length}</span>}
+      </button>
+      {bellOpen && (
+        <div className="bell-panel" role="dialog" aria-label="Your reminders">
+          <h3>Reminders</h3>
+          {reminders.length === 0 && <p className="muted small">No reminders yet. Tap the bell next to an upcoming show in the Guide.</p>}
+          {reminders.map((r) => (
+            <div key={r.id} className="reminder-row">
+              <span className="guide-name">{r.showTitle}
+                <small>{r.channelName} · {r.nextStartsAt ? fmtTime(r.nextStartsAt) : ''} · {r.minutesBefore} min before</small>
+              </span>
+              <button className="btn btn-danger-ghost btn-sm" onClick={async () => {
+                await api(`/api/reminders/${r.id}`, { method: 'DELETE' }).catch(() => {});
+                loadReminders();
+              }}>Delete</button>
+            </div>
+          ))}
+          {'Notification' in window && Notification.permission !== 'granted' && (
+            <button className="btn btn-glass btn-sm full" onClick={() => Notification.requestPermission()}>
+              Enable browser notifications
+            </button>
+          )}
+          <p className="muted small">Reminders pop up while the app or browser tab is open.</p>
+        </div>
+      )}
+    </span>
+  );
   return (
     <>
       <header className="nav">
-        <Link to="/" className="logo"><span className="logo-mark"><Icon d={I.tv} size={18} /></span>SetupBox</Link>
-        <nav>
-          {link('/tv', 'TV')}
-          {link('/remote', 'Remote')}
-          {link('/guide', 'Guide')}
-          {link('/store', 'Store')}
-          {link('/admin', 'Studio')}
+        <Link to="/" className="logo"><span className="logo-mark"><Icon d={I.tv} size={18} /></span><span className="logo-word">SetupBox</span></Link>
+        <nav className="nav-links" aria-label="Main">
+          {links.map(([to, label]) => link(to, label))}
           {installPrompt && (
             <button className="btn btn-glass btn-sm nav-install" onClick={onInstall}>
               <Icon d={I.download} size={15} /> Install app
             </button>
           )}
-          <span className="theme-ctl" role="group" aria-label="Theme">
-            <button className="icon-btn" aria-label={theme.mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              onClick={() => onTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' })}>
-              <Icon d={theme.mode === 'dark' ? I.sun : I.moon} size={17} />
-            </button>
-            {ACCENTS.map((a) => (
-              <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
-                aria-label={`${ACCENT_LABELS[a]} accent`} title={ACCENT_LABELS[a]} onClick={() => onTheme({ ...theme, accent: a })} />
-            ))}
-          </span>
-          {user && (
-            <span className="bell-wrap">
-              <button className="icon-btn" aria-label="Reminders" aria-expanded={bellOpen}
-                onClick={() => { setBellOpen(!bellOpen); loadReminders(); }}>
-                <Icon d={I.bell} size={18} />
-                {reminders.length > 0 && <span className="bell-count">{reminders.length}</span>}
-              </button>
-              {bellOpen && (
-                <div className="bell-panel" role="dialog" aria-label="Your reminders">
-                  <h3>Reminders</h3>
-                  {reminders.length === 0 && <p className="muted small">No reminders yet. Tap the bell next to an upcoming show in the Guide.</p>}
-                  {reminders.map((r) => (
-                    <div key={r.id} className="reminder-row">
-                      <span className="guide-name">{r.showTitle}
-                        <small>{r.channelName} · {r.nextStartsAt ? fmtTime(r.nextStartsAt) : ''} · {r.minutesBefore} min before</small>
-                      </span>
-                      <button className="btn btn-danger-ghost btn-sm" onClick={async () => {
-                        await api(`/api/reminders/${r.id}`, { method: 'DELETE' }).catch(() => {});
-                        loadReminders();
-                      }}>Delete</button>
-                    </div>
-                  ))}
-                  {'Notification' in window && Notification.permission !== 'granted' && (
-                    <button className="btn btn-glass btn-sm full" onClick={() => Notification.requestPermission()}>
-                      Enable browser notifications
-                    </button>
-                  )}
-                  <p className="muted small">Reminders pop up while the app or browser tab is open.</p>
-                </div>
-              )}
-            </span>
-          )}
+          {themeCtl}
+          {bell}
           {user ? (
             <>
-              <span className="nav-user">{user.email}</span>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setToken(''); setUser(null); resetSocket(); }}>Log out</button>
+              <Link to="/profile" className={`nav-profile ${pathname === '/profile' ? 'active' : ''}`}
+                aria-label="Your profile">
+                <Avatar user={user} size={32} />
+                <span className="nav-user">{user.name || user.email}</span>
+              </Link>
+              <button className="btn btn-ghost btn-sm nav-logout" onClick={logout}>Log out</button>
             </>
           ) : <Link to="/login" className="btn btn-primary btn-sm">Login</Link>}
         </nav>
+        <div className="nav-mobile-actions">
+          {bell}
+          {user
+            ? <Link to="/profile" className="nav-profile" aria-label="Your profile"><Avatar user={user} size={34} /></Link>
+            : <Link to="/login" className="btn btn-primary btn-sm">Login</Link>}
+          <button className="icon-btn nav-menu-btn" aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
+            <Icon d={menuOpen ? I.x : I.menu} size={19} />
+          </button>
+        </div>
       </header>
+      {menuOpen && (
+        <div className="menu-sheet" role="dialog" aria-label="Menu">
+          <nav aria-label="Menu links">
+            {links.map(([to, label, icon]) => link(to, label, icon))}
+            {user && link('/profile', 'Profile', I.user)}
+            {!user && link('/login', 'Login', I.user)}
+          </nav>
+          <div className="menu-sheet-foot">
+            {themeCtl}
+            {installPrompt && (
+              <button className="btn btn-glass btn-sm" onClick={() => { setMenuOpen(false); onInstall(); }}>
+                <Icon d={I.download} size={15} /> Install app
+              </button>
+            )}
+            {user && <button className="btn btn-ghost btn-sm" onClick={logout}>Log out</button>}
+          </div>
+          {user && <p className="muted small menu-user">{user.name ? `${user.name} · ` : ''}{user.email}</p>}
+        </div>
+      )}
       {toast && <div className="app-toast" role="status"><Icon d={I.bell} size={17} /> {toast}</div>}
     </>
   );
 }
 
-function Home({ installPrompt, onInstall }) {
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
+function Home({ installPrompt, onInstall, isPhone, user }) {
   const [posters, setPosters] = useState(DEMO_POSTERS);
   const heroPostersRef = useRef(null);
   /* Real artwork when logged in (EPG show thumbnails, then store logos);
@@ -346,9 +480,16 @@ function Home({ installPrompt, onInstall }) {
           phone — like a real set-top box. Share a channel and it appears on their screen, live.
         </p>
         <div className="hero-cta">
-          <Link className="btn btn-primary btn-lg" to="/tv"><Icon d={I.tv} /> Open on TV</Link>
-          <Link className="btn btn-glass btn-lg" to="/remote"><Icon d={I.remote} /> Phone remote</Link>
-          {installPrompt && (
+          {isPhone ? (
+            <Link className="btn btn-primary btn-lg" to="/remote"><Icon d={I.remote} /> Open remote</Link>
+          ) : (
+            <>
+              <Link className="btn btn-primary btn-lg" to="/tv"><Icon d={I.tv} /> Open on TV</Link>
+              <Link className="btn btn-glass btn-lg" to="/remote"><Icon d={I.remote} /> Phone remote</Link>
+            </>
+          )}
+          {isPhone && <Link className="btn btn-glass btn-lg" to="/guide"><Icon d={I.guide} /> TV guide</Link>}
+          {installPrompt && !isPhone && (
             <button className="btn btn-glass btn-lg" onClick={onInstall}><Icon d={I.download} /> Install app</button>
           )}
         </div>
@@ -358,9 +499,6 @@ function Home({ installPrompt, onInstall }) {
           <span className="pill">Guest remotes</span>
           <span className="pill">QR pairing</span>
         </div>
-        {isIos && !standalone && (
-          <p className="muted small ios-hint">On iPhone/iPad: tap Share, then “Add to Home Screen” to install SetupBox like an app.</p>
-        )}
         </div>
         <div className="hero-posters" ref={heroPostersRef} aria-hidden="true">
           {posters.slice(0, 4).map((poster, i) => (
@@ -376,12 +514,14 @@ function Home({ installPrompt, onInstall }) {
         <h2>Everything a set-top box should do</h2>
       </div>
       <div className="cards stagger">
+        {!isPhone && (
         <Link className="card" to="/tv">
           <span className="card-icon"><Icon d={I.tv} size={24} /></span>
           <h2>TV player</h2>
           <p>A clean, locked full-screen player. On the TV you can only change channel and volume — everything else happens from the phone.</p>
           <span className="card-link">Open player →</span>
         </Link>
+        )}
         <Link className="card" to="/remote">
           <span className="card-icon"><Icon d={I.remote} size={24} /></span>
           <h2>Phone remote</h2>
@@ -397,7 +537,7 @@ function Home({ installPrompt, onInstall }) {
         <Link className="card" to="/store">
           <span className="card-icon"><Icon d={I.store} size={24} /></span>
           <h2>Channel store</h2>
-          <p>Browse public channels other people have made and add a copy to your own line-up in one tap.</p>
+          <p>Browse public channels other people have made and add them to your line-up in one tap — they stay view-only, always up to date.</p>
           <span className="card-link">Browse store →</span>
         </Link>
         <Link className="card" to="/admin">
@@ -414,11 +554,10 @@ function Home({ installPrompt, onInstall }) {
           <h2>Up and running in three steps</h2>
         </div>
         <ol className="stagger">
-          <li><strong>Open /tv on the television</strong><span>Scan the QR code, or note the pairing code on screen.</span></li>
+          <li><strong>Open SetupBox on the television</strong><span>Choose the TV screen there, then scan the QR code or note the pairing code.</span></li>
           <li><strong>Login on your phone → Remote</strong><span>Pair once — the phone remembers your TV.</span></li>
           <li><strong>Pick a channel</strong><span>The TV starts playing. Change channels from the sofa.</span></li>
         </ol>
-        <p className="muted center">Demo login (before you set up a database): demo@example.com / demo1234</p>
       </section>
     </main>
   );
@@ -429,12 +568,16 @@ function Login({ setUser }) {
   const [isRegister, setIsRegister] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [registered, setRegistered] = useState(null); // {email, emailSent, verificationRequired}
   const navigate = useNavigate();
   const submit = async (e) => {
     e.preventDefault(); setError(''); setBusy(true);
     try {
       const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: form });
-      setToken(d.token); setUser(d.user); resetSocket(); navigate('/remote');
+      setToken(d.token); setUser(d.user); resetSocket();
+      if (isRegister && d.verificationRequired) {
+        setRegistered({ email: form.email, emailSent: d.emailSent !== false });
+      } else navigate('/remote');
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
@@ -443,18 +586,43 @@ function Login({ setUser }) {
         <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         <div className="auth-card">
         <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
-        <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
-        <p className="muted">{isRegister ? 'One account for your TV, phone remote and channels.' : 'Login to pick up the remote.'}</p>
-        <form onSubmit={submit} className="form">
-          {isRegister && <label>Name<input placeholder="Your name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>}
-          <label>Email<input placeholder="you@example.com" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-          <label>Password<input placeholder="••••••••" type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
-          {error && <p className="error">{error}</p>}
-          <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
-        </form>
-        <button className="link" onClick={() => setIsRegister(!isRegister)}>
-          {isRegister ? 'Already have an account? Login' : 'New here? Create an account'}
-        </button>
+        {registered ? (
+          <>
+            <h1>Check your email</h1>
+            {registered.emailSent ? (
+              <p className="muted">
+                We sent a verification link to <strong>{registered.email}</strong>.
+                Tap it to verify your account — some features (like adding Store
+                channels) need a verified email.
+              </p>
+            ) : (
+              <p className="muted">
+                Your account is created, but the verification email could not be
+                sent — email is not configured on the server yet. Please contact
+                the admin, or check the server email setup, then resend the
+                verification email from your Profile.
+              </p>
+            )}
+            <Link className="btn btn-primary btn-lg full" to="/remote">Continue to remote</Link>
+            <Link className="link" to="/profile">Go to Profile to resend verification</Link>
+          </>
+        ) : (
+          <>
+            <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+            <p className="muted">{isRegister ? 'One account for your TV, phone remote and channels.' : 'Login to pick up the remote.'}</p>
+            <form onSubmit={submit} className="form">
+              {isRegister && <label>Name<input placeholder="Your name" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>}
+              <label>Email<input placeholder="you@example.com" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+              <label>Password<input placeholder="••••••••" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+              {error && <p className="error" role="alert">{error}</p>}
+              <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
+            </form>
+            {!isRegister && <Link className="link" to="/forgot-password">Forgot your password?</Link>}
+            <button className="link" onClick={() => setIsRegister(!isRegister)}>
+              {isRegister ? 'Already have an account? Login' : 'New here? Create an account'}
+            </button>
+          </>
+        )}
         </div>
       </div>
     </main>
@@ -481,13 +649,22 @@ function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes }) {
             <div className="epg-chan">
               <span className="epg-num">{c.channelNumber ?? '–'}</span>
               <Logo channel={c} size={42} />
-              <span className="guide-name">{c.name}<small>{c.description || c.myRole || ''}</small></span>
+              <span className="guide-name">{c.name}
+                <small>{c.description || c.myRole || ''}</small>
+                {isViewOnly(c) && <span className="viewonly-badge">Public · View only</span>}
+              </span>
               {active && <span className="live-pill">ON AIR</span>}
             </div>
             <div className="epg-now">
               {nowE ? <>
                 <span className="epg-tag">NOW</span>
-                <strong>{entryShow(nowE)?.title || '—'}</strong>
+                {showPoster(entryShow(nowE)) && (
+                  <img className="epg-poster" src={showPoster(entryShow(nowE))} alt="" loading="lazy"
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                )}
+                <strong>{entryShow(nowE)?.title || '—'}
+                  {mediaBadge(entryShow(nowE)) && <span className="se-badge">{mediaBadge(entryShow(nowE))}</span>}
+                </strong>
                 <span className="epg-time">{fmtRange(nowE)}</span>
                 <span className="epg-progress"><i style={{ width: `${Math.round(progressOf(nowE) * 100)}%` }} /></span>
               </> : <span className="muted">{c.shows?.[0] ? `First show: ${c.shows[0].title}` : 'Nothing scheduled'}</span>}
@@ -554,17 +731,19 @@ async function createReminder(show, channel, minutes, setNotice, setError) {
 /* ------------------------------------------------------------------ */
 function Guide({ user }) {
   const [channels, setChannels] = useState([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [minutes, setMinutes] = useState(15);
   const [activeId, setActiveId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all'); // all | mine | store
   const clock = useClock();
   const tvId = localStorage.getItem('stb_remote_tv') || '';
 
   const load = useCallback(() => {
     api('/api/epg').then((d) => setChannels(d.channels || []))
-      .catch((e) => setError(e.message)).finally(() => setLoading(false));
+      .catch((e) => setError(asErr(e))).finally(() => setLoading(false));
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -598,15 +777,26 @@ function Guide({ user }) {
     );
   }
   const select = (c) => {
-    setError(''); setNotice('');
-    if (!tvId) { setError('Pair a TV first — open the Remote and enter the code shown on the TV, then tap a channel here to switch it.'); return; }
+    setError(null); setNotice('');
+    if (!tvId) { setError(new Error('Pair a TV first — open the Remote and enter the code shown on the TV, then tap a channel here to switch it.')); return; }
     getSocket().emit('remote:command', { tvId, command: { type: 'selectChannel', channelId: c.id } }, (ack) => {
-      if (ack && !ack.ok) setError(ack.error);
+      if (ack && !ack.ok) setError(new Error(ack.error));
       else setNotice(`Switched TV to ${chanLabel(c)}.`);
     });
   };
+  const q = query.trim().toLowerCase();
+  const visible = [...channels]
+    .sort((a, b) => (a.channelNumber ?? 9999) - (b.channelNumber ?? 9999) || a.name.localeCompare(b.name))
+    .filter((c) => filter === 'all' || (filter === 'store' ? isViewOnly(c) : !isViewOnly(c)))
+    .filter((c) => !q || c.name.toLowerCase().includes(q)
+      || String(c.channelNumber ?? '').includes(q)
+      || (entryShow(c.schedule?.now)?.title || '').toLowerCase().includes(q));
+  // Time ruler: previous hour -> +3h, now-line positioned within it.
+  const rulerStart = new Date(clock); rulerStart.setMinutes(0, 0, 0);
+  const rulerHours = [0, 1, 2, 3].map((h) => new Date(rulerStart.getTime() + h * 3600000));
+  const nowPct = Math.min(100, Math.max(0, ((clock - rulerStart) / (3 * 3600000)) * 100));
   return (
-    <main className="page page-in">
+    <main className="page page-in guide-page">
       <div className="page-head section-head">
         <div>
           <p className="eyebrow"><Icon d={I.guide} size={14} /> TV guide</p>
@@ -617,24 +807,47 @@ function Guide({ user }) {
           <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />
         </div>
       </div>
+      <div className="guide-tools">
+        <label className="guide-search">
+          <Icon d={I.search} size={16} />
+          <input aria-label="Search guide" placeholder="Search channels or shows…" value={query}
+            onChange={(e) => setQuery(e.target.value)} />
+          {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><Icon d={I.x} size={14} /></button>}
+        </label>
+        <div className="seg" role="group" aria-label="Filter channels">
+          {[['all', 'All'], ['mine', 'My channels'], ['store', 'From Store']].map(([v, label]) => (
+            <button key={v} className={filter === v ? 'on' : ''} aria-pressed={filter === v}
+              onClick={() => setFilter(v)}>{label}</button>
+          ))}
+        </div>
+      </div>
       {!tvId && <p className="notice banner">No TV paired on this device yet — <Link className="inline-link" to="/remote">pair one on the Remote page</Link>, then tapping a row switches the TV.</p>}
-      {error && <p className="error banner" role="alert">{error}</p>}
+      <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
-      {loading && channels.length === 0
-        ? <SkeletonRows count={5} />
-        : <EpgRows channels={channels} activeChannelId={activeId} onSelect={select} minutes={minutes}
-            onRemind={(s, c) => createReminder(s, c, minutes, setNotice, setError)} />}
+      {loading && channels.length === 0 ? <SkeletonRows count={5} /> : (
+        <div className="guide-board">
+          <div className="guide-ruler" aria-hidden="true">
+            <span className="guide-ruler-chan">Channel</span>
+            <span className="guide-ruler-track">
+              {rulerHours.map((h) => <i key={h.getTime()}>{fmtClock(h)}</i>)}
+              <b className="guide-nowline" style={{ left: `${nowPct}%` }}><em>{fmtClock(clock)}</em></b>
+            </span>
+          </div>
+          {visible.length === 0
+            ? <p className="muted guide-empty">No channels match{q ? ` “${query}”` : ' this filter'}.</p>
+            : <EpgRows channels={visible} activeChannelId={activeId} onSelect={select} minutes={minutes}
+                onRemind={(sh, c) => createReminder(sh, c, minutes, setNotice, (m) => setError(m ? new Error(m) : null))} />}
+        </div>
+      )}
     </main>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* /store — public channels                                            */
-/* ------------------------------------------------------------------ */
 function Store({ user }) {
   const [q, setQ] = useState('');
   const [channels, setChannels] = useState([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
   const [loading, setLoading] = useState(true);
@@ -642,7 +855,7 @@ function Store({ user }) {
   const load = useCallback((query) => {
     api(`/api/store${query ? `?q=${encodeURIComponent(query)}` : ''}`)
       .then((d) => setChannels(d.channels || []))
-      .catch((e) => setError(e.message))
+      .catch((e) => setError(asErr(e)))
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => { load(''); }, [load]);
@@ -652,11 +865,20 @@ function Store({ user }) {
   }, [q, load]);
 
   const add = async (c) => {
-    setBusyId(c.id); setError(''); setNotice('');
+    setBusyId(c.id); setError(null); setNotice('');
     try {
-      const d = await api(`/api/store/${c.id}/add`, { method: 'POST', body: {} });
-      setNotice(`Added “${d.channel?.name || c.name}” with ${d.copiedShows ?? ''} shows to your line-up. Find it in Studio and on your remote.`);
-    } catch (err) { setError(err.message); } finally { setBusyId(''); }
+      await api(`/api/store/${c.id}/add`, { method: 'POST', body: {} });
+      setChannels((cs) => cs.map((x) => (x.id === c.id ? { ...x, subscribed: true, viewOnly: true } : x)));
+      setNotice(`“${c.name}” added to your channels (view only). Find it in your guide, remote and Studio.`);
+    } catch (err) { setError(asErr(err)); } finally { setBusyId(''); }
+  };
+  const remove = async (c) => {
+    setBusyId(c.id); setError(null); setNotice('');
+    try {
+      await api(`/api/channels/${c.id}/subscription`, { method: 'DELETE' });
+      setChannels((cs) => cs.map((x) => (x.id === c.id ? { ...x, subscribed: false } : x)));
+      setNotice(`“${c.name}” removed from your channels.`);
+    } catch (err) { setError(asErr(err)); } finally { setBusyId(''); }
   };
   return (
     <main className="page page-in">
@@ -664,50 +886,62 @@ function Store({ user }) {
         <div>
           <p className="eyebrow"><Icon d={I.store} size={14} /> Channel store</p>
           <h1>Public channels</h1>
-          <p className="muted">Channels other people have made public. Adding one copies it into your own line-up — your copy is yours to edit.</p>
+          <p className="muted">Channels other people have made public. Adding one puts it in your line-up as view-only — it stays up to date with the owner’s shows, and you can remove it any time.</p>
         </div>
         <Link className="btn btn-glass" to="/admin">Open Studio</Link>
       </div>
       <div className="row store-search">
-        <input aria-label="Search public channels" placeholder="Search public channels…" value={q}
-          onChange={(e) => setQ(e.target.value)} />
+        <label className="guide-search store-search-field">
+          <Icon d={I.search} size={16} />
+          <input aria-label="Search public channels" placeholder="Search public channels…" value={q}
+            onChange={(e) => setQ(e.target.value)} />
+          {q && <button type="button" aria-label="Clear search" onClick={() => setQ('')}><Icon d={I.x} size={14} /></button>}
+        </label>
         <button className="btn btn-glass" onClick={() => load(q.trim())}><Icon d={I.search} size={17} /> Search</button>
       </div>
-      {error && <p className="error banner" role="alert">{error}</p>}
-      {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/admin">Open Studio</Link></p>}
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/guide">Open guide</Link></p>}
       {loading && channels.length === 0 && <SkeletonRows count={3} className="skeleton-grid" />}
       {!loading && channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
       <div className="store-grid stagger">
-        {channels.map((c) => (
-          <article key={c.id} className="store-card">
-            <div className="store-card-head">
-              <Logo channel={c} size={54} />
-              <div>
-                <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
-                <p className="muted small">by {c.ownerName || 'a SetupBox user'} · {c.showCount ?? 0} shows</p>
+        {channels.map((c) => {
+          const mine = c.isMine || c.isOwner;
+          const added = c.subscribed || (isViewOnly(c) && !mine && c.access);
+          return (
+            <article key={c.id} className="store-card">
+              <div className="store-card-head">
+                <Logo channel={c} size={54} />
+                <div>
+                  <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
+                  <p className="muted small">by {c.ownerName || 'a SetupBox user'} · {c.showCount ?? 0} shows</p>
+                  <span className="viewonly-badge">Public · View only</span>
+                </div>
               </div>
-            </div>
-            <p className="muted">{c.description || 'No description.'}</p>
-            {c.isMine ? (
-              <button className="btn btn-ghost full" disabled>Your channel</button>
-            ) : user ? (
-              <button className="btn btn-primary full" disabled={busyId === c.id} onClick={() => add(c)}>
-                {busyId === c.id ? 'Adding…' : 'Add to my channels'}
-              </button>
-            ) : (
-              <Link className="btn btn-primary full" to="/login">Login to add</Link>
-            )}
-          </article>
-        ))}
+              <p className="muted">{c.description || 'No description.'}</p>
+              {mine ? (
+                <button className="btn btn-ghost full" disabled>Your channel</button>
+              ) : !user ? (
+                <Link className="btn btn-primary full" to="/login">Login to add</Link>
+              ) : added ? (
+                <div className="store-added">
+                  <span className="added-pill"><Icon d={I.check} size={15} /> Added to my channels</span>
+                  <button className="btn btn-danger-ghost full" disabled={busyId === c.id} onClick={() => remove(c)}>
+                    {busyId === c.id ? 'Removing…' : 'Remove'}
+                  </button>
+                </div>
+              ) : (
+                <button className="btn btn-primary full" disabled={busyId === c.id} onClick={() => add(c)}>
+                  {busyId === c.id ? 'Adding…' : 'Add to my channels'}
+                </button>
+              )}
+            </article>
+          );
+        })}
       </div>
     </main>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* TV screen — custom locked player.                                   */
-/* On-screen controls ONLY: volume, channel up/down, previous channel. */
-/* No play/pause, no seek, no show picking, no video-site chrome.      */
 /* ------------------------------------------------------------------ */
 let ytApiPromise = null;
 function loadYouTubeApi() {
@@ -724,29 +958,28 @@ function loadYouTubeApi() {
   return ytApiPromise;
 }
 const QUALITY_MAP = { auto: 'default', 360: 'medium', 480: 'large', 720: 'hd720', 1080: 'hd1080' };
+const QUALITY_REVERSE = { tiny: '144', small: '240', medium: '360', large: '480', hd720: '720', hd1080: '1080', hd1440: '1440', hd2160: '2160', default: 'auto' };
+const DEFAULT_SAVER = { enabled: true, delayMinutes: 5, clock24: true, showWeather: true, city: '', showPhotos: true, photoStyle: 'slideshow', showPairing: true };
+const normSaver = (v) => ({ ...DEFAULT_SAVER, ...(v || {}) });
+const fmtSaverClock = (d, clock24) => (clock24 === false
+  ? d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })
+  : fmtClock(d));
 
-function ScreensaverExtras({ weather, clock, pairingCode, saverMin, setSaverMin, showSelect }) {
+function ScreensaverExtras({ weather, clock, pairingCode, settings }) {
+  const cfg = normSaver(settings);
   return (
     <>
-      <div className="saver-clock">{fmtClock(clock)}</div>
-      <p className="saver-date">{fmtDate(clock)}{weather ? ` · ${weather.temp}°C · ${weather.label}` : ''}</p>
-      {pairingCode && <p className="saver-pair">Pairing code <strong>{pairingCode}</strong></p>}
-      {showSelect && (
-        <label className="saver-select">Screensaver when paused
-          <select aria-label="Screensaver delay" value={saverMin}
-            onChange={(e) => setSaverMin(e.target.value)}>
-            <option value="1">after 1 minute</option>
-            <option value="5">after 5 minutes</option>
-            <option value="10">after 10 minutes</option>
-            <option value="never">never</option>
-          </select>
-        </label>
-      )}
+      <div className="saver-clock">{fmtSaverClock(clock, cfg.clock24)}</div>
+      <p className="saver-date">
+        {fmtDate(clock)}
+        {cfg.showWeather && weather ? ` · ${weather.temp}°C · ${weather.label}${cfg.city ? ` in ${cfg.city}` : ''}` : ''}
+      </p>
+      {cfg.showPairing && pairingCode && <p className="saver-pair">Pairing code <strong>{pairingCode}</strong></p>}
     </>
   );
 }
 
-function Tv() {
+function TvScreen() {
   const [state, setState] = useState(null); // nowPlaying payload
   const [controlsOn, setControlsOn] = useState(true);
   const [osdOn, setOsdOn] = useState(false);
@@ -754,14 +987,15 @@ function Tv() {
   const [toast, setToast] = useState('');
   const [qrUrl, setQrUrl] = useState('');
   const [saverOn, setSaverOn] = useState(false);
-  const [saverMin, setSaverMinState] = useState(() => localStorage.getItem('stb_saver_min') || '5');
+  const [saverCfg, setSaverCfg] = useState(DEFAULT_SAVER);
+  const [actualQuality, setActualQuality] = useState('');
   const [saverSeed, setSaverSeed] = useState(1);
   const [saverImgOk, setSaverImgOk] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fsDismissed, setFsDismissed] = useState(false);
   const [cursorHidden, setCursorHidden] = useState(false);
   const clock = useClock();
-  const weather = useWeather();
+  const weather = useWeather(saverCfg.showWeather ? saverCfg.city : '');
   const tvIdRef = useRef(localStorage.getItem('stb_tv_id') || '');
   const playerRef = useRef(null);
   const playerReadyRef = useRef(false);
@@ -772,11 +1006,17 @@ function Tv() {
   const hideTimer = useRef(null);
   const osdTimer = useRef(null);
   const toastTimer = useRef(null);
-  const pausedSinceRef = useRef(null);
+  const lastActivityRef = useRef(Date.now());
+  const qualityReloadRef = useRef('');
+  const restartSeenRef = useRef(null);
+  const navigate = useNavigate();
   const lastActorRef = useRef(null);
   const rootRef = useRef(null);
   const cursorTimer = useRef(null);
   const wakeLockRef = useRef(null);
+  const videoRef = useRef(null);
+  const hlsRef = useRef(null);
+  const currentSourceRef = useRef('');
   const fsTriedRef = useRef(false); // auto-fullscreen is attempted once, on first interaction
   const fsPendingRef = useRef(false);
   stateRef.current = state;
@@ -785,7 +1025,8 @@ function Tv() {
   const playback = state?.playback;
   const show = state?.shows?.find((s) => s.id === playback?.showId)
     || entryShow(state?.schedule?.now) || state?.shows?.[0];
-  const setSaverMin = (v) => { setSaverMinState(v); localStorage.setItem('stb_saver_min', v); };
+  const sourceType = show ? showSourceType(show) : 'youtube';
+  const isYouTube = sourceType === 'youtube';
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -795,7 +1036,7 @@ function Tv() {
 
   const wake = useCallback(() => {
     setSaverOn(false);
-    pausedSinceRef.current = Date.now(); // restart the idle countdown
+    lastActivityRef.current = Date.now(); // restart the idle countdown
     setControlsOn(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setControlsOn(false), 3500);
@@ -887,13 +1128,26 @@ function Tv() {
       socket.emit('tv:join', tvId);
       const onPlayback = (payload) => payload?.tv?.id === tvId && setState(payload);
       const onClaimed = () => api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
+      const onSaverSettings = (cfg) => setSaverCfg(normSaver(cfg?.screensaver || cfg));
+      const onSaverShow = () => setSaverOn(true); // Studio "Show on TV now" test
       socket.on('playback:change', onPlayback);
       socket.on('tv:claimed', onClaimed);
-      cleanup = () => { socket.off('playback:change', onPlayback); socket.off('tv:claimed', onClaimed); };
+      socket.on('screensaver:settings', onSaverSettings);
+      socket.on('screensaver:show', onSaverShow);
+      cleanup = () => {
+        socket.off('playback:change', onPlayback);
+        socket.off('tv:claimed', onClaimed);
+        socket.off('screensaver:settings', onSaverSettings);
+        socket.off('screensaver:show', onSaverShow);
+      };
     })();
     wake();
     return () => cleanup();
   }, [wake]);
+
+  useEffect(() => {
+    if (state?.screensaver) setSaverCfg(normSaver(state.screensaver));
+  }, [state?.screensaver]);
 
   /* QR code for pairing: scan with phone -> /remote?pair=CODE */
   const pairingCode = state?.tv?.pairingCode;
@@ -922,42 +1176,99 @@ function Tv() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.lastActor]);
 
-  /* Screensaver when paused too long; wake on any playback change
-     (e.g. a command from the phone) and restart the idle countdown */
+  /* Screensaver: activates after the configured delay whenever nothing
+     is playing (paused, idle, or no channel/show at all — the old code
+     required a show, so an idle TV never showed it). Wakes on any
+     command (playback change), tap, key or mouse move via wake(). */
   const prevUpdatedRef = useRef(undefined);
   useEffect(() => {
     const changed = prevUpdatedRef.current !== undefined
       && prevUpdatedRef.current !== playback?.updatedAt;
     prevUpdatedRef.current = playback?.updatedAt;
-    if (playback?.playing) { setSaverOn(false); pausedSinceRef.current = null; }
-    else if (show && (pausedSinceRef.current === null || changed)) {
-      if (changed) setSaverOn(false);
-      pausedSinceRef.current = Date.now();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playback?.playing, playback?.updatedAt, !!show]);
+    if (playback?.playing) setSaverOn(false);
+    else if (changed) { setSaverOn(false); lastActivityRef.current = Date.now(); }
+  }, [playback?.playing, playback?.updatedAt]);
   useEffect(() => {
     const t = setInterval(() => {
-      if (saverMin === 'never' || playback?.playing || !show || !pausedSinceRef.current) return;
-      if (Date.now() - pausedSinceRef.current >= Number(saverMin) * 60000) setSaverOn(true);
+      if (!saverCfg.enabled || playback?.playing) return;
+      const delayMs = Number(saverCfg.delayMinutes || 0) * 60000;
+      if (delayMs > 0 && Date.now() - lastActivityRef.current >= delayMs) setSaverOn(true);
     }, 1000);
     return () => clearInterval(t);
-  }, [saverMin, playback?.playing, show]);
+  }, [saverCfg.enabled, saverCfg.delayMinutes, playback?.playing]);
   useEffect(() => {
     if (!saverOn) return;
     setSaverImgOk(true);
-    const t = setInterval(() => { setSaverSeed((s) => s + 1); setSaverImgOk(true); }, 30000);
+    const t = setInterval(() => { setSaverSeed((x) => x + 1); setSaverImgOk(true); }, 30000);
     return () => clearInterval(t);
   }, [saverOn]);
 
   /* Apply playback state to the embedded player (programmatically only) */
   const applyToPlayer = useCallback(() => {
-    const player = playerRef.current;
     const st = stateRef.current;
-    if (!player || !playerReadyRef.current || !st) return;
+    if (!st) return;
     const pb = st.playback;
     const cur = st.shows?.find((s) => s.id === pb?.showId) || entryShow(st.schedule?.now) || st.shows?.[0];
     if (!cur) return;
+    const type = showSourceType(cur);
+    if (type !== 'youtube') {
+      // Pause the YouTube player if it was running, drive <video> instead.
+      try { playerRef.current?.pauseVideo?.(); } catch { /* ignore */ }
+      const video = videoRef.current;
+      if (!video || type === 'embed') return; // embeds are display-only (shielded)
+      const url = showSourceUrl(cur);
+      video.volume = (pb?.volume ?? 50) / 100;
+      video.muted = !!(pb?.muted || !soundRef.current);
+      const playPause = () => {
+        if (pb?.playing) video.play?.().catch(() => {});
+        else video.pause?.();
+      };
+      if (currentSourceRef.current !== url) {
+        currentSourceRef.current = url;
+        const schedNow = st.schedule?.now;
+        const offset = entryShow(schedNow)?.id === cur.id && schedNow?.offsetSec > 5 ? schedNow.offsetSec : 0;
+        const seek = () => { if (offset) { try { video.currentTime = offset; } catch { /* ignore */ } } };
+        if (type === 'hls' && !video.canPlayType('application/vnd.apple.mpegurl')) {
+          import('hls.js').then(({ default: Hls }) => {
+            if (currentSourceRef.current !== url) return;
+            hlsRef.current?.destroy();
+            if (!Hls.isSupported()) { showToast('HLS playback is not supported in this browser.'); return; }
+            const hls = new Hls();
+            hlsRef.current = hls;
+            hls.loadSource(url);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, () => { seek(); playPause(); });
+            hls.on(Hls.Events.LEVEL_SWITCHED, (_e, data) => {
+              const h = hls.levels?.[data.level]?.height;
+              if (h) {
+                setActualQuality(String(h));
+                getSocket().emit('tv:quality', { tvId: tvIdRef.current, quality: String(h) });
+              }
+            });
+            hls.on(Hls.Events.ERROR, (_e, data) => {
+              if (data?.fatal) showToast('This stream could not be played — it may block playback from other sites (CORS) or be offline.');
+            });
+          }).catch(() => showToast('HLS player failed to load.'));
+        } else {
+          hlsRef.current?.destroy(); hlsRef.current = null;
+          video.src = url;
+          video.addEventListener('loadedmetadata', seek, { once: true });
+        }
+      }
+      // HLS quality levels where available.
+      if (type === 'hls' && hlsRef.current?.levels?.length) {
+        const wanted = String(pb?.quality || 'auto');
+        if (wanted === 'auto') hlsRef.current.currentLevel = -1;
+        else {
+          const idx = hlsRef.current.levels.findIndex((l) => String(l.height) === wanted);
+          if (idx >= 0) hlsRef.current.currentLevel = idx;
+        }
+      }
+      playPause();
+      return;
+    }
+    const player = playerRef.current;
+    if (!player || !playerReadyRef.current) return;
     const quality = QUALITY_MAP[pb?.quality] || 'default';
     try {
       if (currentVideoRef.current !== cur.youtubeVideoId) {
@@ -969,15 +1280,16 @@ function Tv() {
         else player.cueVideoById(arg);
       } else if (pb?.playing) player.playVideo();
       else player.pauseVideo();
-      player.setPlaybackQuality?.(quality); // best-effort: player may adapt anyway
+      player.setPlaybackQuality?.(quality);
+      try { player.setPlaybackQualityRange?.(quality, quality); } catch { /* older embeds */ }
       player.setVolume(pb?.volume ?? 50);
       if (pb?.muted || !soundRef.current) player.mute(); else player.unMute();
     } catch { /* player not ready yet; onReady reapplies */ }
-  }, []);
+  }, [showToast]);
 
-  /* Create the player once a show exists */
+  /* Create the player once a YouTube show exists */
   useEffect(() => {
-    if (!show || playerRef.current) return;
+    if (!show || !isYouTube || playerRef.current) return;
     let cancelled = false;
     loadYouTubeApi().then((YT) => {
       if (cancelled || playerRef.current || !mountRef.current) return;
@@ -1004,15 +1316,72 @@ function Tv() {
                 });
             }
           },
+          onPlaybackQualityChange: (e) => {
+            const q = QUALITY_REVERSE[e.data] || String(e.data || '');
+            if (!q) return;
+            setActualQuality(q);
+            getSocket().emit('tv:quality', { tvId: tvIdRef.current, quality: q });
+          },
           onError: () => showToast('This show could not be played — pick another from your phone remote.'),
         },
       });
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!show]);
+  }, [!!show, isYouTube]); // eslint-disable-line
 
   useEffect(() => { applyToPlayer(); }, [state, soundOn, applyToPlayer]);
+
+  /* Quality that applies: if the player is not actually playing the
+     requested quality shortly after a change, reload the same video at
+     the current position with suggestedQuality — once per change, so
+     there is no reload loop if the player still adapts. */
+  useEffect(() => {
+    const requested = String(playback?.quality || 'auto');
+    if (requested === 'auto' || !show?.youtubeVideoId) return undefined;
+    const t = setTimeout(() => {
+      const player = playerRef.current;
+      if (!player || !playerReadyRef.current) return;
+      let actual = '';
+      try { actual = QUALITY_REVERSE[player.getPlaybackQuality?.()] || ''; } catch { /* ignore */ }
+      if (actual) setActualQuality(actual);
+      const key = `${show.youtubeVideoId}|${requested}`;
+      if (!actual || actual === requested || qualityReloadRef.current === key) return;
+      qualityReloadRef.current = key;
+      try {
+        const at = Math.max(0, player.getCurrentTime?.() || 0);
+        const arg = { videoId: show.youtubeVideoId, startSeconds: at, suggestedQuality: QUALITY_MAP[requested] || 'default' };
+        if (stateRef.current?.playback?.playing) player.loadVideoById(arg);
+        else player.cueVideoById(arg);
+        player.setVolume(stateRef.current?.playback?.volume ?? 50);
+        if (stateRef.current?.playback?.muted || !soundRef.current) player.mute(); else player.unMute();
+      } catch { /* player busy; quality stays best-effort */ }
+    }, 2500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playback?.quality, show?.youtubeVideoId]);
+
+  /* Restart / watch from start: server broadcasts seekTo/restartAt. */
+  const restartMark = playback?.restartAt || playback?.seekTo || '';
+  useEffect(() => {
+    if (!restartMark) return;
+    const first = restartSeenRef.current === null;
+    if (restartSeenRef.current === restartMark) return;
+    restartSeenRef.current = restartMark;
+    const fresh = typeof restartMark === 'number'
+      ? Date.now() - restartMark < 15000
+      : Date.now() - new Date(restartMark).getTime() < 15000;
+    if (first && !fresh) return; // stale mark from before this screen opened
+    if (videoRef.current && showSourceType(stateRef.current?.shows?.find(
+      (x) => x.id === stateRef.current?.playback?.showId) || {}) !== 'youtube') {
+      try { videoRef.current.currentTime = 0; videoRef.current.play?.().catch(() => {}); } catch { /* ignore */ }
+    } else {
+      const player = playerRef.current;
+      if (!player || !playerReadyRef.current) return;
+      try { player.seekTo(0, true); player.playVideo(); } catch { /* ignore */ }
+    }
+    wake();
+  }, [restartMark, wake]);
 
   /* Channel banner (OSD) whenever channel/show/volume/quality changes */
   const osdKey = `${playback?.channelId}|${playback?.showId}|${playback?.volume}|${playback?.muted}|${playback?.playing}|${playback?.quality}`;
@@ -1046,10 +1415,19 @@ function Tv() {
         fsTriedRef.current = true;
         enterFullscreen();
       }
+      if (e.key === 'Escape') {
+        // Esc only leaves fullscreen — never previous channel.
+        e.preventDefault();
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          (document.exitFullscreen?.() || document.webkitExitFullscreen?.())?.catch?.(() => {});
+        }
+        wake();
+        return;
+      }
       const map = {
         ArrowUp: { type: 'channelUp' }, ArrowDown: { type: 'channelDown' },
         ArrowRight: { type: 'volumeUp' }, ArrowLeft: { type: 'volumeDown' },
-        Backspace: { type: 'previousChannel' }, Escape: { type: 'previousChannel' },
+        Backspace: { type: 'previousChannel' },
         b: { type: 'previousChannel' }, B: { type: 'previousChannel' },
       };
       if (map[e.key]) { e.preventDefault(); command(map[e.key]); }
@@ -1068,13 +1446,36 @@ function Tv() {
     <main ref={rootRef} data-accent={accent}
       className={`tv ${cursorHidden ? 'cursor-hidden' : ''} ${isFullscreen ? 'is-fullscreen' : ''}`}
       onMouseMove={wake} onTouchStart={wake} onPointerDownCapture={firstInteraction}>
-      {show?.youtubeVideoId && playback?.playing && (
+      {show && showPoster(show) && playback?.playing && (
         <div className="tv-ambient" aria-hidden="true">
-          <img src={`https://i.ytimg.com/vi/${show.youtubeVideoId}/hqdefault.jpg`} alt=""
+          <img src={showPoster(show)} alt=""
             onError={(e) => { e.currentTarget.style.display = 'none'; }} />
         </div>
       )}
-      <div className="tv-player"><div ref={mountRef} /></div>
+      <div className={`tv-player ${isYouTube ? '' : 'tv-player--hidden'}`}><div ref={mountRef} /></div>
+      {!isYouTube && sourceType !== 'embed' && (
+        <video ref={videoRef} className="tv-video" playsInline autoPlay muted
+          poster={showPoster(show) || undefined}
+          onEnded={() => {
+            if (!stateRef.current?.playback?.playing) return;
+            getSocket().emit('remote:command',
+              { tvId: tvIdRef.current, command: { type: 'nextShow' } },
+              (ack) => {
+                if (ack && !ack.ok && videoRef.current) {
+                  videoRef.current.currentTime = 0;
+                  videoRef.current.play?.().catch(() => {});
+                }
+              });
+          }}
+          onError={() => showToast('This video could not be played — the host may block playback from other sites (CORS), or the link is offline.')} />
+      )}
+      {!isYouTube && sourceType === 'embed' && show && (
+        <iframe key={show.id} className="tv-embed" title={show.title}
+          src={showSourceUrl(show)}
+          sandbox="allow-scripts allow-same-origin allow-presentation"
+          allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+          referrerPolicy="strict-origin-when-cross-origin" />
+      )}
 
       {/* Click shield: taps can never pause/seek/open the video site.
           A tap only unlocks sound and wakes our controls/screensaver. */}
@@ -1088,7 +1489,8 @@ function Tv() {
           <div className="tv-idle-glow" aria-hidden="true" />
           <span className="logo-mark big"><Icon d={I.tv} size={30} /></span>
           <h1>SetupBox</h1>
-          <ScreensaverExtras weather={weather} clock={clock} saverMin={saverMin} setSaverMin={setSaverMin} showSelect />
+          <ScreensaverExtras weather={weather} clock={clock} settings={saverCfg} />
+          {saverCfg.showPairing ? (<>
           <p>Pair this TV from your phone</p>
           <div className="pairing">{pairingCode || '······'}</div>
           {qrUrl && (
@@ -1098,28 +1500,31 @@ function Tv() {
             </div>
           )}
           <p className="tv-idle-sub">Or on your phone: login → Remote → enter this code.<br />Then choose a channel and press play.</p>
+          </>) : <p className="tv-idle-sub">Choose a channel from your phone remote and press play.</p>}
         </div>
       )}
 
       {show && playback && !playback.playing && !saverOn && (
         <div className="tv-paused">
-          <span className="tv-paused-icon"><Icon d={I.pause} size={44} /></span>
+          {showPoster(show)
+            ? <img className="tv-paused-poster" src={showPoster(show)} alt="" />
+            : <span className="tv-paused-icon"><Icon d={I.pause} size={44} /></span>}
           <h2>{chanLabel(state?.channel)}</h2>
-          <p>{show.title}</p>
+          <p>{show.title}{mediaBadge(show) && <span className="se-badge">{mediaBadge(show)}</span>}</p>
           <span className="tv-paused-note">Paused from remote — press play on your phone to continue</span>
         </div>
       )}
 
       {saverOn && (
-        <div className="tv-saver" aria-hidden="true">
-          {saverImgOk && (
+        <div className={`tv-saver saver-style-${saverCfg.photoStyle || 'slideshow'}`} aria-hidden="true">
+          {saverCfg.showPhotos && saverImgOk && (
             <img key={saverSeed} className="tv-saver-img" alt=""
               src={`https://picsum.photos/seed/setupbox${saverSeed}/1920/1080`}
               onError={() => setSaverImgOk(false)} />
           )}
           <div className="tv-saver-shade" />
           <div className="tv-saver-content">
-            <ScreensaverExtras weather={weather} clock={clock} pairingCode={pairingCode} />
+            <ScreensaverExtras weather={weather} clock={clock} pairingCode={pairingCode} settings={saverCfg} />
             {state?.channel && (
               <p className="saver-now">
                 {chanLabel(state.channel)}
@@ -1187,7 +1592,7 @@ function Tv() {
         </div>
       )}
       {isFullscreen && controlsOn && (
-        <p className="tv-fullscreen-hint">Press Esc or F to exit fullscreen</p>
+        <p className="tv-fullscreen-hint">Esc / F fullscreen · ↑↓ channel · ←→ volume · B previous channel</p>
       )}
 
       {toast && <div className="tv-toast" role="status">{toast}</div>}
@@ -1198,10 +1603,15 @@ function Tv() {
         <div className="tv-osd-main">
           <strong>{state?.channel ? chanLabel(state.channel) : 'No channel'}</strong>
           <span>
-            {nowE ? `Now: ${entryShow(nowE)?.title} ${fmtRange(nowE)}` : show?.title || 'Waiting for a channel…'}
-            {nextE ? ` · Next: ${entryShow(nextE)?.title} ${fmtTime(nextE.startsAt)}` : ''}
+            {nowE ? `Now: ${entryShow(nowE)?.title || show?.title || ''}${mediaBadge(entryShow(nowE)) ? ` ${mediaBadge(entryShow(nowE))}` : ''} ${fmtRange(nowE)}`
+              : show ? `${show.title}${mediaBadge(show) ? ` ${mediaBadge(show)}` : ''}` : 'Waiting for a channel…'}
+            {nextE ? ` · Next: ${entryShow(nextE)?.title || ''} ${fmtTime(nextE.startsAt)}` : ''}
           </span>
-          <span className="tv-osd-quality">{playback?.quality && playback.quality !== 'auto' ? `${playback.quality}p` : 'Auto quality'}</span>
+          <span className="tv-osd-quality">
+            Requested {qualityLabel(playback?.quality)}
+            {actualQuality || playback?.actual_quality
+              ? ` · Playing ${qualityLabel(actualQuality || playback.actual_quality)}` : ''}
+          </span>
         </div>
         <div className="tv-osd-vol">
           <Icon d={playback?.muted ? I.mute : I.vol} size={18} />
@@ -1210,7 +1620,8 @@ function Tv() {
         </div>
       </div>
 
-      {/* Minimal on-TV controls: volume, channel, previous — nothing else */}
+      {/* Minimal on-TV controls: volume, channel, Home — nothing else.
+          Previous channel stays on the phone remote (and B key here). */}
       <div className={`tv-controls ${controlsOn ? 'on' : ''}`}>
         <button onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.vol} size={18} />−</button>
         <span className="tv-controls-vol">{playback?.muted ? 'Muted' : playback?.volume ?? 50}</span>
@@ -1219,7 +1630,13 @@ function Tv() {
         <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">CH−</button>
         <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">CH+</button>
         <i className="tv-controls-sep" />
-        <button onClick={() => command({ type: 'previousChannel' })} aria-label="Previous channel"><Icon d={I.back} size={18} /> Back</button>
+        <button onClick={async () => {
+          setSoundOn(true); wake();
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            try { await (document.exitFullscreen?.() || document.webkitExitFullscreen?.()); } catch { /* ignore */ }
+          }
+          navigate('/');
+        }} aria-label="Go to SetupBox home">⌂ Home</button>
         <i className="tv-controls-sep" />
         <button className="tv-fullscreen-btn" onClick={toggleFullscreen}
           aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -1234,6 +1651,32 @@ function Tv() {
 /* ------------------------------------------------------------------ */
 /* Phone remote — looks and feels like a real physical remote.         */
 /* Also hosts guest mode, QR pairing, voice, owner lock/guest tools.   */
+/* /tv on a phone: friendly block, no player, no override. */
+function Tv({ isPhone }) {
+  if (isPhone) {
+    return (
+      <main className="page narrow center page-in">
+        <div className="auth-wrap">
+          <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+          <div className="auth-card tv-block">
+            <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
+            <h1>TV screen is for your television</h1>
+            <p className="muted">
+              Open SetupBox on your TV and choose the TV screen there — then
+              control it from this phone with the remote.
+            </p>
+            <Link className="btn btn-primary btn-lg full" to="/remote">
+              <Icon d={I.remote} size={18} /> Open Remote
+            </Link>
+            <Link className="link" to="/guide">Open the TV guide instead</Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  return <TvScreen />;
+}
+
 /* ------------------------------------------------------------------ */
 function Remote({ user, theme, onTheme }) {
   const [params] = useSearchParams();
@@ -1382,7 +1825,10 @@ function Remote({ user, theme, onTheme }) {
     setHeard(raw.trim());
     const done = (msg) => setVoiceMsg(msg);
     const numMatch = text.match(/(?:channel|ch)\s*(\d{1,4})/) || text.match(/^(\d{1,4})$/);
-    const qualityMatch = text.match(/quality\s*(auto|360|480|720|1080)/) || text.match(/^(360|480|720|1080)p?$/);
+    const qualityMatch = text.match(/quality\s*(auto|360|480|720|1080)p?/) || text.match(/^(360|480|720|1080)p?$/);
+    if (/restart|watch from (the )?start|from the beginning|start (it )?again|replay/.test(text)) {
+      command({ type: 'restartShow' }); return done('Watching from the start');
+    }
     if (/channel up|next channel/.test(text)) { command({ type: 'channelUp' }); return done('Channel up'); }
     if (/channel down|previous channel|last channel/.test(text) && !/back/.test(text)) { command({ type: 'channelDown' }); return done('Channel down'); }
     if (/volume up|louder/.test(text)) { command({ type: 'volumeUp' }); return done('Volume up'); }
@@ -1398,7 +1844,7 @@ function Remote({ user, theme, onTheme }) {
     if (qualityMatch) {
       const q = qualityMatch[1] === 'auto' ? 'auto' : qualityMatch[1];
       command({ type: 'setQuality', quality: q });
-      return done(`Quality ${q === 'auto' ? 'Auto' : `${q}p`} (best effort)`);
+      return done(`Quality ${q === 'auto' ? 'Auto' : `${q}p`} requested — the TV will confirm what it is playing`);
     }
     if (numMatch) {
       command({ type: 'selectChannelNumber', channelNumber: Number(numMatch[1]) });
@@ -1413,7 +1859,7 @@ function Remote({ user, theme, onTheme }) {
       command({ type: 'selectChannel', channelId: found.id });
       return done(`Changed to ${chanLabel(found)}`);
     }
-    return done(`Sorry, I didn't understand “${raw.trim()}”. Try “channel up”, “volume down”, “channel 102” or “change to <channel name>”.`);
+    return done(`Sorry, I didn't understand “${raw.trim()}”. Try “channel up”, “watch from start”, “quality 720”, “channel 102” or “change to <channel name>”.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channels, command, pb?.muted, pb?.playing, guideOn, tvId]);
 
@@ -1531,14 +1977,18 @@ function Remote({ user, theme, onTheme }) {
             <span className="remote-display-dot" />
             {now?.channel && <Logo channel={now.channel} size={34} />}
             <div>
-              <strong>{buffer ? `CH ${buffer}…` : now?.channel ? chanLabel(now.channel) : 'No channel selected'}</strong>
-              <span>{buffer ? 'Back deletes a digit' : nowShow?.title || 'Pick a channel from the guide'}</span>
+              <strong>{buffer ? `CH ${buffer}…` : now?.channel ? chanLabel(now.channel) : 'No channel selected'}
+                {now?.channel && isViewOnly(now.channel) && <span className="viewonly-badge">View only</span>}
+              </strong>
+              <span>{buffer ? 'Back deletes a digit'
+                : nowShow ? `${nowShow.title}${mediaBadge(nowShow) ? ` · ${mediaBadge(nowShow)}` : ''}`
+                : 'Pick a channel from the guide'}</span>
               {lastActor && <span className="remote-last">Last: {lastActor.name} {lastActor.action}</span>}
             </div>
             <div className="remote-display-meta">
               <span>{pb?.playing ? 'Playing' : 'Paused'}</span>
               <span>{pb?.muted ? 'Muted' : `Vol ${pb?.volume ?? 50}`}</span>
-              <span>{pb?.quality && pb.quality !== 'auto' ? `${pb.quality}p` : 'Auto'}</span>
+              <span>{qualityLabel(pb?.quality)}{pb?.actual_quality ? ` → ${qualityLabel(pb.actual_quality)}` : ''}</span>
             </div>
           </div>
           {buffer && <div className="entry-display" aria-live="polite">{buffer}</div>}
@@ -1584,6 +2034,8 @@ function Remote({ user, theme, onTheme }) {
               <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
             </button>
             <button className="rbtn" onClick={() => command({ type: 'nextShow' })} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
+            <button className="rbtn rbtn-restart" onClick={() => command({ type: 'restartShow' })}
+              aria-label="Watch from start"><Icon d={I.restart} size={19} /><small>↺ START</small></button>
             <button className="rbtn rbtn-power" onClick={() => command({ type: 'toggleMute' })} aria-label="Mute / unmute">
               <Icon d={pb?.muted ? I.mute : I.power} size={19} /><small>MUTE</small>
             </button>
@@ -1606,7 +2058,7 @@ function Remote({ user, theme, onTheme }) {
               <Icon d={I.mic} size={20} /><small>{listening ? 'LISTENING' : 'VOICE'}</small>
             </button>
             <form className="voice-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { runVoiceCommand(typed); setTyped(''); } }}>
-              <input aria-label="Type a command" placeholder='Try "channel 102" or "volume up"'
+              <input aria-label="Type a command" placeholder='Try watch from start or quality 720'
                 value={typed} onChange={(e) => setTyped(e.target.value)} />
               <button className="btn btn-glass btn-sm">Go</button>
             </form>
@@ -1616,11 +2068,16 @@ function Remote({ user, theme, onTheme }) {
               {heard && <span>Heard: “{heard}” — </span>}{voiceMsg}
             </p>
           )}
+          <p className="quality-status" role="status">
+            {nowShow && !['youtube', 'hls'].includes(showSourceType(nowShow))
+              ? 'Quality: source quality (N/A for this type of video)'
+              : `Requested ${qualityLabel(pb?.quality)} · Playing ${pb?.actual_quality ? qualityLabel(pb.actual_quality) : '—'}`}
+          </p>
           <div className="quality-ctl" role="group" aria-label="Video quality">
             {['auto', '360', '480', '720', '1080'].map((q) => (
               <button key={q} className={(pb?.quality || 'auto') === q ? 'on' : ''}
                 aria-pressed={(pb?.quality || 'auto') === q}
-                title="Quality is best-effort — the player may adapt to your connection"
+                title="Ask the TV to play at this quality"
                 onClick={() => command({ type: 'setQuality', quality: q })}>
                 {q === 'auto' ? 'Auto' : `${q}p`}
               </button>
@@ -1694,7 +2151,9 @@ function Remote({ user, theme, onTheme }) {
       {isGuest && (
         <section className="pair-panel">
           <p className="muted" style={{ margin: 0 }}>
-            Guest remote{guestName ? ` for ${guestName}` : ''} — access expires at the time the owner set.
+            Guest remote{guestName ? ` for ${guestName}` : ''} — you can control this TV and
+            browse its channels, but not edit channels or settings. Access expires at the
+            time the owner set.
           </p>
           <button className="btn btn-glass btn-sm" onClick={exitGuest}>Exit guest mode</button>
         </section>
@@ -1802,7 +2261,12 @@ function Remote({ user, theme, onTheme }) {
             </span>
           </div>
         )}
-        <p className="quality-note">Quality is best-effort — the player may adapt to your connection.</p>
+        <p className="quality-note">
+          Quality note: the TV asks the player for your chosen quality and reloads
+          once at the same position if needed, but the player can still adapt to
+          your connection or the video itself — “Playing” above shows what the TV
+          reports back.
+        </p>
       </section>
     </main>
   );
@@ -1822,36 +2286,276 @@ function channelPayload(f) {
   };
 }
 
-/** Logo URL + file upload (data URL, max 200KB) with preview. */
-function LogoField({ form, setForm, setError }) {
+const MAX_IMAGE_DATA_URL = 500 * 1024;
+const dataUrlKb = (v) => Math.round((String(v || '').length * 3) / 4 / 1024);
+/** Image URL + device upload (data URL, max 500KB) with preview.
+    Reused for channel logos and profile avatars. */
+function ImageField({ label, value, onChange, fallbackName, setError, round }) {
+  const [fileInfo, setFileInfo] = useState('');
   const onFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 200 * 1024) {
-      setError(`Logo image is ${Math.round(file.size / 1024)}KB — please pick one under 200KB.`);
+    const kb = Math.round(file.size / 1024);
+    if (file.size > MAX_IMAGE_DATA_URL) {
+      setError(new Error(`That image is ${kb}KB — please pick one under 500KB.`));
+      setFileInfo('');
       e.target.value = '';
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setForm({ ...form, logoUrl: String(reader.result) });
+    reader.onload = () => {
+      const url = String(reader.result);
+      if (url.length > MAX_IMAGE_DATA_URL) {
+        setError(new Error(
+          `That image is ${kb}KB (${dataUrlKb(url)}KB once encoded for saving) — `
+          + 'the limit is 500KB saved, so please pick a smaller image (about 375KB or less).'));
+        setFileInfo('');
+        return;
+      }
+      setError(null);
+      setFileInfo(`${file.name} · ${kb}KB`);
+      onChange(url);
+    };
     reader.readAsDataURL(file);
   };
+  const isData = value?.startsWith('data:');
   return (
     <>
-      <label>Channel logo
+      <label>{label}
         <span className="logo-field">
-          <Logo channel={{ name: form.name, logoUrl: form.logoUrl }} size={44} />
-          <input placeholder="Logo image URL (optional)" value={form.logoUrl?.startsWith('data:') ? '' : form.logoUrl || ''}
-            onChange={(e) => setForm({ ...form, logoUrl: e.target.value })} />
+          {round
+            ? <Avatar user={{ name: fallbackName, avatar_url: value }} size={48} />
+            : <Logo channel={{ name: fallbackName, logoUrl: value }} size={44} />}
+          <input placeholder="Image URL (optional)" inputMode="url"
+            value={isData ? '' : value || ''}
+            onChange={(e) => { setFileInfo(''); onChange(e.target.value); }} />
         </span>
+        {isData && <small className="muted">Uploaded image · {dataUrlKb(value)}KB saved{fileInfo ? ` · ${fileInfo}` : ''}</small>}
       </label>
-      <label>…or upload a logo (max 200KB)
+      <label>…or upload from this device (max 500KB)
         <input type="file" accept="image/*" onChange={onFile} />
       </label>
-      {form.logoUrl?.startsWith('data:') && (
-        <button type="button" className="link" onClick={() => setForm({ ...form, logoUrl: '' })}>Remove uploaded logo</button>
+      {value && (
+        <button type="button" className="link" onClick={() => { setFileInfo(''); onChange(''); }}>
+          Remove image
+        </button>
       )}
     </>
+  );
+}
+function LogoField({ form, setForm, setError }) {
+  // Functional update: the old spread of a stale `form` closure could
+  // drop a just-typed logo URL (e.g. after the file reader resolved).
+  return (
+    <ImageField label="Channel logo" value={form.logoUrl} fallbackName={form.name}
+      setError={setError}
+      onChange={(v) => setForm((f) => ({ ...f, logoUrl: v }))} />
+  );
+}
+
+/* Playlist import with preview + reorder (drag, or up/down on touch). */
+function PlaylistImport({ selected, onImported }) {
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  const [target, setTarget] = useState('new');
+  const [videos, setVideos] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  const dragIdx = useRef(null);
+  const move = (from, to) => {
+    if (to < 0 || to >= videos.length || from === to) return;
+    const next = [...videos];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    setVideos(next);
+  };
+  const preview = async (e) => {
+    e.preventDefault(); setError(null); setNotice(''); setBusy('preview');
+    try {
+      const d = await api('/api/channels/import-playlist/preview', { method: 'POST', body: { url } });
+      setVideos(d.videos || []);
+      if (!d.videos?.length) setNotice('That playlist has no videos we can import.');
+    } catch (err) { setError(asErr(err)); } finally { setBusy(''); }
+  };
+  const doImport = async () => {
+    setError(null); setNotice(''); setBusy('import');
+    try {
+      const body = { url, videos };
+      if (name.trim()) body.name = name.trim();
+      if (target === 'selected' && selected?.channel?.id) body.channelId = selected.channel.id;
+      const d = await api('/api/channels/import-playlist', { method: 'POST', body });
+      setVideos(null); setUrl(''); setName(''); setTarget('new');
+      setNotice(`Imported ${d.added ?? videos.length} shows into “${d.channel?.name || 'channel'}” in this order.`);
+      onImported?.(d);
+    } catch (err) { setError(asErr(err)); } finally { setBusy(''); }
+  };
+  return (
+    <div className="form inset playlist-import">
+      <h3>Import a YouTube playlist</h3>
+      <form className="form" onSubmit={preview}>
+        <label>Playlist URL<input required placeholder="https://www.youtube.com/playlist?list=…"
+          value={url} onChange={(e) => { setUrl(e.target.value); setVideos(null); }} /></label>
+        <button className="btn btn-glass full" disabled={busy === 'preview'}>
+          {busy === 'preview' ? 'Loading preview…' : 'Preview playlist'}
+        </button>
+      </form>
+      <GatedNotice error={error} />
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {videos && videos.length > 0 && (
+        <>
+          <p className="muted small">
+            {videos.length} videos — drag to reorder, use ↑ ↓ on touch, or remove
+            any you do not want. They import in exactly this order.
+          </p>
+          <div className="import-list">
+            {videos.map((v, idx) => (
+              <div key={`${v.youtube_video_id || v.youtubeVideoId || idx}-${idx}`}
+                className="import-row" draggable
+                onDragStart={() => { dragIdx.current = idx; }}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => { e.preventDefault(); move(dragIdx.current, idx); dragIdx.current = null; }}>
+                <span className="drag-grip" aria-hidden="true"><Icon d={I.grip} size={16} /></span>
+                <span className="guide-num">{idx + 1}</span>
+                {(v.thumbnail || v.youtube_video_id) && (
+                  <img className="show-thumb" alt="" loading="lazy"
+                    src={v.thumbnail || `https://i.ytimg.com/vi/${v.youtube_video_id}/hqdefault.jpg`} />
+                )}
+                <span className="guide-name">{v.title}
+                  <small>{fmtDuration(v.duration_sec ?? v.durationSec)}</small>
+                </span>
+                <span className="reorder-btns">
+                  <button type="button" className="icon-btn" aria-label={`Move ${v.title} up`}
+                    disabled={idx === 0} onClick={() => move(idx, idx - 1)}><Icon d={I.chevU} size={15} /></button>
+                  <button type="button" className="icon-btn" aria-label={`Move ${v.title} down`}
+                    disabled={idx === videos.length - 1} onClick={() => move(idx, idx + 1)}><Icon d={I.chevD} size={15} /></button>
+                  <button type="button" className="icon-btn" aria-label={`Remove ${v.title}`}
+                    onClick={() => setVideos(videos.filter((_, x) => x !== idx))}><Icon d={I.x} size={15} /></button>
+                </span>
+              </div>
+            ))}
+          </div>
+          <label>Channel name (optional)<input placeholder="Defaults to the playlist title"
+            value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Add shows to
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="new">A new channel</option>
+              <option value="selected" disabled={!selected}>Selected channel{selected ? ` (${selected.channel.name})` : ' — pick one first'}</option>
+            </select>
+          </label>
+          <button className="btn btn-primary full" disabled={busy === 'import' || !videos.length} onClick={doImport}>
+            {busy === 'import' ? 'Importing…' : `Import ${videos.length} shows in this order`}
+          </button>
+        </>
+      )}
+      <p className="muted small">Playlist import needs YOUTUBE_API_KEY set on the server — if it is missing you will see a message saying so.</p>
+    </div>
+  );
+}
+
+/* Screensaver settings (Studio) — saved server-side, pushed live to TVs. */
+function ScreensaverSettings() {
+  const [cfg, setCfg] = useState(null);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    api('/api/settings/screensaver')
+      .then((d) => setCfg(normSaver(d.screensaver || d)))
+      .catch((e) => setError(asErr(e)));
+  }, []);
+  if (!cfg) {
+    return (
+      <section className="panel screensaver-settings" id="screensaver-settings">
+        <h2>Screensaver</h2>
+        <GatedNotice error={error} />
+        {!error && <SkeletonRows count={2} />}
+      </section>
+    );
+  }
+  const set = (patch) => { setCfg({ ...cfg, ...patch }); setNotice(''); };
+  const save = async () => {
+    setBusy('save'); setError(null); setNotice('');
+    try {
+      const d = await api('/api/settings/screensaver', { method: 'PATCH', body: cfg });
+      setCfg(normSaver(d.screensaver || d || cfg));
+      setNotice('Screensaver settings saved — your TV updates live.');
+    } catch (err) { setError(asErr(err)); } finally { setBusy(''); }
+  };
+  const test = async () => {
+    setBusy('test'); setError(null); setNotice('');
+    try {
+      let tvId = localStorage.getItem('stb_remote_tv') || '';
+      if (!tvId) {
+        const d = await api('/api/tvs').catch(() => ({ tvs: [] }));
+        tvId = d.tvs?.[0]?.id || '';
+      }
+      if (!tvId) { setError(new Error('Pair a TV first (Remote page), then try “Show on TV now”.')); return; }
+      await api('/api/settings/screensaver/test', { method: 'POST', body: { tvId } });
+      setNotice('Screensaver sent to your TV — tap or press a remote button to wake it.');
+    } catch (err) { setError(asErr(err)); } finally { setBusy(''); }
+  };
+  const toggle = (key, label, hint) => (
+    <label className="toggle-row">
+      <input type="checkbox" checked={!!cfg[key]} onChange={(e) => set({ [key]: e.target.checked })} />
+      <span>{label}{hint && <small>{hint}</small>}</span>
+    </label>
+  );
+  return (
+    <section className="panel screensaver-settings" id="screensaver-settings">
+      <div className="section-head">
+        <p className="eyebrow"><Icon d={I.clock} size={14} /> TV display</p>
+        <h2>Screensaver</h2>
+        <p className="muted">Shows on the TV when nothing is playing, paused, or idle. Any remote command, tap or key wakes it.</p>
+      </div>
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      <div className="form">
+        {toggle('enabled', 'Screensaver on', 'Turn off to keep the paused / pairing screen instead.')}
+        <div className="form-grid">
+          <label>Start after
+            <select value={cfg.delayMinutes} disabled={!cfg.enabled}
+              onChange={(e) => set({ delayMinutes: Number(e.target.value) })}>
+              {[1, 2, 5, 10, 15, 30].map((m) => (
+                <option key={m} value={m}>{m} minute{m > 1 ? 's' : ''} idle</option>
+              ))}
+            </select>
+          </label>
+          <label>Clock format
+            <select value={cfg.clock24 ? '24' : '12'} onChange={(e) => set({ clock24: e.target.value === '24' })}>
+              <option value="24">24-hour (21:30)</option>
+              <option value="12">12-hour (9:30 pm)</option>
+            </select>
+          </label>
+        </div>
+        {toggle('showWeather', 'Show weather')}
+        {cfg.showWeather && (
+          <label>Weather city
+            <input placeholder="e.g. London — leave blank to use the TV’s location"
+              value={cfg.city || ''} onChange={(e) => set({ city: e.target.value })} />
+          </label>
+        )}
+        {toggle('showPhotos', 'Show photos')}
+        {cfg.showPhotos && (
+          <label>Photo style
+            <select value={cfg.photoStyle || 'slideshow'} onChange={(e) => set({ photoStyle: e.target.value })}>
+              <option value="slideshow">Slideshow (changes every 30s)</option>
+              <option value="fade">Slow fade</option>
+              <option value="minimal">Minimal (dimmed, clock first)</option>
+            </select>
+          </label>
+        )}
+        {toggle('showPairing', 'Show pairing code', 'Lets a new phone pair while the screensaver is on.')}
+        <div className="row saver-actions">
+          <button className="btn btn-primary" disabled={busy === 'save'} onClick={save}>
+            {busy === 'save' ? 'Saving…' : 'Save screensaver settings'}
+          </button>
+          <button className="btn btn-glass" disabled={busy === 'test'} onClick={test}>
+            {busy === 'test' ? 'Sending…' : 'Show on TV now'}
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -1871,10 +2575,497 @@ function ChannelFields({ form, setForm, setError, idPrefix }) {
         <input type="checkbox" checked={!!form.isPublic}
           onChange={(e) => setForm({ ...form, isPublic: e.target.checked })} />
         <span>Public channel
-          <small>Listed in the Channel Store so anyone can add a copy to their line-up. Private channels are only visible to members and people with the share code.</small>
+          <small>Listed in the Channel Store so anyone can add it to their line-up as view-only. Private channels are only visible to members and people with the share code.</small>
         </span>
       </label>
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Studio: Add from YouTube — search videos & channels, browse a       */
+/* channel, add single / multi-selected videos to a SetupBox channel.  */
+/* ------------------------------------------------------------------ */
+const ytVideoId = (v) => v?.youtube_video_id || v?.videoId || v?.id || '';
+const ytChannelId = (c) => c?.youtube_channel_id || c?.channelId || c?.id || '';
+const fmtCount = (n) => {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return n ? String(n) : '';
+  return new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 1 }).format(num);
+};
+const fmtClockDuration = (sec) => {
+  const t = Math.round(Number(sec) || 0);
+  if (!t) return '';
+  const h = Math.floor(t / 3600); const m = Math.floor((t % 3600) / 60); const x = t % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`
+    : `${m}:${String(x).padStart(2, '0')}`;
+};
+const looksLikeChannelRef = (q) => /^@[\w.-]+$/.test(q.trim())
+  || /youtube\.com\/(@|channel\/|c\/|user\/)/i.test(q);
+
+function YouTubeSearch({ channels, selected, onAdded }) {
+  const [tab, setTab] = useState('video'); // video | channel
+  const [query, setQuery] = useState('');
+  const [videos, setVideos] = useState(null);
+  const [ytChannels, setYtChannels] = useState(null);
+  const [nextPage, setNextPage] = useState('');
+  const [browse, setBrowse] = useState(null); // {channel, videos, nextPageToken}
+  const [browseQuery, setBrowseQuery] = useState('');
+  const [checked, setChecked] = useState(() => new Set());
+  const [targetId, setTargetId] = useState('');
+  const [position, setPosition] = useState('end');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+
+  const editable = (channels || []).filter((c) => !isViewOnly(c)
+    && (c.isOwner || ['owner', 'editor'].includes(c.myRole)));
+  const target = editable.find((c) => c.id === targetId)
+    || editable.find((c) => c.id === selected?.channel?.id) || editable[0] || null;
+
+  const fail = (e) => {
+    const err = asErr(e);
+    if (/YOUTUBE_API_KEY|api key|not configured/i.test(err.message)) {
+      setError(new Error('YouTube search needs YOUTUBE_API_KEY set on the server — '
+        + 'ask the admin to add it, then search again. You can still add shows by pasting a video link.'));
+    } else setError(err);
+  };
+  const toggleChecked = (id) => setChecked((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const videoPayload = (v) => ({
+    youtube_video_id: ytVideoId(v),
+    title: v.title,
+    channel_title: v.channel_title || v.channelTitle || '',
+    thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${ytVideoId(v)}/hqdefault.jpg`,
+    duration_sec: v.duration_sec ?? v.durationSec ?? null,
+  });
+
+  const openChannel = async (channel, q = '', pageToken = '') => {
+    const cid = ytChannelId(channel);
+    setBusy(pageToken ? 'more' : 'browse'); setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (pageToken) params.set('pageToken', pageToken);
+      const d = await api(`/api/youtube/channel/${encodeURIComponent(cid)}/videos${params.toString() ? `?${params}` : ''}`);
+      setBrowse((prev) => ({
+        channel: d.channel || channel,
+        videos: pageToken ? [...(prev?.videos || []), ...(d.videos || [])] : (d.videos || []),
+        nextPageToken: d.nextPageToken || '',
+      }));
+      if (!pageToken) setChecked(new Set());
+    } catch (e) { fail(e); } finally { setBusy(''); }
+  };
+
+  const search = async (e, pageToken = '') => {
+    e?.preventDefault();
+    const q = query.trim();
+    if (!q && !pageToken) return;
+    setError(null); setNotice('');
+    // Pasted channel URL / @handle in the Channels tab resolves directly.
+    if (tab === 'channel' && looksLikeChannelRef(q) && !pageToken) {
+      setBusy('search');
+      try {
+        const d = await api(`/api/youtube/resolve-channel?input=${encodeURIComponent(q)}`);
+        const channel = d.channel || d;
+        if (!ytChannelId(channel)) throw new Error('Could not find that channel — check the link or handle.');
+        await openChannel(channel);
+      } catch (err) { fail(err); } finally { setBusy(''); }
+      return;
+    }
+    setBusy(pageToken ? 'more' : 'search');
+    try {
+      const params = new URLSearchParams({ q, type: tab });
+      if (pageToken) params.set('pageToken', pageToken);
+      const d = await api(`/api/youtube/search?${params}`);
+      if (tab === 'video') {
+        setVideos((prev) => (pageToken ? [...(prev || []), ...(d.videos || d.results || [])] : (d.videos || d.results || [])));
+      } else {
+        setYtChannels((prev) => (pageToken ? [...(prev || []), ...(d.channels || d.results || [])] : (d.channels || d.results || [])));
+      }
+      setNextPage(d.nextPageToken || '');
+      if (!pageToken) setChecked(new Set());
+    } catch (err) { fail(err); } finally { setBusy(''); }
+  };
+
+  const addVideos = async (list) => {
+    if (!target) {
+      setError(new Error('Create a channel of your own first — Store channels are view-only and cannot receive shows.'));
+      return;
+    }
+    setBusy('add'); setError(null); setNotice('');
+    const pos = position === 'beginning' ? { position: 0 } : {};
+    try {
+      let added; let skipped;
+      if (list.length === 1) {
+        const v = videoPayload(list[0]);
+        await api(`/api/channels/${target.id}/shows`, {
+          method: 'POST',
+          body: { ...v, youtubeUrl: `https://www.youtube.com/watch?v=${v.youtube_video_id}`, durationSec: v.duration_sec, ...pos },
+        });
+        added = 1; skipped = 0;
+      } else {
+        const d = await api(`/api/channels/${target.id}/shows/bulk`, {
+          method: 'POST', body: { videos: list.map(videoPayload), ...pos },
+        });
+        added = Array.isArray(d.added) ? d.added.length : (d.added ?? list.length);
+        skipped = Array.isArray(d.skipped) ? d.skipped.length : (d.skipped ?? 0);
+      }
+      setChecked(new Set());
+      setNotice(`Added ${added} show${added === 1 ? '' : 's'} to “${target.name}”`
+        + (skipped ? ` · ${skipped} skipped (already there)` : '') + '.');
+      onAdded?.(target.id);
+    } catch (err) {
+      if (err.status === 409) {
+        setNotice(`Already in “${target.name}” — that video is a duplicate, so nothing was added.`);
+      } else fail(err);
+    } finally { setBusy(''); }
+  };
+
+  const currentVideos = browse ? browse.videos : videos;
+  const selectedVideos = (currentVideos || []).filter((v) => checked.has(ytVideoId(v)));
+  const videoGrid = (list) => (
+    <div className="yt-grid stagger">
+      {list.map((v) => {
+        const id = ytVideoId(v);
+        const dur = fmtClockDuration(v.duration_sec ?? v.durationSec);
+        return (
+          <article key={id} className={`yt-card ${checked.has(id) ? 'checked' : ''}`}>
+            <label className="yt-thumb">
+              <img src={v.thumbnail || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`}
+                alt="" loading="lazy" onError={(e) => { e.currentTarget.style.opacity = '0'; }} />
+              {dur && <span className="yt-duration">{dur}</span>}
+              <input type="checkbox" checked={checked.has(id)}
+                aria-label={`Select ${v.title}`}
+                onChange={() => toggleChecked(id)} />
+              <span className="yt-check" aria-hidden="true"><Icon d={I.check} size={14} /></span>
+            </label>
+            <div className="yt-card-body">
+              <h3>{v.title}</h3>
+              <p className="muted small">{v.channel_title || v.channelTitle || ''}</p>
+              <button className="btn btn-primary btn-sm full" disabled={busy === 'add' || !target}
+                onClick={() => addVideos([v])}>Add</button>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <section className="panel yt-search" id="youtube-search">
+      <div className="section-head">
+        <p className="eyebrow"><Icon d={I.search} size={14} /> YouTube</p>
+        <h2>Add from YouTube</h2>
+        <p className="muted">Search videos or channels, tick the ones you want, and add them to one of your channels.</p>
+      </div>
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+
+      <div className="yt-target row">
+        <label>Add to channel
+          <select aria-label="Target SetupBox channel" value={target?.id || ''}
+            disabled={!editable.length}
+            onChange={(e) => setTargetId(e.target.value)}>
+            {editable.length === 0 && <option value="">No editable channel</option>}
+            {editable.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>Position
+          <select aria-label="Position in channel" value={position}
+            onChange={(e) => setPosition(e.target.value)}>
+            <option value="end">At the end</option>
+            <option value="beginning">At the beginning</option>
+          </select>
+        </label>
+        {selectedVideos.length > 0 && (
+          <button className="btn btn-primary" disabled={busy === 'add' || !target}
+            onClick={() => addVideos(selectedVideos)}>
+            {busy === 'add' ? 'Adding…' : `Add selected (${selectedVideos.length})`}
+          </button>
+        )}
+      </div>
+      {editable.length === 0 && (
+        <p className="muted small">
+          You need a channel of your own to add shows to — channels added from the
+          Store are view-only. Create one above first.
+        </p>
+      )}
+
+      {browse ? (
+        <div className="yt-browse page-in">
+          <button className="btn btn-glass btn-sm" onClick={() => { setBrowse(null); setChecked(new Set()); }}>
+            ← Back to search
+          </button>
+          <div className="yt-channel-head">
+            {browse.channel.thumbnail
+              ? <img className="yt-avatar" src={browse.channel.thumbnail} alt="" />
+              : <span className="yt-avatar yt-avatar-fallback">{(browse.channel.title || '?').slice(0, 1)}</span>}
+            <div>
+              <h3>{browse.channel.title}</h3>
+              <p className="muted small">
+                {fmtCount(browse.channel.subscriber_count ?? browse.channel.subscriberCount)
+                  && `${fmtCount(browse.channel.subscriber_count ?? browse.channel.subscriberCount)} subscribers`}
+                {(browse.channel.video_count ?? browse.channel.videoCount) != null
+                  && ` · ${fmtCount(browse.channel.video_count ?? browse.channel.videoCount)} videos`}
+              </p>
+              {browse.channel.description && <p className="muted small yt-channel-desc">{browse.channel.description}</p>}
+            </div>
+          </div>
+          <form className="row yt-searchbar" onSubmit={(e) => { e.preventDefault(); openChannel(browse.channel, browseQuery.trim()); }}>
+            <label className="guide-search store-search-field">
+              <Icon d={I.search} size={16} />
+              <input aria-label="Search within this channel" placeholder={`Search in ${browse.channel.title}…`}
+                value={browseQuery} onChange={(e) => setBrowseQuery(e.target.value)} />
+            </label>
+            <button className="btn btn-glass" disabled={busy === 'browse'}>Search</button>
+          </form>
+          {busy === 'browse' && <SkeletonRows count={3} className="skeleton-grid" />}
+          {busy !== 'browse' && browse.videos.length === 0
+            && <p className="muted">No videos found in this channel{browseQuery ? ` for “${browseQuery}”` : ''}.</p>}
+          {browse.videos.length > 0 && videoGrid(browse.videos)}
+          {browse.nextPageToken && (
+            <button className="btn btn-glass full" disabled={busy === 'more'}
+              onClick={() => openChannel(browse.channel, browseQuery.trim(), browse.nextPageToken)}>
+              {busy === 'more' ? 'Loading…' : 'Load more videos'}
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="tabs yt-tabs" role="tablist" aria-label="YouTube search type">
+            <button role="tab" aria-selected={tab === 'video'} className={tab === 'video' ? 'on' : ''}
+              onClick={() => setTab('video')}>Videos</button>
+            <button role="tab" aria-selected={tab === 'channel'} className={tab === 'channel' ? 'on' : ''}
+              onClick={() => setTab('channel')}>Channels</button>
+          </div>
+          <form className="row yt-searchbar" onSubmit={search}>
+            <label className="guide-search store-search-field">
+              <Icon d={I.search} size={16} />
+              <input aria-label={tab === 'video' ? 'Search YouTube videos' : 'Search YouTube channels'}
+                placeholder={tab === 'video'
+                  ? 'Search YouTube videos…'
+                  : 'Search channels, or paste a channel URL / @handle…'}
+                value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => setQuery('')}>
+                  <Icon d={I.x} size={14} />
+                </button>
+              )}
+            </label>
+            <button className="btn btn-primary" disabled={busy === 'search' || !query.trim()}>
+              {busy === 'search' ? 'Searching…' : 'Search'}
+            </button>
+          </form>
+
+          {busy === 'search' && <SkeletonRows count={3} className="skeleton-grid" />}
+          {tab === 'video' && busy !== 'search' && videos && videos.length === 0
+            && <p className="muted">No videos found for “{query}”. Try different words.</p>}
+          {tab === 'video' && videos?.length > 0 && videoGrid(videos)}
+          {tab === 'channel' && busy !== 'search' && ytChannels && ytChannels.length === 0
+            && <p className="muted">No channels found for “{query}”. Try a name, or paste the channel URL / @handle.</p>}
+          {tab === 'channel' && ytChannels?.length > 0 && (
+            <div className="yt-channel-list stagger">
+              {ytChannels.map((c) => (
+                <button key={ytChannelId(c)} className="yt-channel-row" onClick={() => openChannel(c)}>
+                  {c.thumbnail
+                    ? <img className="yt-avatar" src={c.thumbnail} alt="" loading="lazy" />
+                    : <span className="yt-avatar yt-avatar-fallback">{(c.title || '?').slice(0, 1)}</span>}
+                  <span className="guide-name">{c.title}
+                    <small>
+                      {fmtCount(c.subscriber_count ?? c.subscriberCount)
+                        && `${fmtCount(c.subscriber_count ?? c.subscriberCount)} subscribers`}
+                      {(c.video_count ?? c.videoCount) != null
+                        && ` · ${fmtCount(c.video_count ?? c.videoCount)} videos`}
+                      {c.description ? ` · ${c.description}` : ''}
+                    </small>
+                  </span>
+                  <span className="card-link">Browse →</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {nextPage && busy !== 'search' && (
+            <button className="btn btn-glass full" disabled={busy === 'more'}
+              onClick={(e) => search(e, nextPage)}>
+              {busy === 'more' ? 'Loading…' : 'Load more'}
+            </button>
+          )}
+          {!videos && !ytChannels && busy !== 'search' && (
+            <p className="muted small">
+              Tip: in the Channels tab you can paste a channel link or @handle to
+              jump straight to its videos.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/* Studio: add a movie / episode / show from a direct or embed URL. */
+function validateSourceUrl(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return { error: 'Paste a video URL first.' };
+  let parsed;
+  try { parsed = new URL(url); } catch { return { error: 'That does not look like a valid URL.' }; }
+  if (!/^https?:$/.test(parsed.protocol)) return { error: 'Only http(s) video URLs are supported.' };
+  if (/youtube\.com|youtu\.be/i.test(parsed.hostname)) {
+    return { error: 'That is a YouTube link — use “Add from YouTube” above, or paste it as a show in the channel.' };
+  }
+  const clean = parsed.pathname.toLowerCase();
+  if (/\.(mkv|avi|mov|wmv|flv|mpd|ts)$/.test(clean)) {
+    return { error: `Unsupported format (${clean.split('.').pop().toUpperCase()}). `
+      + 'Supported: MP4, WebM, HLS (.m3u8), or a legal embed page URL.' };
+  }
+  const type = detectSourceType(url) || 'embed';
+  const warning = parsed.protocol === 'http:' && window.location.protocol === 'https:'
+    ? 'Heads up: this is an http:// link on an https:// page — browsers may block it as mixed content. An https:// link works best.'
+    : '';
+  return { type, url, warning };
+}
+function CustomSourceForm({ channels, selected, onAdded }) {
+  const [form, setForm] = useState({ url: '', title: '', poster: '', mediaType: 'movie',
+    season: '1', episode: '1', durationMin: '', scheduleTime: '' });
+  const [targetId, setTargetId] = useState('');
+  const [position, setPosition] = useState('end');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  const editable = (channels || []).filter((c) => !isViewOnly(c)
+    && (c.isOwner || ['owner', 'editor'].includes(c.myRole)));
+  const target = editable.find((c) => c.id === targetId)
+    || editable.find((c) => c.id === selected?.channel?.id) || editable[0] || null;
+  const check = form.url.trim() ? validateSourceUrl(form.url) : {};
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const submit = async (e) => {
+    e.preventDefault(); setError(null); setNotice('');
+    const v = validateSourceUrl(form.url);
+    if (v.error) { setError(new Error(v.error)); return; }
+    if (!target) {
+      setError(new Error('Create a channel of your own first — Store channels are view-only.'));
+      return;
+    }
+    if (!form.title.trim()) { setError(new Error('Give it a title.')); return; }
+    setBusy(true);
+    try {
+      const body = {
+        title: form.title.trim(),
+        source_type: v.type,
+        source_url: v.url,
+        poster_url: form.poster || null,
+        media_type: form.mediaType,
+        season_number: form.mediaType === 'episode' ? Number(form.season) || null : null,
+        episode_number: form.mediaType === 'episode' ? Number(form.episode) || null : null,
+        durationSec: form.durationMin ? Math.round(Number(form.durationMin) * 60) : null,
+        duration_sec: form.durationMin ? Math.round(Number(form.durationMin) * 60) : null,
+        scheduleTime: form.scheduleTime || null,
+        ...(position === 'beginning' ? { position: 0 } : {}),
+      };
+      await api(`/api/channels/${target.id}/shows`, { method: 'POST', body });
+      setNotice(`“${body.title}” added to “${target.name}”.`);
+      setForm({ url: '', title: '', poster: '', mediaType: form.mediaType,
+        season: form.season, episode: String((Number(form.episode) || 1) + 1),
+        durationMin: '', scheduleTime: '' });
+      onAdded?.(target.id);
+    } catch (err) {
+      if (err.status === 409) setNotice(`Already in “${target.name}” — that URL is a duplicate.`);
+      else setError(asErr(err));
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="panel custom-source" id="add-movie">
+      <div className="section-head">
+        <p className="eyebrow"><Icon d={I.play} size={14} /> Your own media</p>
+        <h2>Add movie / episode</h2>
+        <p className="muted">
+          Add a direct MP4, WebM or HLS (.m3u8) stream, or a legal embed URL
+          (for example your own hosted player). Only add content you have the
+          rights to use.
+        </p>
+      </div>
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      <form className="form" onSubmit={submit}>
+        <label>Video URL
+          <input required inputMode="url" placeholder="https://example.com/movie.mp4  ·  .webm  ·  .m3u8  ·  embed page"
+            value={form.url} onChange={(e) => set({ url: e.target.value })} />
+          {form.url.trim() && (check.error
+            ? <small className="error">{check.error}</small>
+            : <small className="muted">
+                Detected: {check.type === 'hls' ? 'HLS stream' : check.type === 'embed'
+                  ? 'Embed page (the site must allow framing)' : `${check.type.toUpperCase()} file`}
+                {check.warning ? ` · ${check.warning}` : ''}
+              </small>)}
+        </label>
+        <div className="form-grid">
+          <label>Title<input required placeholder="e.g. The Big Film" value={form.title}
+            onChange={(e) => set({ title: e.target.value })} /></label>
+          <label>Type
+            <select value={form.mediaType} onChange={(e) => set({ mediaType: e.target.value })}>
+              <option value="movie">Movie</option>
+              <option value="episode">Episode</option>
+              <option value="show">Show</option>
+            </select>
+          </label>
+        </div>
+        {form.mediaType === 'episode' && (
+          <div className="form-grid">
+            <label>Season<input type="number" min="0" max="99" value={form.season}
+              onChange={(e) => set({ season: e.target.value })} /></label>
+            <label>Episode<input type="number" min="0" max="999" value={form.episode}
+              onChange={(e) => set({ episode: e.target.value })} /></label>
+          </div>
+        )}
+        <ImageField label="Poster" value={form.poster} fallbackName={form.title}
+          setError={setError} onChange={(v) => set({ poster: v })} />
+        <div className="form-grid">
+          <label>Duration (minutes, optional)
+            <input type="number" min="1" placeholder="e.g. 105" value={form.durationMin}
+              onChange={(e) => set({ durationMin: e.target.value })} /></label>
+          <label>Daily start time (optional)
+            <input type="time" value={form.scheduleTime}
+              onChange={(e) => set({ scheduleTime: e.target.value })} /></label>
+        </div>
+        <div className="form-grid">
+          <label>Add to channel
+            <select aria-label="Target channel" value={target?.id || ''} disabled={!editable.length}
+              onChange={(e) => setTargetId(e.target.value)}>
+              {editable.length === 0 && <option value="">No editable channel</option>}
+              {editable.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>Position
+            <select value={position} onChange={(e) => setPosition(e.target.value)}>
+              <option value="end">At the end</option>
+              <option value="beginning">At the beginning</option>
+            </select>
+          </label>
+        </div>
+        {editable.length === 0 && (
+          <p className="muted small">You need a channel of your own first — Store channels are view-only.</p>
+        )}
+        <p className="muted small rights-note">
+          Only add content you have the rights to use. Direct links must allow
+          playback from other sites (CORS) and https links work best; some embed
+          sites block framing and will show a blank player.
+        </p>
+        <button className="btn btn-primary full" disabled={busy || !target || !!check.error}>
+          {busy ? 'Adding…' : `Add ${form.mediaType} to ${target ? `“${target.name}”` : 'channel'}`}
+        </button>
+      </form>
+    </section>
   );
 }
 
@@ -1887,32 +3078,38 @@ function Admin({ user }) {
   const [editingShow, setEditingShow] = useState(null);
   const [editShowForm, setEditShowForm] = useState({ title: '', scheduleTime: '', durationMin: '' });
   const [joinCode, setJoinCode] = useState('');
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState([]);
-  const [importForm, setImportForm] = useState({ playlistUrl: '', name: '', target: 'new' });
-  const [error, setError] = useState('');
+  const [mediaFilter, setMediaFilter] = useState('all');
+  const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [params] = useSearchParams();
+  const editDirtyRef = useRef(false);
+  const dragShowRef = useRef(null);
 
   const loadChannels = useCallback(async () => {
     const d = await api('/api/channels'); setChannels(d.channels); setLoading(false);
   }, []);
-  const loadChannel = useCallback(async (id) => {
+  const loadChannel = useCallback(async (id, forceForm = true) => {
     const d = await api(`/api/channels/${id}`);
     setSelected(d);
-    setEditForm({
-      name: d.channel.name,
-      description: d.channel.description || '',
-      channelNumber: d.channel.channelNumber ?? '',
-      logoUrl: d.channel.logoUrl || '',
-      isPublic: !!d.channel.isPublic,
-    });
+    // Live socket reloads must not wipe unsaved edits (this could eat a
+    // just-typed logo URL before Save was pressed).
+    if (forceForm || !editDirtyRef.current) {
+      editDirtyRef.current = false;
+      setEditForm({
+        name: d.channel.name,
+        description: d.channel.description || '',
+        channelNumber: d.channel.channelNumber ?? '',
+        logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
+        isPublic: !!d.channel.isPublic,
+      });
+    }
+    return d;
   }, []);
 
   useEffect(() => {
     if (!user) return;
-    loadChannels().catch((e) => { setError(e.message); setLoading(false); });
+    loadChannels().catch((e) => { setError(asErr(e)); setLoading(false); });
     const join = params.get('join');
     if (join) setJoinCode(join);
   }, [user, loadChannels, params]);
@@ -1921,7 +3118,7 @@ function Admin({ user }) {
     if (!selected?.channel?.id) return;
     const socket = getSocket();
     socket.emit('channel:join', selected.channel.id);
-    const reload = () => { loadChannel(selected.channel.id).catch(() => {}); loadChannels().catch(() => {}); };
+    const reload = () => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); };
     socket.on('channel:updated', reload);
     socket.on('show:updated', reload);
     return () => { socket.off('channel:updated', reload); socket.off('show:updated', reload); };
@@ -1943,11 +3140,33 @@ function Admin({ user }) {
     );
   }
   const act = (fn) => async (e) => {
-    e?.preventDefault(); setError(''); setNotice('');
-    try { await fn(); } catch (err) { setError(err.message); }
+    e?.preventDefault(); setError(null); setNotice('');
+    try { await fn(); } catch (err) { setError(asErr(err)); }
+  };
+  const ownChannels = channels.filter((c) => !isViewOnly(c) || c.isOwner);
+  const storeChannels = channels.filter((c) => isViewOnly(c) && !c.isOwner);
+  const selectedViewOnly = !!selected && isViewOnly(selected.channel) && !selected.channel.isOwner;
+  const reorderShows = async (nextShows) => {
+    const prev = selected.shows;
+    setSelected({ ...selected, shows: nextShows }); // optimistic
+    try {
+      await api(`/api/channels/${selected.channel.id}/shows/reorder`,
+        { method: 'PATCH', body: { showIds: nextShows.map((x) => x.id) } });
+      setNotice('Show order saved.');
+    } catch (err) {
+      setSelected({ ...selected, shows: prev }); // rollback
+      setError(asErr(err));
+    }
+  };
+  const moveShow = (from, to) => {
+    if (to < 0 || to >= selected.shows.length || from === to) return;
+    const next = [...selected.shows];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    reorderShows(next);
   };
   const myRole = channels.find((c) => c.id === selected?.channel?.id)?.myRole;
-  const canEdit = ['owner', 'editor'].includes(myRole);
+  const canEdit = !selectedViewOnly && ['owner', 'editor'].includes(myRole);
   const showPayload = (f) => ({
     title: f.title,
     ...(f.youtubeUrl !== undefined ? { youtubeUrl: f.youtubeUrl } : {}),
@@ -1965,7 +3184,7 @@ function Admin({ user }) {
         </div>
         <Link className="btn btn-glass" to="/remote"><Icon d={I.remote} size={18} /> Open remote</Link>
       </div>
-      {error && <p className="error banner" role="alert">{error}</p>}
+      <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
 
       <div className="grid2">
@@ -1975,9 +3194,9 @@ function Admin({ user }) {
             <h2>My channels</h2>
           </div>
           {loading && channels.length === 0 && <SkeletonRows count={3} />}
-          {!loading && channels.length === 0 && <p className="muted">No channels yet. Create your first one below.</p>}
+          {!loading && ownChannels.length === 0 && <p className="muted">No channels of your own yet. Create your first one below, or add one from the Store.</p>}
           <div className="channel-list stagger">
-            {channels.map((c, i) => (
+            {ownChannels.map((c, i) => (
               <div key={c.id} className={`channel-row ${selected?.channel?.id === c.id ? 'active' : ''}`}>
                 <button className="channel-main" onClick={() => loadChannel(c.id)}>
                   <span className="epg-num">{c.channelNumber ?? i + 1}</span>
@@ -1997,6 +3216,32 @@ function Admin({ user }) {
             ))}
           </div>
 
+          {storeChannels.length > 0 && (
+            <div className="store-added-section">
+              <h3>Added from Store <span className="viewonly-badge">View only</span></h3>
+              <p className="muted small">These play in your guide and on your remote. The owner controls the shows — you can only remove them.</p>
+              <div className="channel-list stagger">
+                {storeChannels.map((c) => (
+                  <div key={c.id} className="channel-row">
+                    <span className="channel-main channel-main--static">
+                      <span className="epg-num">{c.channelNumber ?? '–'}</span>
+                      <Logo channel={c} size={38} />
+                      <span className="guide-name">{c.name}
+                        <small>{c.description || 'Public channel'} · view only</small>
+                      </span>
+                    </span>
+                    <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
+                      await api(`/api/channels/${c.id}/subscription`, { method: 'DELETE' });
+                      if (selected?.channel?.id === c.id) setSelected(null);
+                      await loadChannels();
+                      setNotice(`“${c.name}” removed from your channels.`);
+                    })}>Remove</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form className="form inset" onSubmit={act(async () => {
             const d = await api('/api/channels', { method: 'POST', body: channelPayload(channelForm) });
             setChannelForm(emptyChannelForm()); await loadChannels(); await loadChannel(d.channel.id);
@@ -2007,30 +3252,10 @@ function Admin({ user }) {
             <button className="btn btn-primary full">Create channel</button>
           </form>
 
-          <form className="form inset" onSubmit={act(async () => {
-            const body = { playlistUrl: importForm.playlistUrl };
-            if (importForm.name.trim()) body.name = importForm.name.trim();
-            if (importForm.target === 'selected' && selected?.channel?.id) body.channelId = selected.channel.id;
-            const d = await api('/api/channels/import-playlist', { method: 'POST', body });
-            setImportForm({ playlistUrl: '', name: '', target: 'new' });
+          <PlaylistImport selected={selected} onImported={async (d) => {
             await loadChannels();
             if (d.channel?.id) await loadChannel(d.channel.id);
-            setNotice(`Imported ${d.added ?? 0} shows into “${d.channel?.name || 'channel'}”.`);
-          })}>
-            <h3>Import a YouTube playlist</h3>
-            <label>Playlist URL<input required placeholder="https://www.youtube.com/playlist?list=…"
-              value={importForm.playlistUrl} onChange={(e) => setImportForm({ ...importForm, playlistUrl: e.target.value })} /></label>
-            <label>Channel name (optional)<input placeholder="Defaults to the playlist title"
-              value={importForm.name} onChange={(e) => setImportForm({ ...importForm, name: e.target.value })} /></label>
-            <label>Add shows to
-              <select value={importForm.target} onChange={(e) => setImportForm({ ...importForm, target: e.target.value })}>
-                <option value="new">A new channel</option>
-                <option value="selected" disabled={!selected}>Selected channel{selected ? ` (${selected.channel.name})` : ' — pick one first'}</option>
-              </select>
-            </label>
-            <button className="btn btn-glass full">Import playlist</button>
-            <p className="muted small">Playlist import needs YOUTUBE_API_KEY set on the server — if it is missing you will see a message saying so.</p>
-          </form>
+          }} />
 
           <form className="form inset" onSubmit={act(async () => {
             const d = await api('/api/channels/join', { method: 'POST', body: { shareCode: joinCode, role: 'viewer' } });
@@ -2055,10 +3280,21 @@ function Admin({ user }) {
               <Logo channel={selected.channel} size={58} />
               <div>
                 <h2>{chanLabel(selected.channel)}</h2>
-                <p className="muted">{selected.channel.description || 'No description'} · your role: {myRole || 'viewer'}{selected.channel.isPublic ? ' · public in Store' : ''}</p>
+                <p className="muted">{selected.channel.description || 'No description'} · your role: {myRole || 'viewer'}{selected.channel.isPublic ? ' · public in Store' : ''}
+                  {selectedViewOnly && <span className="viewonly-badge">Public · View only</span>}</p>
               </div>
             </div>
 
+            {selectedViewOnly && (
+              <p className="notice banner" role="status">
+                Added from the Store — view only. The owner controls this channel.
+                <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
+                  await api(`/api/channels/${selected.channel.id}/subscription`, { method: 'DELETE' });
+                  setSelected(null); await loadChannels();
+                })}>Remove from my channels</button>
+              </p>
+            )}
+            {!selectedViewOnly && (
             <div className="share-box">
               <div>
                 <span className="share-label"><Icon d={I.share} size={15} /> Share code</span>
@@ -2079,32 +3315,74 @@ function Admin({ user }) {
               </div>
             </div>
 
+            )}
             {canEdit && (
               <form className="form inset" onSubmit={act(async () => {
-                await api(`/api/channels/${selected.channel.id}`, { method: 'PATCH', body: channelPayload(editForm) });
-                await loadChannels(); await loadChannel(selected.channel.id); setNotice('Channel updated.');
+                const d = await api(`/api/channels/${selected.channel.id}`,
+                  { method: 'PATCH', body: channelPayload(editForm) });
+                editDirtyRef.current = false;
+                if (d.channel) {
+                  // Refresh from the server response itself so the saved
+                  // logo (URL or upload) shows immediately and persists.
+                  setSelected((sel) => (sel ? { ...sel, channel: { ...sel.channel, ...d.channel } } : sel));
+                  setChannels((cs) => cs.map((c) => (c.id === d.channel.id ? { ...c, ...d.channel } : c)));
+                  setEditForm({
+                    name: d.channel.name,
+                    description: d.channel.description || '',
+                    channelNumber: d.channel.channelNumber ?? '',
+                    logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
+                    isPublic: !!d.channel.isPublic,
+                  });
+                } else {
+                  await loadChannels(); await loadChannel(selected.channel.id);
+                }
+                setNotice('Channel updated — logo saved.');
               })}>
                 <h3>Edit channel</h3>
-                <ChannelFields form={editForm} setForm={setEditForm} setError={setError} idPrefix="edit" />
+                <ChannelFields form={editForm}
+                  setForm={(f) => { editDirtyRef.current = true; setEditForm(f); }}
+                  setError={setError} idPrefix="edit" />
                 <button className="btn btn-glass">Save changes</button>
               </form>
             )}
 
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
-            <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order.</p>
+            <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order — drag, or use ↑ ↓, to reorder any time.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
+            <div className="seg media-filter" role="group" aria-label="Filter shows by type">
+              {[['all', 'All'], ['show', 'Shows'], ['movie', 'Movies'], ['episode', 'Episodes']].map(([v, label]) => (
+                <button key={v} className={mediaFilter === v ? 'on' : ''} aria-pressed={mediaFilter === v}
+                  onClick={() => setMediaFilter(v)}>{label}</button>
+              ))}
+            </div>
             <div className="show-list stagger">
-              {selected.shows.map((s, i) => (
+              {selected.shows
+                .map((s, i) => ({ s, i }))
+                .filter(({ s }) => mediaFilter === 'all' || mediaTypeOf(s) === mediaFilter)
+                .map(({ s, i }) => (
                 <div key={s.id} className="show-block">
-                  <div className="show-row">
+                  <div className="show-row" draggable={canEdit}
+                    onDragStart={() => { dragShowRef.current = i; }}
+                    onDragOver={(e) => { if (canEdit) e.preventDefault(); }}
+                    onDrop={(e) => { e.preventDefault(); moveShow(dragShowRef.current, i); dragShowRef.current = null; }}>
+                    {canEdit && <span className="drag-grip" aria-hidden="true"><Icon d={I.grip} size={16} /></span>}
                     <span className="guide-num">{i + 1}</span>
+                    {showPoster(s) && <img className="show-thumb" src={showPoster(s)} alt="" loading="lazy"
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                     <span className="guide-name">{s.title}
+                      {mediaBadge(s) && <span className="se-badge">{mediaBadge(s)}</span>}
                       <small>
                         {s.scheduleTime ? `Daily at ${s.scheduleTime}` : 'No set time'}
                         {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}
                       </small>
                     </span>
                     {canEdit && <>
+                      <span className="reorder-btns">
+                        <button type="button" className="icon-btn" aria-label={`Move ${s.title} up`}
+                          disabled={i === 0} onClick={() => moveShow(i, i - 1)}><Icon d={I.chevU} size={15} /></button>
+                        <button type="button" className="icon-btn" aria-label={`Move ${s.title} down`}
+                          disabled={i === selected.shows.length - 1} onClick={() => moveShow(i, i + 1)}><Icon d={I.chevD} size={15} /></button>
+                      </span>
                       <button className="btn btn-glass btn-sm" onClick={() => {
                         setEditingShow(editingShow === s.id ? null : s.id);
                         setEditShowForm({
@@ -2160,27 +3438,9 @@ function Admin({ user }) {
                 <button className="btn btn-primary full">Add show</button>
               </form>
 
-              <form className="row" onSubmit={act(async () => {
-                const d = await api(`/api/youtube/search?q=${encodeURIComponent(search)}`);
-                setResults(d.results);
-              })}>
-                <input aria-label="Search videos" placeholder="Search videos (needs YOUTUBE_API_KEY)" value={search} onChange={(e) => setSearch(e.target.value)} />
-                <button className="btn btn-glass">Search</button>
-              </form>
-              <div className="show-list stagger">
-                {results.map((r) => (
-                  <div key={r.videoId} className="show-row">
-                    {r.thumbnail && <img className="show-thumb" src={r.thumbnail} alt="" loading="lazy" />}
-                    <span className="guide-name">{r.title}<small>{r.channelTitle}</small></span>
-                    <button className="btn btn-primary btn-sm" onClick={act(async () => {
-                      await api(`/api/channels/${selected.channel.id}/shows`, { method: 'POST', body: { title: r.title, youtubeUrl: r.youtubeUrl } });
-                      await loadChannel(selected.channel.id); setNotice('Show added to the channel.');
-                    })}>Add</button>
-                  </div>
-                ))}
-              </div>
             </>}
 
+            {!selectedViewOnly && <>
             <h3>Members <span className="count-pill">{selected.members.length}</span></h3>
             <div className="show-list stagger">
               {selected.members.map((m) => (
@@ -2205,10 +3465,471 @@ function Admin({ user }) {
               ))}
             </div>
             <p className="muted small">viewer = watch · remote = watch + control playback · editor = edit shows · owner = everything</p>
+            </>}
           </>}
         </section>
       </div>
+      <YouTubeSearch channels={channels} selected={selected}
+        onAdded={async (channelId) => {
+          await loadChannels().catch(() => {});
+          if (selected?.channel?.id === channelId) {
+            await loadChannel(channelId, false).catch(() => {});
+          }
+        }} />
+      <CustomSourceForm channels={channels} selected={selected}
+        onAdded={async (channelId) => {
+          await loadChannels().catch(() => {});
+          if (selected?.channel?.id === channelId) {
+            await loadChannel(channelId, false).catch(() => {});
+          }
+        }} />
+      <ScreensaverSettings />
     </main>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Profile, email verification, password reset, install banner         */
+/* ------------------------------------------------------------------ */
+const passwordStrength = (pw) => {
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (pw.length >= 12) score += 1;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score += 1;
+  if (/\d/.test(pw)) score += 1;
+  if (/[^A-Za-z0-9]/.test(pw)) score += 1;
+  return { score, label: ['Too weak', 'Weak', 'Okay', 'Good', 'Strong', 'Excellent'][score] };
+};
+function StrengthMeter({ value }) {
+  if (!value) return null;
+  const { score, label } = passwordStrength(value);
+  return (
+    <span className="strength" aria-live="polite">
+      <span className="strength-bar"><i style={{ width: `${(score / 5) * 100}%` }} data-score={score} /></span>
+      <small>{label} password</small>
+    </span>
+  );
+}
+
+function Profile({ user, setUser, theme, onTheme }) {
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [avatar, setAvatar] = useState('');
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState('');
+  const [emailForm, setEmailForm] = useState({ newEmail: '', password: '' });
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
+  const [deletePw, setDeletePw] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  useEffect(() => {
+    if (user) { setName(user.name || ''); setAvatar(user.avatar_url || user.avatarUrl || ''); }
+  }, [user?.id]); // eslint-disable-line
+  if (!user) {
+    return (
+      <main className="page narrow center page-in">
+        <div className="auth-wrap">
+          <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+          <div className="auth-card">
+            <span className="logo-mark big"><Icon d={I.user} size={26} /></span>
+            <h1>Your profile</h1>
+            <p className="muted">Login to manage your account.</p>
+            <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  const verified = user.email_verified ?? user.emailVerified;
+  const run = (key, fn) => async (e) => {
+    e?.preventDefault(); setError(null); setNotice(''); setBusy(key);
+    try { await fn(); } catch (err) { setError(asErr(err)); } finally { setBusy(''); }
+  };
+  const resend = run('resend', async () => {
+    const d = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
+    setNotice(d.emailSent === false
+      ? 'Verification email could not be sent — email is not configured on the server yet. Please contact the admin.'
+      : `Verification email sent to ${user.email}. Check your inbox.`);
+  });
+  const memberSince = user.created_at || user.createdAt;
+  return (
+    <main className="page narrow page-in profile-page">
+      <div className="page-head section-head">
+        <div>
+          <p className="eyebrow"><Icon d={I.user} size={14} /> Account</p>
+          <h1>Profile</h1>
+        </div>
+        <Avatar user={{ ...user, avatar_url: avatar }} size={64} />
+      </div>
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      {!verified && (
+        <div className="verify-banner" role="alert">
+          <span><Icon d={I.mail} size={17} /> Your email is not verified yet — some
+            features (like adding Store channels) need a verified email.</span>
+          <button className="btn btn-primary btn-sm" disabled={busy === 'resend'} onClick={resend}>
+            {busy === 'resend' ? 'Sending…' : 'Resend verification email'}
+          </button>
+        </div>
+      )}
+
+      <section className="panel">
+        <h2>About you</h2>
+        <p className="muted">
+          {user.email}{' '}
+          {verified
+            ? <span className="verified-badge"><Icon d={I.check} size={13} /> Verified</span>
+            : <span className="viewonly-badge">Not verified</span>}
+          {user.role && <> · {user.role}</>}
+          {memberSince && <> · Member since {new Date(memberSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</>}
+        </p>
+        <form className="form" onSubmit={run('profile', async () => {
+          const d = await api('/api/profile', { method: 'PATCH', body: { name, avatar_url: avatar || null } });
+          if (d.user) setUser(d.user);
+          setNotice('Profile saved.');
+        })}>
+          <ImageField label="Avatar" round value={avatar} fallbackName={name || user.email}
+            setError={setError} onChange={setAvatar} />
+          <label>Display name<input placeholder="Your name" autoComplete="name" value={name}
+            onChange={(e) => setName(e.target.value)} /></label>
+          <button className="btn btn-primary" disabled={busy === 'profile'}>
+            {busy === 'profile' ? 'Saving…' : 'Save profile'}
+          </button>
+        </form>
+        {theme && onTheme && (
+          <div className="pair-panel remote-theme">
+            <span className="guide-name">Theme
+              <small>{ACCENT_LABELS[theme.accent] || theme.accent} · {theme.mode}</small>
+            </span>
+            <span className="theme-ctl" role="group" aria-label="Theme">
+              <button className="icon-btn" aria-label={theme.mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                onClick={() => onTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' })}>
+                <Icon d={theme.mode === 'dark' ? I.sun : I.moon} size={17} />
+              </button>
+              {ACCENTS.map((a) => (
+                <button key={a} className={`accent-dot accent-${a} ${theme.accent === a ? 'on' : ''}`}
+                  aria-label={`${ACCENT_LABELS[a]} accent`} title={ACCENT_LABELS[a]}
+                  onClick={() => onTheme({ ...theme, accent: a })} />
+              ))}
+            </span>
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>Change email</h2>
+        <p className="muted small">You will need to verify the new address before gated features work again.</p>
+        <form className="form" onSubmit={run('email', async () => {
+          const d = await api('/api/profile/change-email', { method: 'POST', body: emailForm });
+          if (d.user) setUser(d.user);
+          setEmailForm({ newEmail: '', password: '' });
+          setNotice('Email changed — check the new inbox for a verification link.');
+        })}>
+          <label>New email<input type="email" required autoComplete="email" placeholder="you@example.com"
+            value={emailForm.newEmail} onChange={(e) => setEmailForm({ ...emailForm, newEmail: e.target.value })} /></label>
+          <label>Current password<input type="password" required autoComplete="current-password"
+            value={emailForm.password} onChange={(e) => setEmailForm({ ...emailForm, password: e.target.value })} /></label>
+          <button className="btn btn-glass" disabled={busy === 'email'}>
+            {busy === 'email' ? 'Changing…' : 'Change email'}
+          </button>
+        </form>
+      </section>
+
+      <section className="panel">
+        <h2>Change password</h2>
+        <form className="form" onSubmit={run('password', async () => {
+          if (pwForm.newPassword !== pwForm.confirm) throw new Error('New passwords do not match.');
+          const d = await api('/api/profile/change-password', {
+            method: 'POST',
+            body: { currentPassword: pwForm.currentPassword, newPassword: pwForm.newPassword },
+          });
+          if (d.token) { setToken(d.token); resetSocket(); }
+          setPwForm({ currentPassword: '', newPassword: '', confirm: '' });
+          setNotice('Password changed. Other devices have been signed out.');
+        })}>
+          <label>Current password<input type="password" required autoComplete="current-password"
+            value={pwForm.currentPassword} onChange={(e) => setPwForm({ ...pwForm, currentPassword: e.target.value })} /></label>
+          <label>New password<input type="password" required autoComplete="new-password"
+            value={pwForm.newPassword} onChange={(e) => setPwForm({ ...pwForm, newPassword: e.target.value })} />
+            <StrengthMeter value={pwForm.newPassword} />
+          </label>
+          <label>Confirm new password<input type="password" required autoComplete="new-password"
+            value={pwForm.confirm} onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })} /></label>
+          <button className="btn btn-glass" disabled={busy === 'password'}>
+            {busy === 'password' ? 'Changing…' : 'Change password'}
+          </button>
+        </form>
+      </section>
+
+      <section className="panel danger-zone">
+        <h2>Sign out &amp; delete</h2>
+        <div className="row">
+          <button className="btn btn-glass" disabled={busy === 'logout-all'} onClick={run('logout-all', async () => {
+            await api('/api/profile/logout-all', { method: 'POST', body: {} });
+            setToken(''); setUser(null); resetSocket(); navigate('/login');
+          })}>{busy === 'logout-all' ? 'Signing out…' : 'Log out everywhere'}</button>
+        </div>
+        <p className="muted small">“Log out everywhere” signs out every device, including this one.</p>
+        {!confirmDelete ? (
+          <button className="btn btn-danger-ghost" onClick={() => setConfirmDelete(true)}>Delete account…</button>
+        ) : (
+          <form className="form" onSubmit={run('delete', async () => {
+            await api('/api/profile', { method: 'DELETE', body: { password: deletePw } });
+            setToken(''); setUser(null); resetSocket(); navigate('/');
+          })}>
+            <p className="error">This permanently deletes your account, channels and TVs. It cannot be undone.</p>
+            <label>Enter your password to confirm
+              <input type="password" required autoComplete="current-password" value={deletePw}
+                onChange={(e) => setDeletePw(e.target.value)} /></label>
+            <div className="row">
+              <button className="btn btn-danger-ghost" disabled={busy === 'delete'}>
+                {busy === 'delete' ? 'Deleting…' : 'Permanently delete my account'}
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setConfirmDelete(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function VerifyEmail({ user, setUser }) {
+  const [params] = useSearchParams();
+  const token = params.get('token') || '';
+  const [state, setState] = useState(token ? 'working' : 'missing');
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!token) return;
+    api('/api/auth/verify-email', { method: 'POST', body: { token }, token: '' })
+      .then(async (d) => {
+        setState('done');
+        if (d.user && getToken()) setUser(d.user);
+        else if (getToken()) {
+          const me = await api('/api/auth/me').catch(() => null);
+          if (me?.user) setUser(me.user);
+        }
+      })
+      .catch((e) => { setState('failed'); setError(asErr(e)); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  const resend = async () => {
+    setError(null); setNotice('');
+    try {
+      const d = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
+      setNotice(d.emailSent === false
+        ? 'Verification email could not be sent — email is not configured on the server yet. Please contact the admin.'
+        : 'A new verification email is on its way.');
+    } catch (e) { setError(asErr(e)); }
+  };
+  return (
+    <main className="page narrow center page-in">
+      <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+        <div className="auth-card">
+          <span className="logo-mark big"><Icon d={I.mail} size={26} /></span>
+          {state === 'working' && <><h1>Verifying your email…</h1><p className="muted">One moment.</p></>}
+          {state === 'done' && (<>
+            <h1>Email verified</h1>
+            <p className="muted">All set — every SetupBox feature is now unlocked for your account.</p>
+            <Link className="btn btn-primary btn-lg full" to={user ? '/remote' : '/login'}>
+              {user ? 'Open remote' : 'Login'}
+            </Link>
+          </>)}
+          {(state === 'failed' || state === 'missing') && (<>
+            <h1>Verification link did not work</h1>
+            <p className="muted">
+              {state === 'missing'
+                ? 'This page needs the link from your verification email.'
+                : 'The link may have expired or already been used.'}
+            </p>
+            <GatedNotice error={error} />
+            {notice && <p className="notice" role="status">{notice}</p>}
+            {user
+              ? <button className="btn btn-primary btn-lg full" onClick={resend}>Resend verification email</button>
+              : <Link className="btn btn-primary btn-lg full" to="/login">Login to resend</Link>}
+            <Link className="link" to="/profile">Go to Profile</Link>
+          </>)}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function ForgotPassword() {
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState(null);
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault(); setError(null); setBusy(true);
+    try {
+      await api('/api/auth/forgot-password', { method: 'POST', body: { email }, token: '' });
+      setSent(true);
+    } catch (err) { setError(asErr(err)); } finally { setBusy(false); }
+  };
+  return (
+    <main className="page narrow center page-in">
+      <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+        <div className="auth-card">
+          <span className="logo-mark big"><Icon d={I.lock} size={26} /></span>
+          <h1>Forgot your password?</h1>
+          {sent ? (
+            <>
+              <p className="muted">If an account exists for <strong>{email}</strong>, a reset
+                link is on its way. It expires soon — check your inbox (and spam).</p>
+              <Link className="btn btn-primary btn-lg full" to="/login">Back to login</Link>
+            </>
+          ) : (
+            <>
+              <p className="muted">Enter your account email and we will send a reset link.</p>
+              <form className="form" onSubmit={submit}>
+                <label>Email<input type="email" required autoComplete="email" placeholder="you@example.com"
+                  value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+                <GatedNotice error={error} />
+                <button className="btn btn-primary btn-lg full" disabled={busy}>
+                  {busy ? 'Sending…' : 'Send reset link'}
+                </button>
+              </form>
+              <Link className="link" to="/login">Back to login</Link>
+            </>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function ResetPassword() {
+  const [params] = useSearchParams();
+  const token = params.get('token') || '';
+  const [form, setForm] = useState({ newPassword: '', confirm: '' });
+  const [error, setError] = useState(null);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault(); setError(null);
+    if (form.newPassword !== form.confirm) { setError(new Error('Passwords do not match.')); return; }
+    setBusy(true);
+    try {
+      await api('/api/auth/reset-password',
+        { method: 'POST', body: { token, newPassword: form.newPassword }, token: '' });
+      setDone(true);
+    } catch (err) { setError(asErr(err)); } finally { setBusy(false); }
+  };
+  return (
+    <main className="page narrow center page-in">
+      <div className="auth-wrap">
+        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+        <div className="auth-card">
+          <span className="logo-mark big"><Icon d={I.lock} size={26} /></span>
+          <h1>Choose a new password</h1>
+          {done ? (
+            <>
+              <p className="muted">Password reset. Login with your new password.</p>
+              <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+            </>
+          ) : !token ? (
+            <>
+              <p className="muted">This page needs the reset link from your email.</p>
+              <Link className="btn btn-primary btn-lg full" to="/forgot-password">Request a new link</Link>
+            </>
+          ) : (
+            <form className="form" onSubmit={submit}>
+              <label>New password<input type="password" required autoComplete="new-password"
+                value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />
+                <StrengthMeter value={form.newPassword} />
+              </label>
+              <label>Confirm new password<input type="password" required autoComplete="new-password"
+                value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} /></label>
+              <GatedNotice error={error} />
+              <button className="btn btn-primary btn-lg full" disabled={busy}>
+                {busy ? 'Resetting…' : 'Reset password'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/* App-wide unverified banner (dismissible per session). */
+function UnverifiedBanner({ user }) {
+  const { pathname } = useLocation();
+  const [dismissed, setDismissed] = useState(() => sessionStorage.getItem('stb_verify_dismissed') === '1');
+  const [notice, setNotice] = useState('');
+  const verified = user?.email_verified ?? user?.emailVerified;
+  if (!user || verified || dismissed || pathname === '/tv' || pathname === '/profile') return null;
+  const resend = async () => {
+    try {
+      const d = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
+      setNotice(d.emailSent === false
+        ? 'Email is not configured on the server yet — please contact the admin.'
+        : 'Verification email sent — check your inbox.');
+    } catch (e) { setNotice(e.message); }
+  };
+  return (
+    <div className="verify-banner verify-banner--app" role="alert">
+      <span><Icon d={I.mail} size={16} /> Verify your email to unlock Store channels and more.
+        {notice && <strong> {notice}</strong>}</span>
+      <span className="verify-banner-actions">
+        <button className="btn btn-primary btn-sm" onClick={resend}>Resend</button>
+        <Link className="btn btn-glass btn-sm" to="/profile">Profile</Link>
+        <button className="icon-btn" aria-label="Dismiss for now" onClick={() => {
+          sessionStorage.setItem('stb_verify_dismissed', '1'); setDismissed(true);
+        }}><Icon d={I.x} size={15} /></button>
+      </span>
+    </div>
+  );
+}
+
+/* Add-to-home-screen banner: phones in a browser only, never standalone. */
+function InstallBanner({ isPhone, installPrompt, onInstall }) {
+  const { pathname } = useLocation();
+  const [dismissedAt, setDismissedAt] = useState(() => Number(localStorage.getItem('stb_install_dismissed') || 0));
+  const [iosSheet, setIosSheet] = useState(false);
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const recentlyDismissed = dismissedAt && Date.now() - dismissedAt < 14 * 24 * 3600000;
+  if (!isPhone || isStandalone() || recentlyDismissed || pathname === '/tv') return null;
+  if (!installPrompt && !isIos) return null; // nothing actionable to offer
+  const dismiss = () => {
+    localStorage.setItem('stb_install_dismissed', String(Date.now()));
+    setDismissedAt(Date.now());
+  };
+  return (
+    <>
+      <div className="install-banner" role="dialog" aria-label="Install SetupBox">
+        <span className="logo-mark"><Icon d={I.tv} size={17} /></span>
+        <span className="install-banner-copy">
+          <strong>Add SetupBox to Home Screen</strong>
+          <small>Full-screen remote, one tap away.</small>
+        </span>
+        {installPrompt
+          ? <button className="btn btn-primary btn-sm" onClick={onInstall}>Install</button>
+          : <button className="btn btn-primary btn-sm" onClick={() => setIosSheet(true)}>How</button>}
+        <button className="icon-btn" aria-label="Dismiss install banner" onClick={dismiss}>
+          <Icon d={I.x} size={15} />
+        </button>
+      </div>
+      {iosSheet && (
+        <div className="sheet-backdrop" onClick={() => setIosSheet(false)}>
+          <div className="ios-sheet" role="dialog" aria-label="Add to Home Screen instructions"
+            onClick={(e) => e.stopPropagation()}>
+            <h2>Add SetupBox to Home Screen</h2>
+            <ol>
+              <li>Tap the <strong>Share</strong> button in Safari’s toolbar.</li>
+              <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+              <li>Tap <strong>Add</strong> — SetupBox now opens full-screen like an app.</li>
+            </ol>
+            <button className="btn btn-primary full" onClick={() => setIosSheet(false)}>Got it</button>
+            <button className="link" onClick={() => { setIosSheet(false); dismiss(); }}>Don’t show again for a while</button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2222,6 +3943,7 @@ export default function App() {
   const [user, setUser] = useUser();
   const [theme, setTheme] = useState(loadTheme);
   const [installPrompt, setInstallPrompt] = useState(null);
+  const isPhone = useIsPhone();
 
   useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
   /* Account theme wins on login / session restore */
@@ -2257,17 +3979,23 @@ export default function App() {
     <>
       <ScrollToTop />
       <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
-        installPrompt={installPrompt} onInstall={onInstall} />
+        installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
+      <UnverifiedBanner user={user} />
       <Routes>
-        <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} />} />
+        <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} user={user} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
-        <Route path="/tv" element={<Tv />} />
+        <Route path="/profile" element={<Profile user={user} setUser={setUser} theme={theme} onTheme={onTheme} />} />
+        <Route path="/verify-email" element={<VerifyEmail user={user} setUser={setUser} />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/tv" element={<Tv isPhone={isPhone} />} />
         <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
         <Route path="/guide" element={<Guide user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
         <Route path="/admin" element={<Admin user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
+      <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
     </>
   );
 }

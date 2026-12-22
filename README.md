@@ -13,19 +13,66 @@ and feels like the real thing.
 
 | Screen | Address | What it does |
 |---|---|---|
-| TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or go back to the previous channel. No play/pause, no seeking, no video-site buttons. |
+| TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or tap ⌂ Home. No play/pause, no seeking, no video-site buttons. |
 | Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, multi-digit number pad (type 102 for channel 102). Everything is controlled from here. |
 | Studio | `/admin` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
 | EPG guide | `/guide` | TV-guide grid: what's on now/next on every channel, with progress bars and reminder bells. |
-| Channel store | `/store` | Browse public channels other people made and add a copy to your account. |
+| Channel store | `/store` | Browse public channels and add them view-only to your account. |
 
 Multiple phones logged into the same account — or different people you give
 access to — can control the same TV at the same time. Edits to a shared
 channel appear live on everyone else's screen.
 
-**TV keys:** ↑/↓ channel · ←/→ volume · Backspace / Esc / B previous channel · **F / Enter fullscreen**.
+**TV keys:** ↑/↓ channel · ←/→ volume · Backspace / B previous channel · Esc exits fullscreen · **F / Enter fullscreen**.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
+
+## v5 — view-only store, profile & verification, search, custom sources
+
+- **No TV on phones** — phones see Remote/Guide/Studio/Store/Profile only;
+  opening `/tv` on a phone shows a friendly block screen. TV stays on
+  desktop/tablet/TV browsers.
+- **Store is view-only** — adding a public channel subscribes you to it:
+  watch/control it in Guide/Remote, owner edits appear live, but you
+  cannot edit/delete it in Studio (server-enforced). Remove it anytime.
+  Channels copied in older versions stay yours.
+- **Logo fix + 500KB uploads** — logo URL now persists across refresh;
+  device uploads (logo/avatar/poster) up to 500KB.
+- **Studio YouTube search** — search **Videos** or **Channels** with
+  thumbnails, open a channel to browse/search its videos, paste a
+  channel URL/@handle, multi-select and add to your channel (duplicates
+  are detected). Needs `YOUTUBE_API_KEY`; search uses API quota
+  (cached 10 min server-side).
+- **Playlist import reorder** — preview a playlist, drag or ↑↓ to change
+  the sequence, remove items, import in your order. Shows can be
+  reordered in Studio anytime.
+- **Movies / episodes / custom sources** — add a movie or episode by
+  direct MP4/WebM/HLS (.m3u8) URL or a legal embed URL, with poster,
+  season/episode numbers. TV plays them locked like YouTube shows.
+  **Only add content you have the rights to use.** Direct URLs must be
+  https and CORS-permissive; some embed sites refuse framing.
+- **Screensaver settings in Studio** — on/off, delay, 12/24h clock,
+  weather + city, photos, pairing/QR, and "Show on TV now" test.
+  Fixed: screensaver now actually activates when idle/paused.
+- **Quality that applies + restart** — remote quality forces the player
+  (reload-at-position if needed) and shows Requested → Playing;
+  YouTube may still cap by connection. New ↺ Watch-from-start button.
+- **Guide organised** — sticky channel column, time ruler, now-line,
+  search/filter; mobile now/next cards.
+- **Install banner + PWA topbar fix** — phones get "Add to Home Screen"
+  (iOS instructions included); safe-area padding fixes the blurred/
+  invisible topbar when opened from the home screen.
+- **Profile & account verification** — `/profile` with avatar, display
+  name, change email/password, logout everywhere, delete account.
+  New accounts verify by email; unverified accounts can watch/use the
+  remote but cannot publish/share/guest until verified. Existing
+  accounts are grandfathered verified. Forgot/reset password included.
+  **Real emails need SMTP** set on Render: `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `APP_URL` (your Vercel URL).
+  Without SMTP no email is sent in production (demo mode logs the link
+  to the server console). Auth endpoints are rate-limited.
+- TV on-screen **⌂ Home** button goes to the main screen; remote Back
+  still means previous channel. **Esc exits fullscreen.**
 
 ## v4 — premium cinema redesign + TV fullscreen
 
@@ -58,7 +105,7 @@ The on-screen TV controls and channel banner auto-hide after a few seconds.
   auto-switches when the next scheduled show starts. Shows without a
   time rotate by duration (30 min default).
 - **Channel logos & numbers** — every channel gets a number (101, 102…)
-  and a logo (image URL or upload, max 200KB). Type the number on the
+  and a logo (image URL or upload, max 500KB). Type the number on the
   remote keypad to jump straight there.
 - **Screensaver** — idle/paused TV shows a clock, date, live weather
   (Open-Meteo, no key needed) and rotating photos, with the pairing

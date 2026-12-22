@@ -2,17 +2,19 @@
 -- It creates the demo admin login + demo channels/shows, so
 -- demo@example.com / demo1234 works with Neon too (not just demo mode).
 -- Safe to run more than once. Delete the demo user before going public.
+-- On an older database run neon-update.sql first (custom-source columns).
 
-INSERT INTO users (id, email, name, password_hash, role, theme)
+INSERT INTO users (id, email, name, password_hash, role, theme, email_verified)
 VALUES (
   'demo-user-1',
   'demo@example.com',
   'Demo',
   '$2b$10$.moK9.1MZFM0NzeJUXdjd.IZfzhCpAN0ecl25dKeaIXik/STOmXNK',
   'admin',
-  '{"mode":"dark","accent":"violet"}'
+  '{"mode":"dark","accent":"violet"}',
+  true
 )
-ON CONFLICT (email) DO NOTHING;
+ON CONFLICT (email) DO UPDATE SET email_verified = true;
 
 INSERT INTO channels (id, owner_id, name, description, share_code, channel_number, logo_url, is_public)
 VALUES
@@ -24,11 +26,11 @@ VALUES
    103, 'https://picsum.photos/seed/setupbox103/200/200', false)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO channel_members (channel_id, user_id, role)
+INSERT INTO channel_members (channel_id, user_id, role, source)
 VALUES
-  ('demo-channel-1', 'demo-user-1', 'owner'),
-  ('demo-channel-2', 'demo-user-1', 'owner'),
-  ('demo-channel-3', 'demo-user-1', 'owner')
+  ('demo-channel-1', 'demo-user-1', 'owner', 'owner'),
+  ('demo-channel-2', 'demo-user-1', 'owner', 'owner'),
+  ('demo-channel-3', 'demo-user-1', 'owner', 'owner')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO shows (id, channel_id, title, youtube_video_id, youtube_url, schedule_time, duration_sec, sort_order)
@@ -57,4 +59,17 @@ VALUES
    'https://www.youtube.com/watch?v=M7lc1UVf-VE', '11:00', 1800, 1),
   ('demo-show-12', 'demo-channel-3', 'Nature for kids', 'LXb3EKWsInQ',
    'https://www.youtube.com/watch?v=LXb3EKWsInQ', '16:00', 1800, 2)
+ON CONFLICT (id) DO NOTHING;
+
+-- Sample custom-source movie: a public CC0 test MP4 (MDN interactive
+-- examples), labelled as a sample — replace with your own file/URL.
+INSERT INTO shows (id, channel_id, title, youtube_video_id, youtube_url,
+                   source_type, source_url, poster_url, media_type,
+                   schedule_time, duration_sec, sort_order)
+VALUES
+  ('demo-show-13', 'demo-channel-1', 'Sample movie (public test MP4) — replace with your own',
+   '', '', 'mp4',
+   'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+   'https://picsum.photos/seed/setupboxmovie/640/360', 'movie',
+   '23:00', 1800, 6)
 ON CONFLICT (id) DO NOTHING;

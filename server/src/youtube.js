@@ -31,4 +31,30 @@ function parseIsoDuration(value) {
   return sec > 0 ? sec : null;
 }
 
-module.exports = { youtubeId, parsePlaylistId, parseIsoDuration };
+/**
+ * Parse a YouTube channel reference into { kind, value } or null:
+ *  - youtube.com/channel/UC...  or bare UC...        -> { kind:'id', value:'UC...' }
+ *  - youtube.com/@handle        or bare @handle      -> { kind:'handle', value:'@handle' }
+ *  - youtube.com/user/name                           -> { kind:'username', value:'name' }
+ *  - youtube.com/c/name                              -> { kind:'custom', value:'name' }
+ * Handles/names may contain letters, digits, '.', '_' and '-'.
+ */
+function parseChannelInput(input = '') {
+  let s = String(input || '').trim();
+  if (!s) return null;
+  // Bare forms.
+  if (/^UC[\w-]{22}$/.test(s)) return { kind: 'id', value: s };
+  if (/^@[\w.-]{3,30}$/.test(s)) return { kind: 'handle', value: s };
+  // Strip scheme + host (www./m. youtube.com, youtube-nocookie.com).
+  s = s.replace(/^https?:\/\//i, '').replace(/^(www\.|m\.)?youtube(-nocookie)?\.com/i, '');
+  if (!s.startsWith('/')) return null;
+  const path = s.split(/[?#]/)[0].replace(/\/+$/, '');
+  let m; // optional sub-paths like /@handle/videos, /channel/UC.../about
+  if ((m = /^\/channel\/(UC[\w-]{22})(?:\/.*)?$/.exec(path))) return { kind: 'id', value: m[1] };
+  if ((m = /^\/(@[\w.-]{3,30})(?:\/.*)?$/.exec(path))) return { kind: 'handle', value: m[1] };
+  if ((m = /^\/user\/([\w.-]{1,60})(?:\/.*)?$/.exec(path))) return { kind: 'username', value: m[1] };
+  if ((m = /^\/c\/([\w.-]{1,60})(?:\/.*)?$/.exec(path))) return { kind: 'custom', value: m[1] };
+  return null;
+}
+
+module.exports = { youtubeId, parsePlaylistId, parseIsoDuration, parseChannelInput };

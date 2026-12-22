@@ -26,3 +26,20 @@ services:
       # Optional, server-side only.
       - key: YOUTUBE_API_KEY
         sync: false
+      # Public frontend URL for emailed verify/reset links,
+      # e.g. https://setupbox.vercel.app (defaults to CLIENT_ORIGIN).
+      - key: APP_URL
+        sync: false
+      # Optional SMTP for verification + password-reset emails.
+      # Without SMTP_HOST + SMTP_FROM no email is sent.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      # From address, e.g. SetupBox <you@example.com>
+      - key: SMTP_FROM
+        sync: false
