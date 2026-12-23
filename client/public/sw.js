@@ -1,7 +1,7 @@
 /* SetupBox service worker.
    App shell cached; same-origin static GETs stale-while-revalidate;
    /api and socket.io are always network-only (live playback state). */
-const CACHE = 'setupbox-shell-v2';
+const CACHE = 'setupbox-shell-v3';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {

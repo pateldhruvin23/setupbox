@@ -1,9 +1,10 @@
 import { io } from 'socket.io-client';
+import { normalizeApiBase, NETWORK_ERROR_MESSAGE } from './apiBase.js';
 
 // Local dev: empty, Vite proxies /api + sockets to Express on :4000.
 // Production (Vercel): set VITE_API_URL to your backend URL,
-// e.g. https://setupbox-api.onrender.com  (no trailing slash)
-export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+// e.g. https://setupbox-2xzt.onrender.com (trailing slash / /api ok)
+export const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL || '');
 
 export const getToken = () => localStorage.getItem('stb_token') || '';
 export const setToken = (t) => (t ? localStorage.setItem('stb_token', t) : localStorage.removeItem('stb_token'));
@@ -22,19 +23,48 @@ export const getDeviceId = () => {
   return id;
 };
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 export async function api(path, options = {}) {
   const token = options.token ?? activeToken();
   const { token: _omit, ...rest } = options;
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      'X-Device-Id': getDeviceId(),
-      ...(options.headers || {}),
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const method = String(options.method || 'GET').toUpperCase();
+  // Safe (read-only) requests retry through a Render cold start /
+  // restart instead of surfacing the browser's raw "Failed to fetch".
+  const attempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
+  let res;
+  let lastNetworkError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      res = await fetch(`${API_BASE}${path}`, {
+        ...rest,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          'X-Device-Id': getDeviceId(),
+          ...(options.headers || {}),
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+      lastNetworkError = null;
+      break;
+    } catch (e) {
+      lastNetworkError = e;
+      if (attempt < attempts - 1) {
+        // Wake the backend, then back off before retrying.
+        fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {});
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(1500 * (attempt + 1));
+      }
+    }
+  }
+  if (lastNetworkError) {
+    const err = new Error(NETWORK_ERROR_MESSAGE);
+    err.code = 'network';
+    err.cause = lastNetworkError;
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || data.message || `Request failed (${res.status})`);

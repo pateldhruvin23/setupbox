@@ -27,6 +27,7 @@ const {
 const { resolveYoutubeChannel } = require('./ytResolve');
 const { createPushSender, normalizeNotificationPrefs } = require('./push');
 const { createAdminV8 } = require('./adminV8');
+const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -46,15 +47,17 @@ const sendPushToUsers = (userIds, payload, prefKey) =>
 
 const app = express();
 // CLIENT_ORIGIN can be one URL or comma-separated list
-// (e.g. https://setupbox.vercel.app,http://localhost:5173)
-const corsOrigins = process.env.CLIENT_ORIGIN
-  ? process.env.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
-  : true;
-app.use(cors({ origin: corsOrigins }));
+// (e.g. https://setupbox-eight.vercel.app,http://localhost:5173).
+// v8.0.1: www twins + this project's Vercel preview deployments are
+// allowed too — otherwise the browser blocks admin with the opaque
+// "Failed to fetch" when opened from those origins.
+const isOriginAllowed = makeOriginChecker(process.env);
+const corsOrigin = (origin, callback) => callback(null, isOriginAllowed(origin));
+app.use(cors({ origin: corsOrigin, ...CORS_OPTIONS }));
 app.use(express.json({ limit: '2mb' })); // room for 500KB base64 logos/avatars/posters (~667KB encoded)
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: corsOrigins } });
+const io = new Server(server, { cors: { origin: corsOrigin, methods: CORS_OPTIONS.methods } });
 
 /* ---------- helpers ---------- */
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
@@ -905,7 +908,7 @@ app.get('/api/health', (_req, res) => res.json({
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
   features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true },
-  version: '8.0.0', flags: adminV8.flags(),
+  version: '8.0.1', flags: adminV8.flags(),
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {

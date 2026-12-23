@@ -862,3 +862,11 @@ analytics, and the audit log (`GET /api/admin/audit`).
 - Android App Links: set `ANDROID_PACKAGE_NAME` +
   `ANDROID_SHA256_FINGERPRINT` and the backend serves
   `/.well-known/assetlinks.json` (`[]` when unset).
+
+### v8.0.1 — admin "Failed to fetch" fix
+CORS now also allows the www twin of CLIENT_ORIGIN and this project's
+Vercel preview deployments (setupbox-eight-*.vercel.app); read-only API
+calls retry through a Render cold start/restart and show a friendly
+retry message instead of the browser's raw "Failed to fetch".
+Recommended Render env: CLIENT_ORIGIN=https://setupbox-eight.vercel.app
+Vercel env: VITE_API_URL=https://setupbox-2xzt.onrender.com

@@ -1003,8 +1003,9 @@ const TITLES = {
 export default function AdminPanel({ user }) {
   const [params, setParams] = useSearchParams();
   const [me, setMe] = useState(null);
-  const [meState, setMeState] = useState('loading'); // loading | ok | denied
+  const [meState, setMeState] = useState('loading'); // loading | ok | denied | network
   const [error, setError] = useState(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
@@ -1012,9 +1013,13 @@ export default function AdminPanel({ user }) {
     let cancelled = false;
     api('/api/admin/me')
       .then((d) => { if (!cancelled) { setMe(d); setMeState('ok'); } })
-      .catch(() => { if (!cancelled) setMeState('denied'); });
+      .catch((e) => {
+        if (cancelled) return;
+        // A network failure is NOT "no staff access" — say so + retry.
+        setMeState(e && e.code === 'network' ? 'network' : 'denied');
+      });
     return () => { cancelled = true; };
-  }, [user?.id]); // eslint-disable-line
+  }, [user?.id, retryKey]); // eslint-disable-line
 
   if (params.get('join')) {
     return <Navigate to={`/studio?join=${encodeURIComponent(params.get('join'))}`} replace />;
@@ -1042,6 +1047,27 @@ export default function AdminPanel({ user }) {
       <div className="adm">
         <main className="adm-main" style={{ paddingTop: 48 }}>
           <div className="adm-skel" /><div className="adm-skel" />
+        </main>
+      </div>
+    );
+  }
+  if (meState === 'network') {
+    return (
+      <div className="adm">
+        <main className="adm-auth">
+          <div className="adm-auth-card">
+            <span className="adm-brand-mark" style={{ width: 46, height: 46, borderRadius: 12 }}>
+              <Icon d={I.shield} size={24} />
+            </span>
+            <h1>Couldn't reach the server</h1>
+            <p>The SetupBox backend may be waking up or restarting.
+              Wait a few seconds, then retry.</p>
+            <button type="button" className="adm-btn adm-btn--primary" style={{ width: '100%' }}
+              onClick={() => { setMeState('loading'); setRetryKey((k) => k + 1); }}>
+              Retry
+            </button>
+            <Link to="/">Back to SetupBox</Link>
+          </div>
         </main>
       </div>
     );
@@ -1139,7 +1165,7 @@ export default function AdminPanel({ user }) {
             <nav className="adm-tabs" aria-label="Admin sections">{nav}</nav>
           </header>
 
-          <main className="adm-main">
+          <main className="adm-main" key={`${tab}-${retryKey}`}>
             <div className="adm-head">
               <div>
                 <p className="adm-eyebrow">{me.isSuperAdmin ? 'Super admin' : 'Employee'}</p>
@@ -1148,7 +1174,15 @@ export default function AdminPanel({ user }) {
               </div>
               <Link className="adm-btn" to="/studio">Open Studio</Link>
             </div>
-            {error && <p className="adm-banner adm-banner--error" role="alert">{error.message || String(error)}</p>}
+            {error && (
+              <p className="adm-banner adm-banner--error" role="alert">
+                {error.message || String(error)}{' '}
+                <button type="button" className="adm-btn" style={{ marginLeft: 8 }}
+                  onClick={() => { setError(null); setRetryKey((k) => k + 1); }}>
+                  Retry
+                </button>
+              </p>
+            )}
             {notice && <p className="adm-banner adm-banner--ok" role="status">{notice}</p>}
             {sections.length === 0 && (
               <section className="adm-card">
