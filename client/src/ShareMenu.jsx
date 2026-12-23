@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { api } from './api.js';
 import { shareCodeOf, shareUrlFor, appShareUrlFor, trackEvent } from './v6.js';
+import { useGlobalSettings } from './globalConfig.js';
 
 /**
  * Share a channel: native share sheet, WhatsApp / Telegram / X,
@@ -28,6 +29,7 @@ const I = {
 };
 
 export default function ShareMenu({ channel, label = 'Share', className = 'btn btn-glass btn-sm', iconOnly = false }) {
+  const settings = useGlobalSettings();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState(() => shareCodeOf(channel));
   const [qr, setQr] = useState('');
@@ -92,6 +94,7 @@ export default function ShareMenu({ channel, label = 'Share', className = 'btn b
     ['X', I.x, `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`],
   ] : [];
 
+  if (!settings.features.share) return null;
   return (
     <>
       <button type="button" className={className} onClick={openSheet}

@@ -30,6 +30,7 @@ const { createPushSender, normalizeNotificationPrefs } = require('./push');
 const { createAdminV8 } = require('./adminV8');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
+const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
 const {
@@ -55,7 +56,7 @@ const app = express();
 const isOriginAllowed = makeOriginChecker(process.env);
 const corsOrigin = (origin, callback) => callback(null, isOriginAllowed(origin));
 app.use(cors({ origin: corsOrigin, ...CORS_OPTIONS }));
-app.use(express.json({ limit: '2mb' })); // room for 500KB base64 logos/avatars/posters (~667KB encoded)
+app.use(express.json({ limit: '9mb' })); // room for base64 uploads incl. 5MB logo-overlay video
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: corsOrigin, methods: CORS_OPTIONS.methods } });
@@ -287,14 +288,22 @@ function validatePasswordStrength(password) {
 
 /** Logo/avatar: http(s) URL (sane length) or data URL up to 500KB decoded. */
 const MAX_IMAGE_BYTES = 500 * 1024;
+function maxImageBytes() {
+  try {
+    const kb = adminV8.settings().limits.uploadSizeKb;
+    if (kb) return kb * 1024;
+  } catch { /* admin module not ready yet */ }
+  return MAX_IMAGE_BYTES;
+}
 function validateImageField(value, label = 'Image') {
   const v = String(value ?? '').trim();
   if (!v) return '';
   const dataUrl = /^data:image\/[\w.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(v);
   if (dataUrl) {
     const bytes = Buffer.byteLength(dataUrl[1].replace(/\s/g, ''), 'base64');
-    if (bytes > MAX_IMAGE_BYTES) {
-      throw fail(413, `${label} image is too large (${Math.round(bytes / 1024)}KB) — max 500KB`);
+    const max = maxImageBytes();
+    if (bytes > max) {
+      throw fail(413, `${label} image is too large (${Math.round(bytes / 1024)}KB) — max ${Math.round(max / 1024)}KB (admin upload limit)`);
     }
     return v;
   }
@@ -340,6 +349,10 @@ function decorateChannel(channel, member, userId) {
     hiddenFromStore: !!channel.hiddenFromStore,
     hidden_from_store: !!channel.hiddenFromStore,
     logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '',
+    logoOverlay: v81.logoOverlayOf(channel),
+    logo_overlay: v81.logoOverlayOf(channel),
+    logoOverlayResolved: v81.resolveLogoOverlay(
+      channel, adminV8.settings().features.logoOverlay),
     role, myRole: role, accessRole: role,
     source, memberSource: source,
     isOwner, isMine: isOwner,
@@ -406,7 +419,32 @@ function validateChannelFields(body = {}) {
   if (programming !== undefined && programming !== null) {
     patch.programmingSettings = programming; // normalised by caller (merges current)
   }
+  const overlay = body.logoOverlay !== undefined ? body.logoOverlay : body.logo_overlay;
+  if (overlay !== undefined && overlay !== null) {
+    patch.logoOverlay = overlay; // normalised by caller (merges current)
+  }
   return patch;
+}
+
+/** Normalise + global-mode-check a logo overlay patch. */
+function applyLogoOverlayPatch(patch, existing) {
+  if (patch.logoOverlay === undefined) return patch;
+  try {
+    patch.logoOverlay = v81.normalizeLogoOverlay(
+      patch.logoOverlay, existing ? v81.logoOverlayOf(existing) : v81.defaultLogoOverlay());
+  } catch (e) { throw fail(e.status || 400, e.message); }
+  if (patch.logoOverlay.enabled
+    && adminV8.settings().features.logoOverlay === 'force-off') {
+    throw fail(403, 'Channel logo overlay is turned off for everyone by the admin', 'feature_disabled');
+  }
+  return patch;
+}
+function assertLimit(kind, currentCount) {
+  const limits = adminV8.settings().limits;
+  const limit = kind === 'channels' ? limits.maxChannelsPerUser
+    : kind === 'shows' ? limits.maxShowsPerChannel : limits.maxAutoSyncFollows;
+  const err = v81.limitError(kind, currentCount, limit);
+  if (err) throw fail(403, err, 'limit_reached');
 }
 
 /** Channel numbers are unique per owner (display fallback numbers included). */
@@ -698,7 +736,11 @@ async function nowPlaying(tvId) {
   let screensaver = { ...SCREENSAVER_DEFAULTS };
   if (playback?.channelId) {
     channel = await store.getChannel(playback.channelId);
-    if (channel) channel = { ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '' };
+    if (channel) channel = {
+      ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '',
+      logoOverlay: v81.logoOverlayOf(channel),
+      logoOverlayResolved: v81.resolveLogoOverlay(channel, adminV8.settings().features.logoOverlay),
+    };
     const rawShows = await store.listShows(playback.channelId);
     shows = publicShows(rawShows);
     // v8.0.2 single source of truth: guide ON NOW == TV == phone ==
@@ -977,8 +1019,9 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true },
-  version: '8.0.2', flags: adminV8.flags(),
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true },
+  version: '8.1.0', flags: adminV8.flags(),
+  logoOverlayMode: adminV8.settings().features.logoOverlay,
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -999,6 +1042,12 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
     role: isAdminEmail(normalizedEmail) ? 'super_admin' : (invite ? 'employee' : 'user'),
     staffPermissions: invite ? normalizePermissions(invite.permissions) : null,
     staffPreset: invite ? (invite.preset || null) : null,
+    // Admin defaults for new accounts (user can change later).
+    captionsEnabled: adminV8.settings().defaults.captions,
+    theme: {
+      mode: adminV8.settings().defaults.themeMode,
+      accent: adminV8.settings().defaults.accent,
+    },
     emailVerified: false,
   });
   if (invite) await store.deleteEmployeeInvite(invite.id).catch(() => {});
@@ -1500,6 +1549,9 @@ app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
     channel = await store.getChannel(req.body.channelId);
     if (!channel) throw fail(404, 'Channel not found');
   } else {
+    const ownedCount = (await store.listChannelsForUser(req.user.id))
+      .filter((c) => c.ownerId === req.user.id).length;
+    assertLimit('channels', ownedCount);
     channel = await store.createChannel({
       ownerId: req.user.id,
       name: req.body?.name || 'Imported playlist',
@@ -1508,6 +1560,12 @@ app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
     member = { role: 'owner', source: 'owner' };
   }
   const existing = await store.listShows(channel.id);
+  if (adminV8.settings().limits.maxShowsPerChannel
+    && existing.length + videos.length > adminV8.settings().limits.maxShowsPerChannel) {
+    throw fail(403, v81.limitError('shows',
+      adminV8.settings().limits.maxShowsPerChannel,
+      adminV8.settings().limits.maxShowsPerChannel), 'limit_reached');
+  }
   let sortOrder = existing.reduce((max, s) => Math.max(max, s.sortOrder || 0), -1) + 1;
   const shows = [];
   for (const item of videos) {
@@ -1530,7 +1588,10 @@ app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
 
 app.post('/api/channels', auth, wrap(async (req, res) => {
   if (!req.body?.name) throw fail(400, 'Channel name is required');
-  const fields = validateChannelFields(req.body);
+  const fields = applyLogoOverlayPatch(validateChannelFields(req.body), null);
+  const ownedCount = (await store.listChannelsForUser(req.user.id))
+    .filter((c) => c.ownerId === req.user.id).length;
+  assertLimit('channels', ownedCount);
   if (fields.isPublic) requireVerified(req);
   await assertChannelNumberFree(req.user.id, fields.channelNumber, null);
   // Optional auto-sync straight from creation: { autoSync: { input:
@@ -1558,6 +1619,7 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
     category: fields.category || '',
     programmingSettings: fields.programmingSettings !== undefined
       ? normalizeProgramming(fields.programmingSettings) : null,
+    logoOverlay: fields.logoOverlay || null,
   });
   let followResult = null;
   if (resolvedYt) {
@@ -1607,7 +1669,7 @@ app.patch('/api/channels/:id', auth, wrap(async (req, res) => {
   const member = await requireChannelRole(req.user.id, req.params.id, 'editor');
   const existing = await store.getChannel(req.params.id);
   if (!existing) throw fail(404, 'Channel not found');
-  const patch = validateChannelFields(req.body || {});
+  const patch = applyLogoOverlayPatch(validateChannelFields(req.body || {}), existing);
   if (patch.programmingSettings !== undefined) {
     patch.programmingSettings = normalizeProgramming(
       patch.programmingSettings, existing.programmingSettings,
@@ -1647,7 +1709,7 @@ app.delete('/api/channels/:id/subscription', auth, wrap(async (req, res) => {
 
 // Share: owner/editor gets the code; anyone logged in can join with it.
 // Unverified accounts cannot share (or regenerate the code).
-app.post('/api/channels/:id/share', auth, wrap(async (req, res) => {
+app.post('/api/channels/:id/share', auth, adminV8.guardFlag('share', 'Channel sharing'), wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   requireVerified(req);
   let channel = await store.getChannel(req.params.id);
@@ -1699,6 +1761,7 @@ app.post('/api/channels/:id/shows', auth, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const fields = parseShowCreate(req.body || {});
   const existing = await store.listShows(req.params.id);
+  assertLimit('shows', existing.length);
   const duplicate = findDuplicateShow(existing, fields);
   if (duplicate) throwDuplicateShow(duplicate);
   const position = parsePosition(req.body || {});
@@ -1726,6 +1789,8 @@ app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
   if (videos.length > 100) throw fail(400, 'Add at most 100 videos at a time');
   const position = parsePosition(req.body || {});
   const existing = await store.listShows(req.params.id);
+  assertLimit('shows', existing.length);
+  const maxShows = adminV8.settings().limits.maxShowsPerChannel;
   const seenYoutubeIds = new Set(existing.map((x) => x.youtubeVideoId).filter(Boolean));
   const seenSourceUrls = new Set(existing.map((x) => x.sourceUrl).filter(Boolean));
   const added = []; const skipped = [];
@@ -1748,6 +1813,15 @@ app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
         youtube_video_id: fields.youtubeVideoId || null,
         source_url: fields.sourceUrl || null,
         title: fields.title, reason: 'duplicate', duplicate: true,
+      });
+      continue;
+    }
+    if (maxShows && existing.length + added.length >= maxShows) {
+      skipped.push({
+        youtube_video_id: fields.youtubeVideoId || null,
+        source_url: fields.sourceUrl || null,
+        title: fields.title, reason: 'limit_reached',
+        error: v81.limitError('shows', maxShows, maxShows),
       });
       continue;
     }
@@ -1906,6 +1980,9 @@ async function getFollowOr404(channelId, followId) {
 async function startAutoSyncFollow(req, channel, resolvedYt, settings) {
   const youtubeChannelId = resolvedYt.youtube_channel_id || resolvedYt.channelId;
   const existing = await store.listYoutubeFollowsForChannel(channel.id);
+  const myFollows = (await store.listAllYoutubeFollows())
+    .filter((f) => f.ownerId === req.user.id).length;
+  assertLimit('follows', myFollows);
   const duplicate = existing.find((f) => f.youtubeChannelId === youtubeChannelId);
   if (duplicate) {
     const e = fail(409, `“${duplicate.youtubeTitle || resolvedYt.title || 'That YouTube channel'}” is already auto-syncing into this channel`);
@@ -2503,7 +2580,7 @@ const publicApiUrl = (req) => String(
   process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`,
 ).replace(/\/+$/, '');
 
-app.get('/api/share/:code/data', wrap(async (req, res) => {
+app.get('/api/share/:code/data', adminV8.guardFlag('share', 'Channel sharing'), wrap(async (req, res) => {
   const channel = await resolveShareChannel(req.params.code);
   if (!channel) throw fail(404, 'Channel not found');
   res.json(await sharePayload(channel));
@@ -2522,7 +2599,7 @@ app.get('/api/share/:code/og.svg', wrap(async (req, res) => {
   }));
 }));
 
-app.get('/api/share/:code', wrap(async (req, res) => {
+app.get('/api/share/:code', adminV8.guardFlag('share', 'Channel sharing'), wrap(async (req, res) => {
   const channel = await resolveShareChannel(req.params.code);
   if (!channel) throw fail(404, 'Channel not found');
   const data = await sharePayload(channel);
@@ -3203,6 +3280,10 @@ async function seedDemo() {
       category: spec.category || '',
       programmingSettings: spec.autoProgramming
         ? normalizeProgramming({ enabled: true, shuffle: true, noRepeatHours: 2 })
+        : null,
+      // v8.1 demo: logo bug on the first channel so the overlay is visible.
+      logoOverlay: spec.channelNumber === 101
+        ? v81.normalizeLogoOverlay({ enabled: true, position: 'top-right', sizePct: 10, opacity: 0.92, pill: true })
         : null,
     });
     for (const [i, [title, videoId, offset]] of spec.shows.entries()) {

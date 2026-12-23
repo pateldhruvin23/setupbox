@@ -2320,3 +2320,34 @@ html[data-theme="light"] .prog-badge.pinned{color:#6d28d9}
 .remote-live{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:4px;
   color:var(--muted);font-size:.78rem;font-weight:700}
 .remote-live .tv-live-progress{width:90px}
+
+/* v8.1 channel logo overlay (TV bug) on every video */
+.logo-overlay{position:absolute;z-index:3;pointer-events:none;display:block;
+  transition:opacity .6s ease;filter:drop-shadow(0 2px 10px rgba(0,0,0,.45))}
+.logo-overlay img,.logo-overlay video{display:block;width:100%;height:auto;
+  max-height:22vh;object-fit:contain;pointer-events:none}
+.logo-overlay--pill{background:rgba(3,22,30,.55);border:1px solid rgba(255,255,255,.22);
+  border-radius:14px;padding:8px 10px;backdrop-filter:blur(6px)}
+.logo-overlay--fade{animation:logo-overlay-fade 6s ease-in-out infinite}
+@keyframes logo-overlay-fade{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.logo-overlay--fade{animation:none}}
+/* Studio logo-overlay live preview */
+.overlay-preview{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;
+  background:linear-gradient(135deg,#06232e,#0b3b4a 55%,#0e7490);border:1px solid var(--border)}
+.overlay-preview::after{content:"";position:absolute;inset:0;
+  background:radial-gradient(60% 80% at 70% 20%,rgba(56,200,240,.35),transparent 70%)}
+.overlay-preview .logo-overlay{z-index:2}
+.overlay-preview-label{position:absolute;left:14px;bottom:12px;z-index:2;color:#dff6fd;
+  font-size:.8rem;font-weight:700;opacity:.9}
+.overlay-media-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.overlay-media-thumb{width:64px;height:64px;border-radius:12px;object-fit:contain;
+  background:rgba(255,255,255,.08);border:1px solid var(--border)}
+video.overlay-media-thumb{object-fit:cover}
+.range-row{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center}
+.range-row output{font-weight:800;color:var(--accent-text);min-width:52px;text-align:right}
+.range-row input[type="range"]{grid-column:1/-1;width:100%}
+/* v8.1 global settings: site footer */
+.site-footer{max-width:1280px;margin:0 auto;width:100%;padding:22px clamp(14px,4vw,40px) 34px;
+  color:var(--muted);font-size:.88rem;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.site-footer a{color:var(--accent-text);font-weight:700}
+.mini-media .logo-overlay{z-index:1}

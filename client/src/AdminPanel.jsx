@@ -6,7 +6,7 @@ import {
   LiveTab, ActivityTab, RolesTab, TasksTab, AttendanceTab, PerformanceTab,
   ChatTab, ApprovalsTab, SecurityTab, BulkBar, ScheduledTab, BannersTab,
   AdvancedAnalyticsTab, AlertsTab, FlagsTab, HealthTab, ClockButton,
-  EmployeeMetaEditor,
+  EmployeeMetaEditor, GlobalSettingsTab,
 } from './AdminV8.jsx';
 import './admin.css';
 
@@ -970,6 +970,7 @@ const SECTIONS = [
   ['chat', 'Internal chat', I.mail, 'chat.use', 'Communication'],
   ['approvals', 'Approvals & problems', I.shield, 'approvals.view', 'System'],
   ['alerts', 'Alerts', I.mega, 'alerts.view', 'System'],
+  ['settings', 'Global settings', I.shield, 'settings.manage', 'System'],
   ['flags', 'Feature flags', I.list, 'flags.manage', 'System'],
   ['security', 'IP / device security', I.shield, 'security.manage', 'System'],
   ['health', 'System health', I.eye, 'health.view', 'System'],
@@ -994,6 +995,7 @@ const TITLES = {
   chat: ['Internal chat', 'Staff-only channels and direct messages.'],
   approvals: ['Approvals & problems', 'Major actions wait here for approval.'],
   alerts: ['Alerts', 'Spikes, failures and things needing attention.'],
+  settings: ['Global settings', 'User-side settings and features for everyone.'],
   flags: ['Feature flags', 'Turn features on/off, maintenance mode.'],
   security: ['IP / device security', 'Allowed IPs and trusted devices.'],
   health: ['System health', 'Server, database, email, push and API status.'],
@@ -1101,6 +1103,7 @@ export default function AdminPanel({ user }) {
     if (id === 'scheduled') return can('announcements.schedule') || can('announcements.send');
     if (id === 'attendance') return can('attendance.view') || can('attendance.manage');
     if (id === 'live') return can('live.view') || can('overview.view');
+    if (id === 'settings') return can('settings.manage') || can('flags.manage');
     return can(perm);
   };
   const sections = SECTIONS.filter(sectionVisible);
@@ -1222,6 +1225,7 @@ export default function AdminPanel({ user }) {
             {tab === 'chat' && can('chat.use') && <ChatTab setError={setError} me={me} />}
             {tab === 'approvals' && (can('approvals.view') || can('approvals.decide') || can('problems.report')) && <ApprovalsTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'alerts' && can('alerts.view') && <AlertsTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'settings' && <GlobalSettingsTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'flags' && can('flags.manage') && <FlagsTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'security' && can('security.manage') && <SecurityTab setError={setError} setNotice={setNotice} />}
             {tab === 'health' && can('health.view') && <HealthTab setError={setError} />}

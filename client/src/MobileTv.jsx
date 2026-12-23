@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from './api.js';
 import ShareMenu from './ShareMenu.jsx';
+import LogoOverlay from './LogoOverlay.jsx';
+import { useGlobalSettings } from './globalConfig.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
   trackEvent, usePlaybackAnalytics,
@@ -135,7 +137,21 @@ export default function MobileTv({ user }) {
   const [muted, setMuted] = useState(false);
   const [brightness, setBrightness] = useState(100);
   const [aspect, setAspect] = useState('fit'); // fit | fill
+  const globalSettings = useGlobalSettings();
   const [quality, setQuality] = useState(() => defaultQuality());
+  useEffect(() => {
+    // Admin default quality / data saver apply only until the user
+    // picks their own on this device (user pref > admin default).
+    try {
+      const prefs = loadPrefs();
+      if (!prefs.qualityChosen && globalSettings.defaults.quality) {
+        setQuality(prefs.dataSaver || globalSettings.defaults.dataSaver
+          ? capQuality(globalSettings.defaults.quality, true)
+          : globalSettings.defaults.quality);
+      }
+      if (!prefs.dataSaverChosen) setDataSaver(!!globalSettings.defaults.dataSaver);
+    } catch { /* ignore */ }
+  }, [globalSettings.defaults.quality, globalSettings.defaults.dataSaver]); // eslint-disable-line
   const [speed, setSpeed] = useState(1);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState(0);
@@ -666,6 +682,7 @@ export default function MobileTv({ user }) {
   const applyQuality = (q) => {
     q = capQuality(q);
     setQuality(q);
+    savePrefs({ qualityChosen: true });
     try {
       const yt = ytPlayerRef.current;
       if (yt?.setPlaybackQuality) yt.setPlaybackQuality(QUALITY_MAP[q] || 'default');
@@ -869,6 +886,7 @@ export default function MobileTv({ user }) {
       <button type="button" className="mtv-shield" aria-label={controlsOn ? 'Hide controls' : 'Show controls'}
         onPointerDown={onShieldPointerDown} onPointerMove={onShieldPointerMove}
         onPointerUp={onShieldPointerUp} onPointerCancel={onShieldPointerUp} />
+      {show && channel && <LogoOverlay channel={channel} />}
       {ripple && (
         <span key={ripple.key} className={`mtv-ripple mtv-ripple--${ripple.side}`}
           onAnimationEnd={() => setRipple(null)}>{ripple.label}</span>
@@ -992,7 +1010,7 @@ export default function MobileTv({ user }) {
                 onClick={() => {
                   const next = !dataSaver;
                   setDataSaver(next);
-                  savePrefs({ dataSaver: next });
+                  savePrefs({ dataSaver: next, dataSaverChosen: true });
                   if (next) applyQuality('480');
                   showToast(next ? 'Data saver on — quality capped at 480p' : 'Data saver off');
                   haptic(14);

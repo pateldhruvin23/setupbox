@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, getSocket } from './api.js';
 import { loadPrefs, toggleFavourite, removeProgress, haptic } from './mobilePrefs.js';
 import { trackEvent } from './v6.js';
+import { useGlobalSettings } from './globalConfig.js';
 
 /**
  * v7 advanced guide — organised for desktop/TV and mobile:
@@ -98,9 +99,18 @@ export default function GuidePage({ user }) {
   const [query, setQuery] = useState(params.get('q') || '');
   const [filter, setFilter] = useState('all');
   const [category, setCategory] = useState('all');
+  const globalSettings = useGlobalSettings();
   const [density, setDensity] = useState(() => {
     try { return localStorage.getItem('stb_guide_density') || 'comfortable'; } catch { return 'comfortable'; }
   });
+  useEffect(() => {
+    // Admin default density until the user picks their own.
+    try {
+      if (!localStorage.getItem('stb_guide_density')) {
+        setDensity(globalSettings.defaults.guideDensity || 'comfortable');
+      }
+    } catch { /* ignore */ }
+  }, [globalSettings.defaults.guideDensity]);
   const [selected, setSelected] = useState(null); // { channel, programme }
   const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
   const [expanded, setExpanded] = useState({});

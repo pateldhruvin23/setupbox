@@ -47,6 +47,7 @@ const PERMISSION_DEFS = [
   { key: 'bulk.actions', group: 'Content', label: 'Bulk actions', hint: 'Multi-select users / channels actions' },
   { key: 'alerts.view', group: 'System', label: 'Alerts centre', hint: 'Spikes, failures and overdue alerts' },
   { key: 'flags.manage', group: 'System', label: 'Feature flags', hint: 'Turn features on/off, maintenance mode' },
+  { key: 'settings.manage', group: 'System', label: 'Global settings', hint: 'User-side settings/features for everyone (site, defaults, limits, home)' },
   { key: 'health.view', group: 'System', label: 'System health', hint: 'Server, database, email, push, API status' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);
@@ -70,8 +71,8 @@ const PRESETS = {
   },
   manager: {
     label: 'Manager',
-    hint: 'Almost everything except roles, security and feature flags',
-    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage'].includes(k)),
+    hint: 'Almost everything except roles, security, feature flags and global settings',
+    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage'].includes(k)),
   },
 };
 

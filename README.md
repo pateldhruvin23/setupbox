@@ -28,6 +28,36 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v8.1 — channel logo on every video + global settings
+
+**No manual SQL and no new environment variables.** The server
+auto-migrates (`channels.logo_overlay`, `global_settings`) on boot.
+
+- **Logo on video (TV bug)** — Studio → channel → *Logo on video*:
+  ON/OFF per channel (off by default; new-channel form has the toggle).
+  Logo can be PNG/JPG/WebP/SVG, an animated **GIF**, or a short
+  **5–10 second muted MP4/WebM** loop — by URL or upload
+  (image/GIF ≤ 2MB, video ≤ 5MB and ≤ 15s). Blank media uses the
+  channel logo. Corner (4), size, opacity, margin, animation
+  (always / show now-and-then TV-style / soft fade), show + interval
+  seconds, background pill, and a live preview. It renders on the TV
+  player, phone live, catch-up/watch and the mini-player, never
+  blocks taps, and video logos pause when the tab is hidden.
+  Owner/editor only; Store view-only members cannot change it.
+- **Admin → Global settings** — user-side settings for **all** users,
+  applied live over the socket (no redeploy): site name/logo/support
+  email/footer; feature toggles (registrations, store, guest mode,
+  voice, catch-up, auto-sync, push, **share**, maintenance, and logo
+  overlay **on / force-on / force-off**); user defaults (theme,
+  accent, captions, quality, data saver, notifications, guide
+  density); limits (max channels/user, shows/channel, auto-sync
+  follows, upload KB — 0 = unlimited); home rows (featured, banners,
+  continue watching, recommendations); maintenance message.
+  Employees need the *Global settings* permission toggle, and their
+  changes wait for super-admin approval (*settings.change*).
+  **Precedence: admin force > user preference > admin default.**
+  Limits/features are enforced on the server, not just hidden.
+
 ## v8 — advanced admin + employees
 
 **No manual SQL and no new environment variables.** The server

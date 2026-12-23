@@ -1094,3 +1094,149 @@ export function HealthTab({ setError }) {
     </>
   );
 }
+
+/* ---------- v8.1 Global user-side settings (for ALL users) ---------- */
+export function GlobalSettingsTab({ setError, setNotice, can }) {
+  const { data, reload, setData } = useLoad('/api/admin/settings', setError);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (data?.settings) setForm(structuredClone(data.settings)); }, [data]);
+  if (!data || !form) return <div className="adm-skel" />;
+  const editable = can('settings.manage');
+  const set = (group, key, value) => setForm((f) => ({
+    ...f, [group]: { ...f[group], [key]: value },
+  }));
+  const save = async () => {
+    if (form.features.maintenance && !data.settings.features.maintenance
+      && !window.confirm('Turn maintenance mode ON for all normal users? Staff can still use everything.')) return;
+    setBusy(true);
+    try {
+      const d = await api('/api/admin/settings', { method: 'PATCH', body: { settings: form } });
+      if (d.approvalRequired) { setNotice(d.message); reload(); }
+      else {
+        setData({ ...data, settings: d.settings });
+        setNotice('Global settings saved — applied live for all users, no redeploy needed.');
+      }
+    } catch (e) {
+      if (e.data?.approvalRequired) setNotice(e.data.message);
+      else setError(e);
+      reload();
+    } finally { setBusy(false); }
+  };
+  const field = (label, group, key, props = {}) => (
+    <label className="adm-field" key={`${group}.${key}`}>{label}
+      <input value={form[group][key] ?? ''} disabled={!editable} {...props}
+        onChange={(e) => set(group, key,
+          props.type === 'number' ? Number(e.target.value) : e.target.value)} />
+      {props.hint && <small>{props.hint}</small>}
+    </label>
+  );
+  const select = (label, group, key, options) => (
+    <label className="adm-field" key={`${group}.${key}`}>{label}
+      <select value={form[group][key]} disabled={!editable}
+        onChange={(e) => set(group, key, e.target.value)}>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  );
+  const toggle = (label, hint, group, key) => (
+    <Toggle key={`${group}.${key}`} label={label} hint={hint}
+      checked={!!form[group][key]}
+      onChange={(on) => editable && set(group, key, on)} />
+  );
+  const flagDefs = (data.flagDefs || []).filter((f) => f.key !== 'maintenance');
+  return (
+    <>
+      <section className="adm-card">
+        <h3>How this works</h3>
+        <p className="adm-muted" style={{ margin: 0 }}>
+          These settings control the user side for <strong>everyone</strong> and apply live.
+          Precedence: admin force &gt; user preference &gt; admin default — so defaults
+          below only affect users who have not chosen their own, while forced
+          switches (maintenance, features off, logo overlay force on/off) win over everyone.
+          {!editable && ' You can view these, but need the Global settings permission to change them.'}
+        </p>
+      </section>
+
+      <section className="adm-card">
+        <h3>Site</h3>
+        <div className="adm-form-grid">
+          {field('Site name', 'site', 'name', { placeholder: 'SetupBox' })}
+          {field('Support email', 'site', 'supportEmail', { type: 'email', placeholder: 'support@example.com' })}
+          {field('Site logo URL', 'site', 'logoUrl', { placeholder: 'https://… (blank = default mark)' })}
+          {field('Footer text', 'site', 'footerText', { placeholder: 'Shown at the bottom of the app' })}
+        </div>
+      </section>
+
+      <section className="adm-card">
+        <h3>Features for all users</h3>
+        {flagDefs.map((f) => toggle(f.label, f.hint, 'features', f.key))}
+        <div className="adm-form-grid" style={{ marginTop: 12 }}>
+          {select('Channel logo overlay on videos', 'features', 'logoOverlay', [
+            ['on', 'On — each channel decides in Studio'],
+            ['force-on', 'Force ON for every channel'],
+            ['force-off', 'Force OFF for everyone'],
+          ])}
+        </div>
+        {toggle('Maintenance mode', 'Normal users see the maintenance page; staff bypass', 'features', 'maintenance')}
+        <label className="adm-field">Maintenance message
+          <textarea className="adm-input" rows={2} value={form.maintenanceMessage}
+            disabled={!editable}
+            onChange={(e) => setForm((f) => ({ ...f, maintenanceMessage: e.target.value }))} />
+        </label>
+      </section>
+
+      <section className="adm-card">
+        <h3>User defaults</h3>
+        <p className="adm-muted adm-small">Starting point for new / undecided users. Their own choices still win.</p>
+        <div className="adm-form-grid">
+          {select('Default theme', 'defaults', 'themeMode', [['dark', 'Dark'], ['light', 'Light']])}
+          {select('Default accent', 'defaults', 'accent', [
+            ['violet', 'Cinema teal'], ['cyan', 'Cyan'], ['amber', 'Amber'],
+            ['emerald', 'Emerald'], ['rose', 'Rose'],
+          ])}
+          {select('Default quality', 'defaults', 'quality', [
+            ['auto', 'Auto'], ['360', '360p'], ['480', '480p'], ['720', '720p'], ['1080', '1080p'],
+          ])}
+          {select('Guide density', 'defaults', 'guideDensity', [
+            ['comfortable', 'Comfortable'], ['compact', 'Compact'],
+          ])}
+        </div>
+        {toggle('Captions on by default', 'YouTube captions start on for new accounts', 'defaults', 'captions')}
+        {toggle('Data saver by default', 'Cap quality to save data until the user changes it', 'defaults', 'dataSaver')}
+        {toggle('Notifications on by default', 'New uploads, reminders and announcements', 'defaults', 'notifications')}
+      </section>
+
+      <section className="adm-card">
+        <h3>Limits</h3>
+        <p className="adm-muted adm-small">0 = unlimited. Enforced on the server, not just hidden in the app.</p>
+        <div className="adm-form-grid">
+          {field('Max channels per user', 'limits', 'maxChannelsPerUser', { type: 'number', min: 0 })}
+          {field('Max shows per channel', 'limits', 'maxShowsPerChannel', { type: 'number', min: 0 })}
+          {field('Max auto-sync follows per user', 'limits', 'maxAutoSyncFollows', { type: 'number', min: 0 })}
+          {field('Upload size limit (KB)', 'limits', 'uploadSizeKb', { type: 'number', min: 50, max: 5120 })}
+        </div>
+      </section>
+
+      <section className="adm-card">
+        <h3>Home page</h3>
+        {toggle('Featured channels row', 'Admin-featured channels on home', 'home', 'featuredRow')}
+        {toggle('Banners & notices', 'Homepage banners from Banners tab', 'home', 'banners')}
+        {toggle('Continue watching row', 'Resume row on home', 'home', 'continueWatching')}
+        {toggle('Recommendations rows', 'Favourite and recent channel rows on home', 'home', 'recommendations')}
+      </section>
+
+      {editable && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="adm-btn adm-btn--primary" disabled={busy} onClick={save}>
+            {busy ? 'Saving…' : 'Save global settings'}
+          </button>
+          <button type="button" className="adm-btn" disabled={busy}
+            onClick={() => setForm(structuredClone(data.settings))}>
+            Reset changes
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

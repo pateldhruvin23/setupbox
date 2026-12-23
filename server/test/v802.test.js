@@ -191,7 +191,7 @@ after(() => { server?.kill(); });
 
 test('integration: guide ON NOW == TV playback, join offset not zero-restart', async () => {
   const health = await (await fetch(`http://127.0.0.1:${PORT}/api/health`)).json();
-  assert.equal(health.version, '8.0.2');
+  assert.equal(health.version, '8.1.0');
   assert.equal(health.features.unifiedLiveClock, true);
 
   const login = await fetch(`http://127.0.0.1:${PORT}/api/auth/login`, {

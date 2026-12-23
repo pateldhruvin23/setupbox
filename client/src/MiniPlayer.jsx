@@ -9,6 +9,7 @@ import {
   MODE_CATCHUP, isLiveMode, liveProgrammeOf, liveOffsetSec,
   liveProgrammeEnded, driftAction,
 } from './livePlayback.js';
+import LogoOverlay from './LogoOverlay.jsx';
 
 /**
  * Floating mini-player: leaving mobile TV to browse Guide/Home keeps
@@ -321,6 +322,7 @@ export default function MiniPlayer({ user }) {
           <iframe title={show.title} src={sourceUrl(show)} allow="autoplay; encrypted-media" />
         )}
         <span className="mini-shield" aria-hidden="true" />
+        {channel && <LogoOverlay channel={channel} small />}
         {live
           ? <span className="mini-live-badge"><i />LIVE</span>
           : <span className="mini-catchup-badge">CATCH-UP</span>}

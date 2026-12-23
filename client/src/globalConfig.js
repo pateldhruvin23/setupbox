@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react';
+import { api, getSocket } from './api.js';
+
+/**
+ * v8.1 global user-side settings (Admin → Global settings).
+ * Fetched from the public config endpoint and kept live over the
+ * socket (`config:settings` / `config:flags`), so an admin change
+ * reaches every open screen without a reload or redeploy.
+ *
+ * Precedence: admin FORCE > user preference > admin DEFAULT.
+ */
+export const DEFAULT_SETTINGS = {
+  site: { name: 'SetupBox', logoUrl: '', supportEmail: '', footerText: '' },
+  features: {
+    registrations: true, store: true, autoSync: true, voice: true,
+    catchup: true, push: true, guestMode: true, maintenance: false,
+    share: true, logoOverlay: 'on',
+  },
+  defaults: {
+    themeMode: 'dark', accent: 'violet', captions: false,
+    quality: 'auto', dataSaver: false, notifications: true,
+    guideDensity: 'comfortable',
+  },
+  limits: {
+    maxChannelsPerUser: 0, maxShowsPerChannel: 0,
+    maxAutoSyncFollows: 0, uploadSizeKb: 500,
+  },
+  home: {
+    featuredRow: true, banners: true,
+    continueWatching: true, recommendations: true,
+  },
+  maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
+};
+
+let cache = null;
+const listeners = new Set();
+let started = false;
+
+function publish(config) {
+  if (!config) return;
+  cache = {
+    ...config,
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...(config.settings || {}),
+      site: { ...DEFAULT_SETTINGS.site, ...(config.settings?.site || {}) },
+      features: { ...DEFAULT_SETTINGS.features, ...(config.settings?.features || {}) },
+      defaults: { ...DEFAULT_SETTINGS.defaults, ...(config.settings?.defaults || {}) },
+      limits: { ...DEFAULT_SETTINGS.limits, ...(config.settings?.limits || {}) },
+      home: { ...DEFAULT_SETTINGS.home, ...(config.settings?.home || {}) },
+    },
+  };
+  for (const fn of listeners) fn(cache);
+}
+
+export function loadGlobalConfig() {
+  return api('/api/public/config', { token: '' })
+    .then((d) => { publish(d); return cache; })
+    .catch(() => cache);
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  loadGlobalConfig();
+  try {
+    const socket = getSocket();
+    socket.on('config:settings', loadGlobalConfig);
+    socket.on('config:flags', loadGlobalConfig);
+    socket.on('config:banners', loadGlobalConfig);
+  } catch { /* socket optional */ }
+}
+
+/** Whole public config: { settings, flags, banners, maintenance, … } */
+export function useGlobalConfig() {
+  const [config, setConfig] = useState(cache);
+  useEffect(() => {
+    start();
+    listeners.add(setConfig);
+    if (cache) setConfig(cache);
+    return () => listeners.delete(setConfig);
+  }, []);
+  return config;
+}
+
+export function useGlobalSettings() {
+  const config = useGlobalConfig();
+  return config?.settings || DEFAULT_SETTINGS;
+}
+
+/** admin force > user pref > admin default */
+export function resolvePreference({ forced, userValue, adminDefault }) {
+  if (forced !== undefined && forced !== null) return forced;
+  if (userValue !== undefined && userValue !== null) return userValue;
+  return adminDefault;
+}

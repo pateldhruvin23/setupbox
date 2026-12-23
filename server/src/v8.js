@@ -9,6 +9,7 @@ const FEATURE_FLAGS = [
   { key: 'catchup', label: 'Catch-up TV', hint: 'Watch programmes from the last 7 days' },
   { key: 'push', label: 'Push notifications', hint: 'Web push delivery' },
   { key: 'guestMode', label: 'Guest remote mode', hint: 'Guest codes / PIN remote access' },
+  { key: 'share', label: 'Channel sharing', hint: 'Share links, preview cards and join codes' },
   { key: 'maintenance', label: 'Maintenance mode', hint: 'Normal users see a maintenance page; staff bypass' },
 ];
 const FLAG_KEYS = FEATURE_FLAGS.map((f) => f.key);
@@ -28,11 +29,12 @@ const APPROVAL_ACTIONS = [
   { key: 'user.ban', label: 'Ban a user' },
   { key: 'bulk.delete', label: 'Bulk delete' },
   { key: 'flags.change', label: 'Change feature flags / maintenance' },
+  { key: 'settings.change', label: 'Change global user-side settings' },
   { key: 'announcement.all', label: 'Announcement to everyone' },
   { key: 'data.export', label: 'Export data (CSV)' },
 ];
 const APPROVAL_KEYS = APPROVAL_ACTIONS.map((a) => a.key);
-const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'announcement.all', 'data.export'];
+const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'settings.change', 'announcement.all', 'data.export'];
 const normalizeApprovalRequired = (input) => (Array.isArray(input)
   ? [...new Set(input.filter((k) => APPROVAL_KEYS.includes(k)))]
   : [...DEFAULT_APPROVAL_REQUIRED]);

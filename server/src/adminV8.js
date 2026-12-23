@@ -13,6 +13,7 @@ const {
   isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission,
 } = require('./permissions');
 const v8 = require('./v8');
+const v81 = require('./v81');
 
 function createAdminV8(ctx) {
   const {
@@ -28,6 +29,8 @@ function createAdminV8(ctx) {
   const presence = new Map(); // userId -> { sockets:Set, lastSeen, channelId }
   let flagsCache = v8.defaultFlags();
   let flagsLoaded = false;
+  let settingsCache = v81.defaultGlobalSettings();
+  let settingsLoaded = false;
 
   const metaOf = (u) => (u?.staffMeta && typeof u.staffMeta === 'object' ? u.staffMeta : {});
   const perm = (key) => (req, _res, next) => {
@@ -66,22 +69,55 @@ function createAdminV8(ctx) {
   }
 
   /* ---------- feature flags + maintenance ---------- */
-  async function loadFlags() {
+  async function loadSettings() {
     try {
-      const row = await store.v8Get('feature_flags', 'main');
-      flagsCache = v8.normalizeFlags(row?.flags);
-    } catch { flagsCache = v8.defaultFlags(); }
+      const row = await store.v8Get('global_settings', 'main');
+      if (row?.settings) {
+        settingsCache = v81.normalizeGlobalSettings(row.settings);
+      } else {
+        // First run after v8.1: seed global settings from existing flags
+        // so nothing the admin already configured changes.
+        const flagRow = await store.v8Get('feature_flags', 'main').catch(() => null);
+        const seeded = v81.defaultGlobalSettings();
+        if (flagRow?.flags) Object.assign(seeded.features, v8.normalizeFlags(flagRow.flags));
+        settingsCache = v81.normalizeGlobalSettings(seeded);
+      }
+    } catch { settingsCache = v81.defaultGlobalSettings(); }
+    settingsLoaded = true;
+    flagsCache = v8.normalizeFlags(v81.flagsFromSettings(settingsCache));
     flagsLoaded = true;
+    return settingsCache;
+  }
+  async function loadFlags() {
+    if (!settingsLoaded) await loadSettings();
     return flagsCache;
+  }
+  const settings = () => settingsCache;
+  async function saveSettings(next, actorId) {
+    settingsCache = v81.normalizeGlobalSettings(next, settingsCache);
+    settingsLoaded = true;
+    flagsCache = v8.normalizeFlags(v81.flagsFromSettings(settingsCache));
+    flagsLoaded = true;
+    const existing = await store.v8Get('global_settings', 'main').catch(() => null);
+    if (existing) await store.v8Update('global_settings', 'main', { settings: settingsCache, updatedBy: actorId });
+    else await store.v8Create('global_settings', { id: 'main', settings: settingsCache, updatedBy: actorId });
+    // Keep the legacy flags row in sync (health / older clients).
+    const flagRow = await store.v8Get('feature_flags', 'main').catch(() => null);
+    if (flagRow) await store.v8Update('feature_flags', 'main', { flags: flagsCache, updatedBy: actorId });
+    else await store.v8Create('feature_flags', { id: 'main', flags: flagsCache, updatedBy: actorId });
+    io.emit('config:settings', { settings: v81.publicGlobalSettings(settingsCache), flags: flagsCache });
+    io.emit('config:flags', { flags: flagsCache });
+    return settingsCache;
   }
   const flags = () => flagsCache;
   const flagOn = (key) => flagsCache[key] !== false;
   async function saveFlags(next, actorId) {
-    flagsCache = v8.normalizeFlags(next);
-    const existing = await store.v8Get('feature_flags', 'main').catch(() => null);
-    if (existing) await store.v8Update('feature_flags', 'main', { flags: flagsCache, updatedBy: actorId });
-    else await store.v8Create('feature_flags', { id: 'main', flags: flagsCache, updatedBy: actorId });
-    io.emit('config:flags', { flags: flagsCache });
+    if (!settingsLoaded) await loadSettings();
+    const merged = v81.normalizeGlobalSettings({
+      ...settingsCache,
+      features: { ...settingsCache.features, ...v8.normalizeFlags(next, flagsCache) },
+    }, settingsCache);
+    await saveSettings(merged, actorId);
     return flagsCache;
   }
   const guardFlag = (key, label) => (_req, _res, next) => {
@@ -98,7 +134,7 @@ function createAdminV8(ctx) {
       const payload = token ? jwt.verify(token, JWT_SECRET) : null;
       if (payload && ['super_admin', 'admin', 'employee'].includes(payload.role)) return next();
     } catch { /* fall through */ }
-    return next(fail(503, 'SetupBox is under maintenance — please try again soon', 'maintenance'));
+    return next(fail(503, settingsCache.maintenanceMessage || 'SetupBox is under maintenance — please try again soon', 'maintenance'));
   });
 
   /* ---------- IP / device restriction gate for /api/admin ---------- */
@@ -142,10 +178,13 @@ function createAdminV8(ctx) {
 
   /* ---------- public config + banners ---------- */
   app.get('/api/public/config', wrap(async (req, res) => {
-    if (!flagsLoaded) await loadFlags();
-    const banners = (await store.v8List('banners')).filter((b) => v8.bannerActive(b));
+    if (!settingsLoaded) await loadSettings();
+    const banners = settingsCache.home.banners
+      ? (await store.v8List('banners')).filter((b) => v8.bannerActive(b)) : [];
     res.json({
+      settings: v81.publicGlobalSettings(settingsCache),
       flags: flagsCache, maintenance: !!flagsCache.maintenance,
+      maintenanceMessage: settingsCache.maintenanceMessage,
       banners: banners.map((b) => ({
         id: b.id, title: b.title, text: b.text, imageUrl: b.imageUrl || '',
         linkUrl: b.linkUrl || '', bg: b.bg || '#0e7490', fg: b.fg || '#ffffff',
@@ -264,6 +303,10 @@ function createAdminV8(ctx) {
     if (approval.action === 'flags.change') {
       await saveFlags(p.flags, actor.id);
       return 'Feature flags updated';
+    }
+    if (approval.action === 'settings.change') {
+      await saveSettings(p.settings, actor.id);
+      return 'Global settings updated for all users';
     }
     if (approval.action === 'announcement.all') {
       const r = await sendAnnouncement({ ...p, createdBy: approval.requestedBy });
@@ -1075,13 +1118,40 @@ function createAdminV8(ctx) {
     res.json({ flags: flagsCache, defs: v8.FEATURE_FLAGS });
   }));
 
+  /* ---------- v8.1 global user-side settings ---------- */
+  app.get('/api/admin/settings', auth, staffOnly, wrap(async (req, res) => {
+    if (!settingsLoaded) await loadSettings();
+    const me = staffUser(req);
+    if (!isSuperAdmin(me) && !hasPermission(me, 'settings.manage') && !hasPermission(me, 'flags.manage')) {
+      throw fail(403, 'You do not have permission: settings.manage', 'permission_denied');
+    }
+    res.json({ settings: settingsCache, flagDefs: v8.FEATURE_FLAGS });
+  }));
+  app.patch('/api/admin/settings', auth, anyPerm('settings.manage'), wrap(async (req, res) => {
+    if (!settingsLoaded) await loadSettings();
+    const next = v81.normalizeGlobalSettings(req.body?.settings || req.body, settingsCache);
+    // Site logo must be a sane image URL / small upload.
+    if (next.site.logoUrl && !/^(https?:\/\/|data:image\/[\w.+-]+;base64,)/i.test(next.site.logoUrl)) {
+      throw fail(400, 'Site logo must be an http(s) image URL or an uploaded image');
+    }
+    if (next.site.supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.site.supportEmail)) {
+      throw fail(400, 'Support email does not look like an email address');
+    }
+    const approval = await maybeApproval(req, 'settings.change', { settings: next },
+      'Global user-side settings change (applies to all users)');
+    if (approval) return approvalResponse(res, approval);
+    await saveSettings(next, req.user.id);
+    await logAdmin(req, 'settings.change', 'global_settings', 'main', { settings: settingsCache });
+    res.json({ settings: settingsCache, flags: flagsCache });
+  }));
+
   /* ---------- system health (26) ---------- */
   app.get('/api/admin/health', auth, anyPerm('health.view'), wrap(async (_req, res) => {
     const db = await store.dbStats().catch((e) => ({ mode: store.mode, error: e.message, tables: {} }));
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '8.0.2', uptimeSeconds: Math.round(process.uptime()),
+      version: '8.1.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {
@@ -1138,6 +1208,7 @@ function createAdminV8(ctx) {
 
   return {
     loadFlags, flags, flagOn, guardFlag, maybeApproval, approvalResponse,
+    loadSettings, settings, saveSettings,
     sendAnnouncement, recordSearch, presenceSocket, onlineIds, jobs,
     noteError, recomputeEmployee, metaOf,
     notePing: () => { lastPingAt = new Date().toISOString(); },

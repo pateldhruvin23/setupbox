@@ -13,6 +13,9 @@ import { VoiceAssistantPanel, VoiceAssistantFab } from './VoiceAssistant.jsx';
 import MiniPlayer from './MiniPlayer.jsx';
 import ShareMenu from './ShareMenu.jsx';
 import SharePage from './SharePage.jsx';
+import LogoOverlay from './LogoOverlay.jsx';
+import StudioLogoOverlay from './StudioLogoOverlay.jsx';
+import { useGlobalConfig, useGlobalSettings } from './globalConfig.js';
 import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
 import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
 import {
@@ -310,6 +313,7 @@ function useWeather(city = '') {
 /* Nav: links, theme control, reminders bell, install prompt           */
 /* ------------------------------------------------------------------ */
 function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone }) {
+  const settings = useGlobalSettings();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [bellOpen, setBellOpen] = useState(false);
@@ -356,7 +360,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
     ['/tv', 'TV', I.tv],
     ['/remote', 'Remote', I.remote],
     ['/guide', 'Guide', I.guide],
-    ['/store', 'Store', I.store],
+    ...(settings.features.store ? [['/store', 'Store', I.store]] : []),
     ['/studio', 'Studio', I.sliders],
     ...(['super_admin','admin','employee'].includes(user?.role) ? [['/admin', 'Admin', I.shield]] : []),
   ];
@@ -408,7 +412,9 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   return (
     <>
       <header className="nav">
-        <Link to="/" className="logo"><span className="logo-mark"><Icon d={I.tv} size={18} /></span><span className="logo-word">SetupBox</span></Link>
+        <Link to="/" className="logo"><span className="logo-mark">{settings.site.logoUrl
+          ? <img src={settings.site.logoUrl} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+          : <Icon d={I.tv} size={18} />}</span><span className="logo-word">{settings.site.name || 'SetupBox'}</span></Link>
         <nav className="nav-links" aria-label="Main">
           {links.map(([to, label]) => link(to, label))}
           {installPrompt && (
@@ -467,6 +473,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
 /* Mobile home rows: continue watching, favourites, recent channels.
    Stored on this device; tapping opens the phone player. */
 function HomeRows({ user }) {
+  const settings = useGlobalSettings();
   const [prefs, setPrefs] = useState(() => loadPrefs());
   const [channels, setChannels] = useState([]);
   const navigate = useNavigate();
@@ -486,9 +493,11 @@ function HomeRows({ user }) {
     } catch { /* ignore */ }
     navigate('/watch');
   };
-  const favs = prefs.favourites.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
-  const recents = prefs.recentChannels.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
-  const watching = prefs.continueWatching;
+  const favs = settings.home.recommendations
+    ? prefs.favourites.map((id) => channels.find((c) => c.id === id)).filter(Boolean) : [];
+  const recents = settings.home.recommendations
+    ? prefs.recentChannels.map((id) => channels.find((c) => c.id === id)).filter(Boolean) : [];
+  const watching = settings.home.continueWatching ? prefs.continueWatching : [];
   if (!watching.length && !favs.length && !recents.length) return null;
   const channelChip = (c) => (
     <button key={c.id} type="button" className="home-chan-chip" onClick={() => openShow(c.id, entryShow(c.schedule?.now)?.id || c.shows?.[0]?.id, 'live')}>
@@ -550,6 +559,7 @@ function HomeRows({ user }) {
 
 /* Featured channels (admin-picked) — home row, only when some exist. */
 function FeaturedRow({ user }) {
+  const settings = useGlobalSettings();
   const [featured, setFeatured] = useState([]);
   useEffect(() => {
     if (!user) { setFeatured([]); return; }
@@ -561,7 +571,7 @@ function FeaturedRow({ user }) {
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [user?.id]); // eslint-disable-line
-  if (!featured.length) return null;
+  if (!settings.home.featuredRow || !featured.length) return null;
   return (
     <section className="home-rows featured-row">
       <div className="section-head">
@@ -1684,6 +1694,7 @@ function TvScreen({ user }) {
         className="tv-shield" aria-label="Wake TV controls"
         onClick={() => { setSoundOn(true); wake(); }}
       />
+      {show && <LogoOverlay channel={state?.channel} />}
 
       {!show && (
         <div className="tv-idle">
@@ -2451,7 +2462,7 @@ function Remote({ user, theme, onTheme }) {
 /* ------------------------------------------------------------------ */
 /* Studio (admin): channels, shows, scheduling, sharing, import        */
 /* ------------------------------------------------------------------ */
-const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false, category: 'General' });
+const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false, category: 'General', logoOnVideo: false });
 function channelPayload(f) {
   return {
     name: f.name,
@@ -2460,6 +2471,8 @@ function channelPayload(f) {
     logoUrl: f.logoUrl || null,
     isPublic: !!f.isPublic,
     category: f.category || 'General',
+    // Only the create form sends this; edit uses the Logo on video section.
+    ...(f.logoOnVideo ? { logoOverlay: { enabled: true } } : {}),
   };
 }
 
@@ -2736,7 +2749,7 @@ function ScreensaverSettings() {
   );
 }
 
-function ChannelFields({ form, setForm, setError, idPrefix }) {
+function ChannelFields({ form, setForm, setError, idPrefix, showLogoOnVideo = false }) {
   return (
     <>
       <label>Channel name<input placeholder="e.g. Morning Shows" required value={form.name}
@@ -2750,6 +2763,15 @@ function ChannelFields({ form, setForm, setError, idPrefix }) {
       <CategorySelect value={form.category}
         onChange={(v) => setForm({ ...form, category: v })} label="Channel category" />
       <LogoField form={form} setForm={setForm} setError={setError} />
+      {showLogoOnVideo && (
+        <label className="toggle-row">
+          <input type="checkbox" checked={!!form.logoOnVideo}
+            onChange={(e) => setForm({ ...form, logoOnVideo: e.target.checked })} />
+          <span>Logo on every video
+            <small>Show this channel's logo on videos like a TV channel bug. Fine-tune position, size, GIF/video logo later in Studio.</small>
+          </span>
+        </label>
+      )}
       <label className="toggle-row">
         <input type="checkbox" checked={!!form.isPublic}
           onChange={(e) => setForm({ ...form, isPublic: e.target.checked })} />
@@ -4053,7 +4075,7 @@ function Studio({ user }) {
             if (d.warning) setError(new Error(d.warning));
           })}>
             <h3>New channel</h3>
-            <ChannelFields form={channelForm} setForm={setChannelForm} setError={setError} idPrefix="new" />
+            <ChannelFields form={channelForm} setForm={setChannelForm} setError={setError} idPrefix="new" showLogoOnVideo />
             <CreateChannelAutoSync value={newSync} setValue={setNewSync}
               channelForm={channelForm} setChannelForm={setChannelForm} />
             <button className="btn btn-primary full">
@@ -4172,6 +4194,10 @@ function Studio({ user }) {
 
             {canEdit && (
               <ChannelProgramming channel={selected.channel} shows={selected.shows}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+            {canEdit && (
+              <StudioLogoOverlay channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
             {canEdit && (
@@ -4837,16 +4863,8 @@ function MobileBottomNav({ isPhone, user }) {
 
 /* v8: admin banners / maintenance notice + feature flags */
 function AdminBanners({ user }) {
-  const [config, setConfig] = useState(null);
+  const config = useGlobalConfig();
   const { pathname } = useLocation();
-  useEffect(() => {
-    const load = () => api('/api/public/config', { token: '' }).then(setConfig).catch(() => {});
-    load();
-    const socket = getSocket();
-    socket.on('config:banners', load);
-    socket.on('config:flags', load);
-    return () => { socket.off('config:banners', load); socket.off('config:flags', load); };
-  }, []);
   if (!config || pathname === '/admin' || pathname === '/tv' || pathname === '/watch') return null;
   const isStaff = ['super_admin', 'admin', 'employee'].includes(user?.role);
   if (config.maintenance && !isStaff && pathname !== '/login') {
@@ -4854,13 +4872,13 @@ function AdminBanners({ user }) {
       <main className="page maintenance-page">
         <section className="card maintenance-card">
           <h1>Under maintenance</h1>
-          <p>SetupBox is being looked after right now. Please try again soon.</p>
+          <p>{config.settings?.maintenanceMessage || config.maintenanceMessage || 'SetupBox is being looked after right now. Please try again soon.'}</p>
           <Link className="btn" to="/login">Staff login</Link>
         </section>
       </main>
     );
   }
-  if (!(config.banners || []).length) return null;
+  if (config.settings?.home?.banners === false || !(config.banners || []).length) return null;
   return (
     <div className="admin-banners">
       {config.banners.map((b) => {
@@ -4877,13 +4895,44 @@ function AdminBanners({ user }) {
   );
 }
 
+function SiteFooter() {
+  const settings = useGlobalSettings();
+  const { pathname } = useLocation();
+  if (['/tv', '/watch', '/admin'].includes(pathname)) return null;
+  if (!settings.site.footerText && !settings.site.supportEmail) return null;
+  return (
+    <footer className="site-footer">
+      <span>{settings.site.footerText || settings.site.name}</span>
+      {settings.site.supportEmail && (
+        <a href={`mailto:${settings.site.supportEmail}`}>{settings.site.supportEmail}</a>
+      )}
+    </footer>
+  );
+}
+
 export default function App() {
+  const settings = useGlobalSettings();
   const [user, setUser] = useUser();
   const [theme, setTheme] = useState(loadTheme);
   const [installPrompt, setInstallPrompt] = useState(null);
   const isPhone = useIsPhone();
 
   useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
+  /* v8.1: admin default theme for visitors with no saved choice.
+     A saved local choice or account theme (user pref) still wins. */
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem('stb_theme') && !user?.theme) {
+        const t = {
+          mode: settings.defaults.themeMode === 'light' ? 'light' : 'dark',
+          accent: ACCENTS.includes(settings.defaults.accent) ? settings.defaults.accent : 'violet',
+        };
+        setTheme(t);
+        document.documentElement.dataset.theme = t.mode;
+        document.documentElement.dataset.accent = t.accent;
+      }
+    } catch { /* ignore */ }
+  }, [settings.defaults.themeMode, settings.defaults.accent]); // eslint-disable-line
   /* Account theme wins on login / session restore */
   useEffect(() => {
     if (user?.theme && ACCENTS.includes(user.theme.accent)) {
@@ -4946,6 +4995,7 @@ export default function App() {
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
+      <SiteFooter />
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
       <MiniPlayer user={user} />
       <VoiceAssistantFab user={user} />

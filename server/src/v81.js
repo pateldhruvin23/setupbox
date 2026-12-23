@@ -1,0 +1,289 @@
+'use strict';
+/**
+ * v8.1 — channel logo overlay (TV bug/watermark) + global user-side
+ * settings controlled from Admin. Pure logic, unit-tested, no DB/HTTP.
+ *
+ * Precedence everywhere: admin FORCE > user preference > admin DEFAULT.
+ * (e.g. logo overlay force-off beats the channel toggle; a user's own
+ * theme beats the admin default theme.)
+ */
+
+const clampNum = (v, min, max, fallback) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+};
+const cleanStr = (v, max = 300) => String(v ?? '').trim().slice(0, max);
+
+/* ---------------- channel logo overlay ---------------- */
+const OVERLAY_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const OVERLAY_ANIMATIONS = ['always', 'periodic', 'fade'];
+const OVERLAY_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'image/gif'];
+const OVERLAY_VIDEO_MIMES = ['video/mp4', 'video/webm'];
+const OVERLAY_MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2MB image / GIF
+const OVERLAY_MAX_VIDEO_BYTES = 5 * 1024 * 1024; // 5MB short video
+const OVERLAY_MAX_VIDEO_SEC = 15; // advise 5-10s, hard cap 15s
+
+const defaultLogoOverlay = () => ({
+  enabled: false,
+  mediaUrl: '', // '' = use the channel logo
+  mediaType: 'image', // image | gif | video
+  position: 'top-right',
+  sizePct: 12, // % of player width
+  opacity: 0.9,
+  marginPx: 24,
+  animation: 'always', // always | periodic | fade
+  showSec: 8, // periodic: visible this long…
+  intervalSec: 60, // …every this many seconds
+  pill: false, // soft background pill behind the logo
+  durationSec: null, // client-reported video length
+});
+
+function overlayMediaKind(url) {
+  const v = String(url || '').trim();
+  if (!v) return null;
+  const data = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(v);
+  if (data) {
+    const mime = data[1].toLowerCase();
+    if (mime === 'image/gif') return 'gif';
+    if (OVERLAY_IMAGE_MIMES.includes(mime)) return 'image';
+    if (OVERLAY_VIDEO_MIMES.includes(mime)) return 'video';
+    return 'unsupported';
+  }
+  if (/^https?:\/\//i.test(v)) {
+    const path = v.split(/[?#]/)[0].toLowerCase();
+    if (path.endsWith('.gif')) return 'gif';
+    if (/\.(png|jpe?g|webp|svg)$/.test(path)) return 'image';
+    if (/\.(mp4|webm|m4v)$/.test(path)) return 'video';
+    return 'image'; // extension-less CDN image URL: assume image
+  }
+  return 'unsupported';
+}
+
+/**
+ * Validate overlay media. Returns { mediaUrl, mediaType } or throws an
+ * Error with .status/.code set by the caller-friendly shape below.
+ */
+function validateOverlayMedia(url) {
+  const v = String(url ?? '').trim();
+  if (!v) return { mediaUrl: '', mediaType: 'image' };
+  const kind = overlayMediaKind(v);
+  if (kind === 'unsupported' || !kind) {
+    const e = new Error('Logo overlay must be a PNG, JPG, WebP, SVG or GIF image, or a short MP4/WebM video (URL or upload)');
+    e.status = 400; throw e;
+  }
+  const data = /^data:[\w.+-]+\/[\w.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(v);
+  if (data) {
+    const bytes = Buffer.byteLength(data[1].replace(/\s/g, ''), 'base64');
+    const max = kind === 'video' ? OVERLAY_MAX_VIDEO_BYTES : OVERLAY_MAX_IMAGE_BYTES;
+    if (bytes > max) {
+      const e = new Error(`Logo overlay ${kind} is too large (${(bytes / 1048576).toFixed(1)}MB) — max ${max / 1048576}MB`);
+      e.status = 413; throw e;
+    }
+  } else if (v.length > 2048) {
+    const e = new Error('Logo overlay URL is too long (max 2048 characters)');
+    e.status = 400; throw e;
+  }
+  return { mediaUrl: v, mediaType: kind };
+}
+
+/** Merge + sanitise overlay settings (base = current channel settings). */
+function normalizeLogoOverlay(input, base = defaultLogoOverlay()) {
+  const src = (input && typeof input === 'object') ? input : {};
+  const out = { ...defaultLogoOverlay(), ...(base || {}) };
+  if (src.enabled !== undefined) out.enabled = !!src.enabled;
+  const media = src.mediaUrl !== undefined ? src.mediaUrl
+    : src.media_url !== undefined ? src.media_url : undefined;
+  if (media !== undefined && media !== null) {
+    const checked = validateOverlayMedia(media);
+    out.mediaUrl = checked.mediaUrl;
+    out.mediaType = checked.mediaType;
+  }
+  if (OVERLAY_POSITIONS.includes(src.position)) out.position = src.position;
+  if (OVERLAY_ANIMATIONS.includes(src.animation)) out.animation = src.animation;
+  out.sizePct = clampNum(src.sizePct ?? src.size_pct, 4, 40, out.sizePct);
+  out.opacity = clampNum(src.opacity, 0.1, 1, out.opacity);
+  out.marginPx = Math.round(clampNum(src.marginPx ?? src.margin_px, 0, 120, out.marginPx));
+  out.showSec = Math.round(clampNum(src.showSec ?? src.show_sec, 2, 120, out.showSec));
+  out.intervalSec = Math.round(clampNum(src.intervalSec ?? src.interval_sec, 10, 3600, out.intervalSec));
+  if (src.pill !== undefined) out.pill = !!src.pill;
+  const dur = src.durationSec ?? src.duration_sec;
+  if (dur !== undefined) {
+    out.durationSec = dur === null || dur === '' ? null
+      : clampNum(dur, 0, OVERLAY_MAX_VIDEO_SEC, null);
+    if (out.mediaType === 'video' && Number(dur) > OVERLAY_MAX_VIDEO_SEC) {
+      const e = new Error(`Logo video is ${Math.round(Number(dur))}s — keep it 5–10 seconds (max ${OVERLAY_MAX_VIDEO_SEC}s)`);
+      e.status = 400; throw e;
+    }
+  }
+  return out;
+}
+
+const logoOverlayOf = (channel) => {
+  let raw = channel?.logoOverlay ?? channel?.logo_overlay ?? null;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+  try { return normalizeLogoOverlay(raw || {}, defaultLogoOverlay()); }
+  catch { return defaultLogoOverlay(); }
+};
+
+/**
+ * Should the overlay show, and with what media?
+ * globalMode: 'on' (channel decides) | 'force-on' | 'force-off'.
+ */
+function resolveLogoOverlay(channel, globalMode = 'on') {
+  const settings = logoOverlayOf(channel);
+  const mediaUrl = settings.mediaUrl || channel?.logoUrl || channel?.logo_url || '';
+  const mediaType = settings.mediaUrl ? settings.mediaType : (overlayMediaKind(mediaUrl) || 'image');
+  let visible = !!settings.enabled;
+  if (globalMode === 'force-off') visible = false;
+  if (globalMode === 'force-on') visible = true;
+  if (!mediaUrl) visible = false;
+  return { ...settings, mediaUrl, mediaType, visible, globalMode };
+}
+
+/* ---------------- global user-side settings ---------------- */
+const LOGO_OVERLAY_MODES = ['on', 'force-on', 'force-off'];
+const ACCENTS = ['violet', 'cyan', 'amber', 'emerald', 'rose'];
+const QUALITIES = ['auto', '360', '480', '720', '1080'];
+const GUIDE_DENSITIES = ['comfortable', 'compact'];
+
+const defaultGlobalSettings = () => ({
+  site: {
+    name: 'SetupBox',
+    logoUrl: '',
+    supportEmail: '',
+    footerText: '',
+  },
+  features: {
+    // Mirrored into the existing feature flags (single enforcement path).
+    registrations: true, store: true, autoSync: true, voice: true,
+    catchup: true, push: true, guestMode: true, maintenance: false,
+    share: true,
+    logoOverlay: 'on', // on | force-on | force-off
+  },
+  defaults: {
+    themeMode: 'dark', accent: 'violet', captions: false,
+    quality: 'auto', dataSaver: false, notifications: true,
+    guideDensity: 'comfortable',
+  },
+  limits: {
+    maxChannelsPerUser: 0, // 0 = unlimited
+    maxShowsPerChannel: 0,
+    maxAutoSyncFollows: 0, // per user, across channels
+    uploadSizeKb: 500,
+  },
+  home: {
+    featuredRow: true, banners: true,
+    continueWatching: true, recommendations: true,
+  },
+  maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
+});
+
+const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
+const pickOr = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+const limitOr = (v, fallback) => {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(n, 100000);
+};
+
+function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
+  const src = (input && typeof input === 'object') ? input : {};
+  const b = { ...defaultGlobalSettings(), ...(base || {}) };
+  const site = { ...b.site, ...(src.site || {}) };
+  const features = { ...b.features, ...(src.features || {}) };
+  const defaults = { ...b.defaults, ...(src.defaults || {}) };
+  const limits = { ...b.limits, ...(src.limits || {}) };
+  const home = { ...b.home, ...(src.home || {}) };
+  return {
+    site: {
+      name: cleanStr(site.name, 60) || 'SetupBox',
+      logoUrl: cleanStr(site.logoUrl, 2048),
+      supportEmail: cleanStr(site.supportEmail, 120),
+      footerText: cleanStr(site.footerText, 300),
+    },
+    features: {
+      registrations: boolOr(features.registrations, true),
+      store: boolOr(features.store, true),
+      autoSync: boolOr(features.autoSync, true),
+      voice: boolOr(features.voice, true),
+      catchup: boolOr(features.catchup, true),
+      push: boolOr(features.push, true),
+      guestMode: boolOr(features.guestMode, true),
+      maintenance: boolOr(features.maintenance, false),
+      share: boolOr(features.share, true),
+      logoOverlay: pickOr(features.logoOverlay, LOGO_OVERLAY_MODES, 'on'),
+    },
+    defaults: {
+      themeMode: pickOr(defaults.themeMode, ['dark', 'light'], 'dark'),
+      accent: pickOr(defaults.accent, ACCENTS, 'violet'),
+      captions: boolOr(defaults.captions, false),
+      quality: pickOr(defaults.quality, QUALITIES, 'auto'),
+      dataSaver: boolOr(defaults.dataSaver, false),
+      notifications: boolOr(defaults.notifications, true),
+      guideDensity: pickOr(defaults.guideDensity, GUIDE_DENSITIES, 'comfortable'),
+    },
+    limits: {
+      maxChannelsPerUser: limitOr(limits.maxChannelsPerUser, 0),
+      maxShowsPerChannel: limitOr(limits.maxShowsPerChannel, 0),
+      maxAutoSyncFollows: limitOr(limits.maxAutoSyncFollows, 0),
+      uploadSizeKb: Math.min(5120, Math.max(50, limitOr(limits.uploadSizeKb, 500) || 500)),
+    },
+    home: {
+      featuredRow: boolOr(home.featuredRow, true),
+      banners: boolOr(home.banners, true),
+      continueWatching: boolOr(home.continueWatching, true),
+      recommendations: boolOr(home.recommendations, true),
+    },
+    maintenanceMessage: cleanStr(
+      src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,
+    ) || defaultGlobalSettings().maintenanceMessage,
+  };
+}
+
+/** Everything here is safe to show any visitor (no secrets/limits detail beyond UX). */
+const publicGlobalSettings = (settings) => normalizeGlobalSettings(settings);
+
+/** Flags view of the settings, for the existing flag enforcement path. */
+const flagsFromSettings = (settings) => {
+  const f = normalizeGlobalSettings(settings).features;
+  return {
+    registrations: f.registrations, store: f.store, autoSync: f.autoSync,
+    voice: f.voice, catchup: f.catchup, push: f.push,
+    guestMode: f.guestMode, maintenance: f.maintenance, share: f.share,
+  };
+};
+
+/**
+ * Precedence helper: admin force > user pref > admin default.
+ * forced: undefined/null = not forced.
+ */
+function resolvePreference({ forced, userValue, adminDefault }) {
+  if (forced !== undefined && forced !== null) return forced;
+  if (userValue !== undefined && userValue !== null) return userValue;
+  return adminDefault;
+}
+
+/** Limit check: returns an error message string, or null when allowed. */
+function limitError(kind, currentCount, limit) {
+  if (!limit || limit <= 0) return null; // 0 = unlimited
+  if (currentCount >= limit) {
+    const labels = {
+      channels: `channel limit reached (${limit} per user, set by the admin)`,
+      shows: `show limit reached (${limit} per channel, set by the admin)`,
+      follows: `auto-sync limit reached (${limit} followed channels per user, set by the admin)`,
+    };
+    return labels[kind] || `limit reached (${limit})`;
+  }
+  return null;
+}
+
+module.exports = {
+  OVERLAY_POSITIONS, OVERLAY_ANIMATIONS, OVERLAY_MAX_IMAGE_BYTES,
+  OVERLAY_MAX_VIDEO_BYTES, OVERLAY_MAX_VIDEO_SEC,
+  defaultLogoOverlay, overlayMediaKind, validateOverlayMedia,
+  normalizeLogoOverlay, logoOverlayOf, resolveLogoOverlay,
+  LOGO_OVERLAY_MODES, ACCENTS, QUALITIES, GUIDE_DENSITIES,
+  defaultGlobalSettings, normalizeGlobalSettings, publicGlobalSettings,
+  flagsFromSettings, resolvePreference, limitError,
+};
