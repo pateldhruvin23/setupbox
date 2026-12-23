@@ -3,6 +3,11 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSe
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
 import MobileTv from './MobileTv.jsx';
+import {
+  broadcastProgrammeOf, broadcastModeOf, broadcastStartSec,
+  expectedLivePosSec, liveOffsetSec, programmeDurationSec,
+  driftAction, serverSkewMs, MODE_LIVE,
+} from './livePlayback.js';
 import GuidePage from './Guide.jsx';
 import { VoiceAssistantPanel, VoiceAssistantFab } from './VoiceAssistant.jsx';
 import MiniPlayer from './MiniPlayer.jsx';
@@ -1102,6 +1107,8 @@ function TvScreen({ user }) {
   const currentSourceRef = useRef('');
   const fsTriedRef = useRef(false); // auto-fullscreen is attempted once, on first interaction
   const fsPendingRef = useRef(false);
+  const skewRef = useRef(0); // serverNow - clientNow (v8.0.2 live clock)
+  const serverNowMs = useCallback(() => Date.now() + skewRef.current, []);
   stateRef.current = state;
   soundRef.current = soundOn;
   /* Captions: OFF unless the owner opted in (account pref, owner field
@@ -1252,6 +1259,26 @@ function TvScreen({ user }) {
     if (state?.screensaver) setSaverCfg(normSaver(state.screensaver));
   }, [state?.screensaver]);
 
+  /* v8.0.2: keep the broadcast clock fresh. Every payload carries
+     serverNow; skew-correct so TV joins/drifts to the same live edge
+     as the phone regardless of this device's clock. */
+  useEffect(() => {
+    if (state?.serverNow) skewRef.current = serverSkewMs(state.serverNow);
+  }, [state?.serverNow]);
+
+  /* Boundary rollover + drift resync: refetch now-playing regularly
+     while playing so a programme change (or a stale stored show)
+     can never leave the TV on the wrong programme. The server
+     resolves the guide's ON NOW programme in every payload. */
+  useEffect(() => {
+    if (!playback?.playing) return undefined;
+    const t = setInterval(() => {
+      const tvId = tvIdRef.current;
+      if (tvId) api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
+    }, 15000);
+    return () => clearInterval(t);
+  }, [playback?.playing]);
+
   /* QR code for pairing: scan with phone -> /remote?pair=CODE */
   const pairingCode = state?.tv?.pairingCode;
   useEffect(() => {
@@ -1329,9 +1356,14 @@ function TvScreen({ user }) {
       };
       if (currentSourceRef.current !== url) {
         currentSourceRef.current = url;
-        const schedNow = st.schedule?.now;
-        const offset = entryShow(schedNow)?.id === cur.id && schedNow?.offsetSec > 5 ? schedNow.offsetSec : 0;
-        const seek = () => { if (offset) { try { video.currentTime = offset; } catch { /* ignore */ } } };
+        // Join at the broadcast position (recomputed at metadata time,
+        // not captured stale) — opening the TV never restarts a show.
+        const seek = () => {
+          const offset = broadcastStartSec({
+            payload: stateRef.current, showId: cur.id, serverNowMs: serverNowMs(),
+          });
+          if (offset) { try { video.currentTime = offset; } catch { /* ignore */ } }
+        };
         if (type === 'hls' && !video.canPlayType('application/vnd.apple.mpegurl')) {
           import('hls.js').then(({ default: Hls }) => {
             if (currentSourceRef.current !== url) return;
@@ -1368,6 +1400,21 @@ function TvScreen({ user }) {
           if (idx >= 0) hlsRef.current.currentLevel = idx;
         }
       }
+      // Drift / resume: while playing live, stay on the live edge.
+      if (pb?.playing && broadcastModeOf(st) === MODE_LIVE && video.readyState >= 1) {
+        const prog = broadcastProgrammeOf(st);
+        if (prog?.showId === cur.id) {
+          const action = driftAction({
+            mode: MODE_LIVE, playing: true,
+            actualPos: video.currentTime || 0,
+            expectedPos: expectedLivePosSec({
+              programme: prog, serverNowMs: serverNowMs(),
+              videoDurationSec: video.duration || cur.durationSec || 0,
+            }),
+          });
+          if (action.type === 'seek') { try { video.currentTime = action.to; } catch { /* ignore */ } }
+        }
+      }
       playPause();
       return;
     }
@@ -1377,20 +1424,38 @@ function TvScreen({ user }) {
     try {
       if (currentVideoRef.current !== cur.youtubeVideoId) {
         currentVideoRef.current = cur.youtubeVideoId;
-        const schedNow = st.schedule?.now;
-        const offset = entryShow(schedNow)?.id === cur.id && schedNow?.offsetSec > 5 ? schedNow.offsetSec : 0;
+        const offset = broadcastStartSec({
+          payload: st, showId: cur.id, serverNowMs: serverNowMs(),
+        });
         const arg = { videoId: cur.youtubeVideoId, startSeconds: offset, suggestedQuality: quality };
         if (pb?.playing) player.loadVideoById(arg);
         else player.cueVideoById(arg);
-      } else if (pb?.playing) player.playVideo();
-      else player.pauseVideo();
+      } else if (pb?.playing) {
+        // Resume / drift: jump back to the live edge first (like the
+        // phone), so pause or a slow start never leaves TV behind.
+        if (broadcastModeOf(st) === MODE_LIVE) {
+          const prog = broadcastProgrammeOf(st);
+          if (prog?.showId === cur.id) {
+            let actual = NaN; let dur = cur.durationSec || 0;
+            try { actual = player.getCurrentTime?.(); dur = player.getDuration?.() || dur; } catch { /* ignore */ }
+            const action = driftAction({
+              mode: MODE_LIVE, playing: true, actualPos: actual,
+              expectedPos: expectedLivePosSec({
+                programme: prog, serverNowMs: serverNowMs(), videoDurationSec: dur,
+              }),
+            });
+            if (action.type === 'seek') { try { player.seekTo(action.to, true); } catch { /* ignore */ } }
+          }
+        }
+        player.playVideo();
+      } else player.pauseVideo();
       player.setPlaybackQuality?.(quality);
       try { player.setPlaybackQualityRange?.(quality, quality); } catch { /* older embeds */ }
       player.setVolume(pb?.volume ?? 50);
       if (pb?.muted || !soundRef.current) player.mute(); else player.unMute();
       applyCaptionsSoon(player, captionsRef.current);
     } catch { /* player not ready yet; onReady reapplies */ }
-  }, [showToast]);
+  }, [showToast, serverNowMs]);
 
   /* Create the player once a YouTube show exists */
   useEffect(() => {
@@ -1405,11 +1470,18 @@ function TvScreen({ user }) {
           autoplay: 1, controls: 0, modestbranding: 1, rel: 0, disablekb: 1,
           fs: 0, iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, mute: 1,
           origin: window.location.origin,
+          // v8.0.2: join mid-programme. Without this the player was
+          // created at 0 and onReady marked it loaded, so the live
+          // offset was never applied — the TV restarted every show.
+          start: broadcastStartSec({
+            payload: stateRef.current, showId: show.id, serverNowMs: serverNowMs(),
+          }),
         },
         events: {
           onReady: (e) => {
             playerReadyRef.current = true;
-            currentVideoRef.current = show.youtubeVideoId;
+            // Force applyToPlayer to (re)load at the live offset.
+            currentVideoRef.current = '';
             applyCaptionsSoon(e.target, captionsRef.current);
             applyToPlayer();
           },
@@ -1418,6 +1490,12 @@ function TvScreen({ user }) {
             // Auto-next: ask the server for the next show; if that fails,
             // loop the current one like a broadcast channel.
             if (e.data === window.YT.PlayerState.ENDED && stateRef.current?.playback?.playing) {
+              if (broadcastModeOf(stateRef.current) === MODE_LIVE) {
+                // Broadcast rolls on per the guide — refetch ON NOW.
+                const tvId = tvIdRef.current;
+                if (tvId) api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
+                return;
+              }
               getSocket().emit('remote:command',
                 { tvId: tvIdRef.current, command: { type: 'nextShow' } },
                 (ack) => {
@@ -1551,6 +1629,11 @@ function TvScreen({ user }) {
   const sched = state?.schedule || {};
   const nowE = sched.now;
   const nextE = sched.next;
+  const liveProg = broadcastProgrammeOf(state);
+  const liveMode = broadcastModeOf(state);
+  const liveOffset = liveProg ? liveOffsetSec(liveProg, clock.getTime() + skewRef.current) : 0;
+  const liveDur = programmeDurationSec(liveProg);
+  const liveProgress = liveDur > 0 ? Math.min(1, liveOffset / liveDur) : 0;
   const accent = ACCENTS.includes(state?.ownerTheme?.accent) ? state.ownerTheme.accent : undefined;
 
   return (
@@ -1571,6 +1654,11 @@ function TvScreen({ user }) {
           onPlay={(e) => applyCaptionsToVideo(e.currentTarget, captionsRef.current)}
           onEnded={() => {
             if (!stateRef.current?.playback?.playing) return;
+            if (broadcastModeOf(stateRef.current) === MODE_LIVE) {
+              const tvId = tvIdRef.current;
+              if (tvId) api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
+              return;
+            }
             getSocket().emit('remote:command',
               { tvId: tvIdRef.current, command: { type: 'nextShow' } },
               (ack) => {
@@ -1720,6 +1808,15 @@ function TvScreen({ user }) {
               : show ? `${show.title}${mediaBadge(show) ? ` ${mediaBadge(show)}` : ''}` : 'Waiting for a channel…'}
             {nextE ? ` · Next: ${entryShow(nextE)?.title || ''} ${fmtTime(nextE.startsAt)}` : ''}
           </span>
+          {liveProg && (
+            <span className="tv-osd-live">
+              <span className={`tv-live-badge ${liveMode === MODE_LIVE ? '' : 'ondemand'}`}>
+                {liveMode === MODE_LIVE ? '● LIVE' : 'ON DEMAND'}
+              </span>
+              {liveProg.startsAt && liveProg.endsAt ? ` ${fmtTime(liveProg.startsAt)}–${fmtTime(liveProg.endsAt)}` : ''}
+              <span className="epg-progress tv-live-progress"><i style={{ width: `${Math.round(liveProgress * 100)}%` }} /></span>
+            </span>
+          )}
           <span className="tv-osd-quality">
             Requested {qualityLabel(playback?.quality)}
             {actualQuality || playback?.actual_quality
@@ -1801,6 +1898,14 @@ function Remote({ user, theme, onTheme }) {
 
   const isGuest = !user && !!guestToken;
   const pb = now?.playback;
+  const remoteClock = useClock();
+  const remoteProg = broadcastProgrammeOf(now);
+  const remoteMode = broadcastModeOf(now);
+  const remoteSkew = serverSkewMs(now?.serverNow, remoteClock.getTime());
+  const remoteOffset = remoteProg
+    ? liveOffsetSec(remoteProg, remoteClock.getTime() + remoteSkew) : 0;
+  const remoteDur = programmeDurationSec(remoteProg);
+  const fmtDur = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
   const nowShow = now?.shows?.find((s) => s.id === pb?.showId) || entryShow(now?.schedule?.now);
   const isOwner = !!user && !!now?.tv && now.tv.ownerId === user.id;
   const locked = !!now?.tv?.remoteLocked;
@@ -2044,6 +2149,19 @@ function Remote({ user, theme, onTheme }) {
               <span>{buffer ? 'Back deletes a digit'
                 : nowShow ? `${nowShow.title}${mediaBadge(nowShow) ? ` · ${mediaBadge(nowShow)}` : ''}`
                 : 'Pick a channel from the guide'}</span>
+              {remoteProg && (
+                <span className="remote-live">
+                  <span className={`tv-live-badge ${remoteMode === MODE_LIVE ? '' : 'ondemand'}`}>
+                    {remoteMode === MODE_LIVE ? '● LIVE' : 'ON DEMAND'}
+                  </span>
+                  {remoteProg.startsAt && remoteProg.endsAt
+                    ? ` ${fmtTime(remoteProg.startsAt)}–${fmtTime(remoteProg.endsAt)}` : ''}
+                  {remoteDur > 0 ? ` · ${fmtDur(remoteOffset)} / ${fmtDur(remoteDur)}` : ''}
+                  <span className="epg-progress tv-live-progress">
+                    <i style={{ width: `${remoteDur > 0 ? Math.round(Math.min(1, remoteOffset / remoteDur) * 100) : 0}%` }} />
+                  </span>
+                </span>
+              )}
               {lastActor && <span className="remote-last">Last: {lastActor.name} {lastActor.action}</span>}
             </div>
             <div className="remote-display-meta">

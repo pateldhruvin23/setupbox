@@ -21,6 +21,8 @@
  * No external AI key is needed; this is a smart scheduler, not an LLM.
  */
 
+const tz = require('./timezone');
+
 const CATEGORIES = [
   'General', 'News', 'Movies', 'Music', 'Kids', 'Sports', 'Comedy',
   'Drama', 'Documentary', 'Devotional', 'Education', 'Food', 'Travel',
@@ -148,14 +150,14 @@ function mulberry32(seed) {
   };
 }
 
-const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+// v8.0.2: broadcast-timezone calendar (not server-local). Guide, TV,
+// phone and remote must agree on "today", midnight and wall times.
+const { dayKey, startOfDay, addDays } = tz;
 
 function weekKey(d) {
   // ISO-ish week key (Monday-based) for weekly regeneration.
   const day = startOfDay(d);
-  const dow = (day.getDay() + 6) % 7; // Mon=0
+  const dow = (tz.weekdayOf(day) + 6) % 7; // Mon=0
   const monday = addDays(day, -dow);
   return `w:${dayKey(monday)}`;
 }
@@ -185,11 +187,11 @@ function isNewShow(show, dayStart) {
 }
 
 const daypartAt = (date) => {
-  const h = date.getHours();
+  const h = tz.hourOf(date);
   return DAYPARTS.find((p) => h >= p.from && h < p.to) || DAYPARTS[0];
 };
 const isPrime = (date) => {
-  const h = date.getHours();
+  const h = tz.hourOf(date);
   return h >= 18 && h < 23;
 };
 
@@ -235,16 +237,16 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
   for (const show of list) {
     const minutes = parseTime(show.scheduleTime || show.schedule_time);
     if (minutes !== null) {
-      fixed.push({ show, start: new Date(dayStart.getTime() + minutes * 60000), source: 'scheduled' });
+      fixed.push({ show, start: tz.wallTimeOnDay(dayStart, minutes), source: 'scheduled' });
     }
   }
   for (const pin of settings.pins) {
     const show = byId.get(pin.showId);
     if (!show) continue;
-    if (pin.days && !pin.days.includes(dayStart.getDay())) continue;
+    if (pin.days && !pin.days.includes(tz.weekdayOf(dayStart))) continue;
     const minutes = parseTime(pin.time);
     if (minutes === null) continue;
-    fixed.push({ show, start: new Date(dayStart.getTime() + minutes * 60000), source: 'pinned' });
+    fixed.push({ show, start: tz.wallTimeOnDay(dayStart, minutes), source: 'pinned' });
   }
   fixed.sort((a, b) => a.start - b.start || bySortOrder(a.show, b.show));
   // Drop fixed points that overlap an earlier fixed point.
@@ -259,7 +261,7 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
 
   const periodKey = settings.regenerate === 'weekly' ? weekKey(dayStart) : dayKey(dayStart);
   const seed = hashSeed([
-    channel?.id || 'channel', periodKey, dayStart.getDay(),
+    channel?.id || 'channel', periodKey, tz.weekdayOf(dayStart),
     settings.seedOffset, settings.shuffle ? 'shuffle' : 'order',
     list.map((s) => s.id).sort().join(','),
   ].join('|'));

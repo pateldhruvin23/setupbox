@@ -2310,3 +2310,13 @@ html[data-theme="light"] .prog-badge.pinned{color:#6d28d9}
 .admin-banner--notice{border-radius:10px;padding:9px 16px;font-size:.92rem}
 .maintenance-page{display:grid;place-items:center;min-height:60dvh}
 .maintenance-card{text-align:center;display:grid;gap:12px;justify-items:center;padding:40px 32px}
+
+/* v8.0.2 unified live clock: LIVE badge + progress on TV banner + remote */
+.tv-live-badge{display:inline-flex;align-items:center;gap:4px;background:#e11d48;color:#fff;
+  font-size:.68rem;font-weight:900;letter-spacing:.08em;padding:2px 8px;border-radius:999px;vertical-align:middle}
+.tv-live-badge.ondemand{background:rgba(46,230,200,.22);color:var(--accent-text)}
+.tv-osd-live{display:flex;align-items:center;gap:8px;color:#c4e2ea;font-size:.85rem;font-weight:700}
+.tv-live-progress{display:inline-block;width:130px;vertical-align:middle}
+.remote-live{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:4px;
+  color:var(--muted);font-size:.78rem;font-weight:700}
+.remote-live .tv-live-progress{width:90px}

@@ -108,3 +108,66 @@ export function startPositionSec({ mode, programme, showId, resumePos = 0, serve
   }
   return Math.max(0, Math.floor(resumePos || 0));
 }
+
+/* ------------------------------------------------------------------ */
+/* v8.0.2 — ONE live broadcast clock for TV, phone, mini and remote.  */
+/* The server nowPlaying payload carries `live` (mode + programme +   */
+/* offset) derived from the identical guide schedule the EPG serves,  */
+/* plus `serverNow` for clock-skew correction. Every screen joins     */
+/* through these helpers so they cannot diverge or restart from 0.    */
+/* ------------------------------------------------------------------ */
+
+/** Client->server clock skew (ms) from a payload's serverNow. */
+export function serverSkewMs(serverNowIso, clientNowMs = Date.now()) {
+  const t = serverNowIso ? new Date(serverNowIso).getTime() : NaN;
+  return Number.isFinite(t) ? t - clientNowMs : 0;
+}
+
+/**
+ * Normalised broadcast programme from a nowPlaying payload (TV /
+ * remote) — or from an EPG channel. Returns null when nothing is
+ * broadcasting. Shape matches liveProgrammeOf's programme.
+ */
+export function broadcastProgrammeOf(payload) {
+  if (!payload) return null;
+  const prog = payload.live?.programme;
+  if (prog?.startsAt) {
+    return {
+      id: prog.programmeId || null,
+      showId: prog.showId || null,
+      startsAt: prog.startsAt,
+      endsAt: prog.endsAt || null,
+      status: payload.live.mode === 'ondemand' ? 'ondemand' : 'live',
+      source: prog.source || payload.live.mode || 'live',
+    };
+  }
+  return liveProgrammeOf(payload.channel || payload);
+}
+
+export const broadcastModeOf = (payload) => (
+  payload?.live?.mode === 'ondemand' ? MODE_CATCHUP : MODE_LIVE
+);
+
+/**
+ * Where the TV (or any live screen) must start `showId`: the live
+ * broadcast offset when that show is on air, the on-demand elapsed
+ * offset for an explicit pick, else 0. Never a restart of a live
+ * programme just because the screen was (re)opened.
+ */
+export function broadcastStartSec({ payload, showId, serverNowMs }) {
+  const prog = broadcastProgrammeOf(payload);
+  if (!prog || !showId || prog.showId !== showId) return 0;
+  return liveOffsetSec(prog, serverNowMs);
+}
+
+/**
+ * Expected player position for drift correction. If the video itself
+ * is shorter than its guide slot, the broadcast position wraps inside
+ * the video instead of seeking past the end and looping glitches.
+ */
+export function expectedLivePosSec({ programme, serverNowMs, videoDurationSec = 0 }) {
+  const offset = liveOffsetSec(programme, serverNowMs);
+  const dur = Math.floor(Number(videoDurationSec) || 0);
+  if (dur > 0 && offset >= dur) return offset % dur;
+  return offset;
+}

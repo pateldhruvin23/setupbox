@@ -16,9 +16,9 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test test/email.test.js test/ytSync.test.js test/v6.test.js test/v61.test.js test/v62.test.js test/v7.test.js test/v71.test.js test/v8.test.js test/v801.test.js",
+    "test": "node --test test/email.test.js test/ytSync.test.js test/v6.test.js test/v61.test.js test/v62.test.js test/v7.test.js test/v71.test.js test/v8.test.js test/v801.test.js test/v802.test.js",
     "vapid": "node scripts/generate-vapid.js"
   },
   "type": "commonjs",
-  "version": "8.0.1"
+  "version": "8.0.2"
 }

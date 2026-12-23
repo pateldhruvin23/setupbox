@@ -12,6 +12,7 @@ const {
   settingsOf, programmesForRange, annotateProgramme, categoryOf,
   estimatedDuration, isNewShow, parseTime, startOfDay, addDays,
 } = require('./programming');
+const tz = require('./timezone');
 
 const bySortOrder = (a, b) =>
   (a.sortOrder || 0) - (b.sortOrder || 0)
@@ -50,9 +51,9 @@ function legacyDayProgrammes(channel, shows, date) {
 
   if (scheduled.length) {
     return scheduled.map(({ show, minutes }, i) => {
-      const start = new Date(dayStart.getTime() + minutes * 60000);
+      const start = tz.wallTimeOnDay(dayStart, minutes);
       const nextStart = i + 1 < scheduled.length
-        ? new Date(dayStart.getTime() + scheduled[i + 1].minutes * 60000)
+        ? tz.wallTimeOnDay(dayStart, scheduled[i + 1].minutes)
         : null;
       const { sec } = estimatedDuration(show);
       let end = new Date(start.getTime() + sec * 1000);
@@ -122,7 +123,7 @@ function scheduleSummary(channel, shows, now = new Date()) {
   const current = programmes.find((p) => p.status === 'live') || null;
   const upcoming = programmes.filter((p) => new Date(p.startsAt) > now).slice(0, 6);
   const entry = (p) => (p ? {
-    show: p.show, startsAt: p.startsAt, endsAt: p.endsAt,
+    show: p.show, showId: p.showId, startsAt: p.startsAt, endsAt: p.endsAt,
     programmeId: p.id, source: p.source, category: p.category,
     isNew: p.isNew, catchUpAvailable: p.catchUpAvailable, catchUpUntil: p.catchUpUntil,
   } : null);

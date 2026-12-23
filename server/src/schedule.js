@@ -17,25 +17,26 @@
  * Times are ISO strings. Empty shows -> nulls / [].
  */
 
+const tz = require('./timezone');
+
 const DEFAULT_DURATION_SEC = 1800;
 
-// v7: when a channel is passed and 24/7 auto programming is enabled,
-// the guide engine (guide.js) is authoritative. Required lazily to
-// keep the legacy pure functions dependency-free for old tests.
+// v8.0.2: ONE source of truth. When a channel is passed, the guide
+// engine (guide.js) is authoritative for EVERY mode (24/7 auto,
+// manually scheduled, rotation) — the same programmes the EPG shows
+// as ON NOW are what TV/phone/remote play, at the same offset.
+// (Before, only auto channels used the guide engine; scheduled and
+// rotation playback used this file's separate maths, with different
+// duration defaults and server-local midnight, so guide and playback
+// diverged.) Required lazily to avoid a require cycle.
 function autoSummary(channel, shows, now) {
   if (!channel) return null;
-  try {
-    const { settingsOf } = require('./programming');
-    if (!settingsOf(channel).enabled) return null;
-    const { scheduleSummary } = require('./guide');
-    return scheduleSummary(channel, shows, now);
-  } catch { return null; }
+  const { scheduleSummary } = require('./guide');
+  return scheduleSummary(channel, shows, now);
 }
 function autoOccurrences(channel, shows, now) {
   if (!channel) return null;
   try {
-    const { settingsOf } = require('./programming');
-    if (!settingsOf(channel).enabled) return null;
     const { guideProgrammes } = require('./guide');
     const from = new Date(now.getTime() - 24 * 3600 * 1000);
     const to = new Date(now.getTime() + 48 * 3600 * 1000);
@@ -80,8 +81,7 @@ function occurrences(shows, now) {
     // Yesterday .. +10 days max; stop once we have 10 future occurrences.
     for (let day = -1; day <= 10; day += 1) {
       for (const { show, minutes } of scheduled) {
-        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + day,
-          Math.floor(minutes / 60), minutes % 60, 0, 0);
+        const start = tz.wallTimeOnDay(tz.addDays(now, day), minutes);
         occ.push({ show, start });
       }
       if (occ.filter((o) => o.start > now).length >= 10) break;
@@ -91,7 +91,7 @@ function occurrences(shows, now) {
     const ordered = [...list].sort(bySortOrder);
     const durations = ordered.map((s) => durationOf(s) || DEFAULT_DURATION_SEC);
     const totalSec = durations.reduce((a, b) => a + b, 0);
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const midnight = tz.startOfDay(now);
     const elapsedSec = (now - midnight) / 1000;
     // Cycle index containing now (can be >0 when the loop is short).
     let cycle = Math.floor(elapsedSec / totalSec);
@@ -191,4 +191,36 @@ function reminderDue(reminder, shows, nowDate = new Date(), channel = null) {
   return { due, startsAt, shouldReset };
 }
 
-module.exports = { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime, DEFAULT_DURATION_SEC, occurrences };
+/**
+ * The single live-broadcast answer every screen uses: which programme
+ * is on `channel` at `now`, and how far into it the broadcast is.
+ * Guide ON NOW, TV join, mobile join, mini-player and remote
+ * now-playing all derive from this (via computeSchedule/guide).
+ */
+function liveBroadcast(channel, shows, nowDate = new Date()) {
+  const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const schedule = computeSchedule(shows, now, channel);
+  const cur = schedule.now || null;
+  return {
+    mode: schedule.mode,
+    serverNow: now.toISOString(),
+    timeZone: tz.TIME_ZONE,
+    programme: cur ? {
+      programmeId: cur.programmeId || null,
+      showId: cur.show?.id || cur.showId || null,
+      startsAt: cur.startsAt,
+      endsAt: cur.endsAt,
+      offsetSec: cur.offsetSec ?? Math.max(0, Math.floor((now - new Date(cur.startsAt)) / 1000)),
+      progress: cur.progress ?? 0,
+      source: cur.source || schedule.mode,
+    } : null,
+    next: schedule.next ? {
+      showId: schedule.next.show?.id || schedule.next.showId || null,
+      startsAt: schedule.next.startsAt,
+      endsAt: schedule.next.endsAt,
+    } : null,
+    schedule,
+  };
+}
+
+module.exports = { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime, DEFAULT_DURATION_SEC, occurrences, liveBroadcast };

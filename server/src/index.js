@@ -8,7 +8,8 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const { createStore, code } = require('./store');
-const { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime } = require('./schedule');
+const { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime, liveBroadcast } = require('./schedule');
+const tz = require('./timezone');
 const {
   CATEGORIES, CATCHUP_DAYS, normalizeCategory, normalizeProgramming,
   settingsOf: programmingSettingsOf, generateDayProgrammes, startOfDay, addDays,
@@ -690,14 +691,57 @@ async function emitPlayback(tvId) {
   return payload;
 }
 async function nowPlaying(tvId) {
-  const [tv, playback] = await Promise.all([store.getTv(tvId), store.getPlayback(tvId)]);
-  let channel = null, shows = [], schedule = null, ownerTheme = null;
+  const [tv, storedPlayback] = await Promise.all([store.getTv(tvId), store.getPlayback(tvId)]);
+  let playback = storedPlayback;
+  let channel = null, shows = [], schedule = null, ownerTheme = null, live = null;
+  const serverNow = new Date();
   let screensaver = { ...SCREENSAVER_DEFAULTS };
   if (playback?.channelId) {
     channel = await store.getChannel(playback.channelId);
     if (channel) channel = { ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '' };
-    shows = publicShows(await store.listShows(playback.channelId));
-    schedule = computeSchedule(shows, new Date(), channel);
+    const rawShows = await store.listShows(playback.channelId);
+    shows = publicShows(rawShows);
+    // v8.0.2 single source of truth: guide ON NOW == TV == phone ==
+    // remote. `live` is derived from the identical guide schedule
+    // the EPG serves; clients join at live.programme.offsetSec using
+    // serverNow for clock-skew correction, never from 0.
+    const broadcast = liveBroadcast(channel, rawShows, serverNow);
+    schedule = broadcast.schedule;
+    // Explicit on-demand (selectShow / next / restart / catch-up sent
+    // to TV) holds until the next programme boundary, then the TV
+    // rejoins the live broadcast like every other screen.
+    const overrideAt = playback.restartOverrideAt ? new Date(playback.restartOverrideAt) : null;
+    const boundaryPassed = !!(overrideAt && schedule.now
+      && new Date(schedule.now.startsAt) > overrideAt);
+    const overrideActive = !!(playback.restartOverrideShowId && overrideAt && !boundaryPassed);
+    if (overrideActive) {
+      const show = shows.find((x) => x.id === playback.restartOverrideShowId);
+      live = {
+        mode: 'ondemand', serverNow: serverNow.toISOString(), timeZone: tz.TIME_ZONE,
+        programme: show ? {
+          programmeId: null, showId: show.id,
+          startsAt: overrideAt.toISOString(), endsAt: null,
+          offsetSec: playback.playing
+            ? Math.max(0, Math.floor((serverNow - overrideAt) / 1000)) : 0,
+          progress: show.durationSec
+            ? Math.min(1, Math.max(0, (serverNow - overrideAt) / 1000 / show.durationSec)) : 0,
+          source: 'ondemand',
+        } : null,
+        next: broadcast.next,
+      };
+      playback = { ...playback, showId: playback.restartOverrideShowId };
+    } else {
+      live = {
+        mode: 'live', serverNow: serverNow.toISOString(), timeZone: tz.TIME_ZONE,
+        programme: broadcast.programme, next: broadcast.next,
+      };
+      // Effective show is whatever the guide says is on NOW, even if
+      // the stored row still names an earlier programme (TV reopened
+      // hours later, paused through a boundary, rotation channel).
+      if (broadcast.programme?.showId) {
+        playback = { ...playback, showId: broadcast.programme.showId };
+      }
+    }
   }
   if (tv?.ownerId) {
     const owner = await store.findUserById(tv.ownerId);
@@ -707,7 +751,7 @@ async function nowPlaying(tvId) {
   const lastActor = playback?.lastActorName
     ? { name: playback.lastActorName, action: playback.lastAction || '', at: playback.updatedAt || null }
     : null;
-  return { tv, playback, channel, shows, schedule, ownerTheme, lastActor, screensaver, screensaverSettings: screensaver };
+  return { tv, playback, channel, shows, schedule, live, serverNow: serverNow.toISOString(), timeZone: tz.TIME_ZONE, ownerTheme, lastActor, screensaver, screensaverSettings: screensaver };
 }
 
 /** Check a guest session row is still usable; throws with a clear message. */
@@ -780,9 +824,21 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     if (!channel) throw fail(404, 'Channel not found');
     if (current.channelId && current.channelId !== channelId) patch.previousChannelId = current.channelId;
     patch.channelId = channelId;
-    patch.showId = showId || computeSchedule(shows, new Date(), channel).now?.show?.id || shows[0]?.id || null;
     patch.playing = true;
-    patch.restartOverrideShowId = null; patch.restartOverrideAt = null;
+    if (showId) {
+      // Explicit show pick = on-demand from the start, held until the
+      // next programme boundary (same override as restartShow).
+      patch.showId = showId;
+      patch.seekTo = 0;
+      patch.restartAt = new Date().toISOString();
+      patch.restartOverrideShowId = showId;
+      patch.restartOverrideAt = patch.restartAt;
+    } else {
+      // Channel change joins the live broadcast at its offset.
+      patch.showId = liveBroadcast(channel, shows, new Date()).programme?.showId
+        || shows[0]?.id || null;
+      patch.restartOverrideShowId = null; patch.restartOverrideAt = null;
+    }
     return channel;
   };
   const stepShow = async (delta) => {
@@ -793,7 +849,10 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     const target = shows[(idx + delta + shows.length) % shows.length];
     patch.showId = target.id;
     patch.playing = true;
-    patch.restartOverrideShowId = null; patch.restartOverrideAt = null;
+    patch.seekTo = 0;
+    patch.restartAt = new Date().toISOString();
+    patch.restartOverrideShowId = target.id;
+    patch.restartOverrideAt = patch.restartAt;
     return target;
   };
 
@@ -860,9 +919,20 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     action = current.lastAction || '';
   } else if (cmd.type === 'showGuide') { patch.guideOn = true; action = 'opened guide'; }
   else if (cmd.type === 'hideGuide') { patch.guideOn = false; action = 'closed guide'; }
-  else if (cmd.type === 'play') { patch.playing = true; action = 'pressed play'; }
-  else if (cmd.type === 'pause') { patch.playing = false; action = 'paused'; }
-  else if (cmd.type === 'togglePlay') { patch.playing = !current.playing; action = patch.playing ? 'pressed play' : 'paused'; }
+  else if (['play', 'pause', 'togglePlay'].includes(cmd.type)) {
+    patch.playing = cmd.type === 'play' ? true
+      : cmd.type === 'pause' ? false : !current.playing;
+    action = patch.playing ? 'pressed play' : 'paused';
+    if (patch.playing && current.channelId && !current.restartOverrideShowId) {
+      // Resume = back to the live edge (TV + phone consistent), even
+      // if a programme boundary passed while paused.
+      const [channel, shows] = await Promise.all([
+        store.getChannel(current.channelId), store.listShows(current.channelId),
+      ]);
+      const prog = channel ? liveBroadcast(channel, shows, new Date()).programme : null;
+      if (prog?.showId) patch.showId = prog.showId;
+    }
+  }
   else if (cmd.type === 'mute') { patch.muted = true; action = 'muted'; }
   else if (cmd.type === 'unmute') { patch.muted = false; action = 'unmuted'; }
   else if (cmd.type === 'toggleMute') { patch.muted = !current.muted; action = patch.muted ? 'muted' : 'unmuted'; }
@@ -907,8 +977,8 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true },
-  version: '8.0.1', flags: adminV8.flags(),
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true },
+  version: '8.0.2', flags: adminV8.flags(),
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -1139,8 +1209,9 @@ function guideDayFromQuery(query = {}) {
   } else if (query.date) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(query.date));
     if (!m) throw fail(400, 'date must be YYYY-MM-DD');
-    const picked = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    offset = Math.round((picked - today) / 86400000);
+    const picked = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const [ty, tm, td] = tz.dayKey(today).split('-').map(Number);
+    offset = Math.round((picked - Date.UTC(ty, tm - 1, td)) / 86400000);
   }
   // Catch-up window: past 7 days, today, and tomorrow.
   if (offset < -CATCHUP_DAYS || offset > 1) {
@@ -1161,7 +1232,7 @@ async function guidePayload(userId, query = {}) {
       ...decorateChannel(channel, null, userId),
       shows,
       mode: channelMode(channel, rawShows),
-      schedule: computeSchedule(shows, now, channel),
+      schedule: computeSchedule(rawShows, now, channel),
       programmes,
     };
   }));
@@ -1192,15 +1263,16 @@ async function guidePayload(userId, query = {}) {
     const d = addDays(today, o);
     days.push({
       offset: o,
-      date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+      date: tz.dayKey(d),
       label: o === 0 ? 'Today' : o === 1 ? 'Tomorrow' : o === -1 ? 'Yesterday'
-        : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+        : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: tz.TIME_ZONE }),
       catchUp: o < 0,
     });
   }
   return {
     generatedAt: now.toISOString(),
     serverNow: now.toISOString(),
+    timeZone: tz.TIME_ZONE,
     dayOffset: offset,
     date: days.find((d) => d.offset === offset)?.date,
     days,
@@ -3008,9 +3080,8 @@ async function backgroundTick() {
           store.getChannel(playback.channelId), store.listShows(playback.channelId),
         ]);
         const schedule = computeSchedule(shows, new Date(), channel);
-        // Scheduled + 24/7 auto channels follow the programme clock;
-        // rotation channels are never force-switched.
-        if (schedule.mode !== 'scheduled' && schedule.mode !== 'auto') continue;
+        // v8.0.2: every mode follows the programme clock — rotation
+        // included — so playback never diverges from the guide.
         const nowShow = schedule.now?.show;
         // restartShow override: while the scheduled "now" programme is
         // still the one that was on when the user restarted, leave the
@@ -3026,7 +3097,7 @@ async function backgroundTick() {
           await store.setPlayback(tv.id, {
             showId: nowShow.id, playing: true, updatedBy: null, seekTo: null, restartAt: null,
             lastActorName: 'Schedule',
-            lastAction: schedule.mode === 'auto' ? 'Next programme started' : 'Scheduled show started',
+            lastAction: 'Next programme started',
           });
           await emitPlayback(tv.id);
         }
@@ -3077,8 +3148,9 @@ async function backgroundTick() {
 
 /* ---------- demo seed (in-memory mode only) ---------- */
 const hhmm = (offsetMinutes) => {
-  const d = new Date(Date.now() + offsetMinutes * 60 * 1000);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  // Broadcast-timezone wall time, matching how scheduleTime is read.
+  const p = tz.zonedParts(new Date(Date.now() + offsetMinutes * 60 * 1000));
+  return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 };
 async function seedDemo() {
   if (store.mode !== 'memory' || await store.findUserByEmail('demo@example.com')) return;

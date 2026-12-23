@@ -870,3 +870,16 @@ calls retry through a Render cold start/restart and show a friendly
 retry message instead of the browser's raw "Failed to fetch".
 Recommended Render env: CLIENT_ORIGIN=https://setupbox-eight.vercel.app
 Vercel env: VITE_API_URL=https://setupbox-2xzt.onrender.com
+
+### v8.0.2 — one live clock: guide == TV == phone
+Guide ON NOW, TV, mobile TV, mini-player and remote now-playing all
+derive the current programme + offset from the identical server
+schedule function (`liveBroadcast`), in one broadcast timezone
+(`APP_TIMEZONE`, default `Europe/London`, DST-safe — schedule times
+like 20:00 mean 20:00 London even though Render runs UTC). Opening
+or refreshing the TV joins mid-programme at the live offset (it no
+longer restarts the show), drift is corrected to the live edge,
+resume returns to LIVE, and rotation channels follow the guide too.
+Explicit show picks / restart / catch-up sent to the TV are
+on-demand until the next programme boundary. No manual SQL; optional
+Render env: `APP_TIMEZONE=Europe/London` (the default).
