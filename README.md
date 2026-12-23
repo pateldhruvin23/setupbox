@@ -27,6 +27,36 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v6.2 — direct YouTube @handle auto-sync
+
+No need to hunt through search tabs any more — type the @handle and go:
+
+- **In any channel:** Studio → pick the channel → **Auto-sync from
+  YouTube** → enter the YouTube **@handle** (also accepts a bare handle
+  without @, `youtube.com/@handle`, `/channel/UC...`, `/c/name`,
+  `/user/name` or a raw `UC...` id) → **Find channel** shows a preview
+  (avatar, name, @handle, subscriber/video counts when available) →
+  choose include-latest (0/5/10/25), position, skip Shorts/live/
+  premieres, max shows and notifications → **Start auto-sync**.
+- **While creating a channel:** the New Channel form has an optional
+  **Auto-sync from YouTube** block with the same @handle input and
+  preview, plus one-tap **Use YouTube channel name** / **Use YouTube
+  logo** quick-fill. Creating the channel starts the follow and imports
+  the chosen latest videos in one go. If the @handle cannot be found,
+  nothing is created and you are offered **Create channel without
+  auto-sync** instead — never a broken follow.
+- **Lookup:** with `YOUTUBE_API_KEY` set the server resolves handles via
+  the Data API (`channels?forHandle=`, 1 quota unit, cached 10 min).
+  Without a key it best-effort reads the public channel page / RSS
+  feed — YouTube sometimes blocks those lookups from server IPs, in
+  which case you get a clear error; set `YOUTUBE_API_KEY` on Render for
+  reliable @handle lookup, or paste the `UC...` channel id. Lookups are
+  rate-limited; duplicate follows are rejected with a friendly message;
+  only channel owners/editors with a verified email can start auto-sync.
+- The search route (Add from YouTube → Channels tab → Auto-sync) still
+  works exactly as before. Timing is unchanged: checks about every
+  15 minutes, so new uploads appear within ~15 minutes.
+
 ## v6.1 — white professional admin + employees with permission toggles
 
 - **Admin is now white-only and looks completely different from the app:**

@@ -2865,7 +2865,7 @@ const fmtWhen = (iso) => {
 const followStatusLabel = (f) => (f.status === 'paused' ? 'Paused'
   : f.status === 'error' ? 'Check failed — will retry' : 'Auto-syncing');
 
-function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCancel }) {
+function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCancel, fixedTarget = false }) {
   const [form, setForm] = useState({
     position: 'end', includeLatest: 5, skipShorts: true, skipLive: true,
     skipPremieres: false, maxShows: '', notifications: true,
@@ -2913,6 +2913,12 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
           : <span className="yt-avatar yt-avatar-fallback">{(ytChannel.title || '?').slice(0, 1)}</span>}
         <div>
           <h3>Auto-sync new uploads</h3>
+          <p className="muted small auto-sync-preview-meta">
+            {[ytChannel.handle || ytChannel.customUrl,
+              ytChannel.subscriberCount != null ? `${fmtCount(ytChannel.subscriberCount)} subscribers` : null,
+              ytChannel.videoCount != null ? `${fmtCount(ytChannel.videoCount)} videos` : null,
+            ].filter(Boolean).join(' · ')}
+          </p>
           <p className="muted small">
             Every new video on <strong>{ytChannel.title}</strong> is added to your
             channel automatically. SetupBox checks about every 15 minutes, so a
@@ -2922,7 +2928,7 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
       </div>
       <GatedNotice error={error} />
       <div className="form-grid">
-        <label>Add to channel
+        {!fixedTarget && (<label>Add to channel
           <select aria-label="Auto-sync target channel" value={target?.id || ''}
             disabled={!editable.length} onChange={(e) => setTargetId(e.target.value)}>
             {editable.length === 0 && <option value="">No editable channel</option>}
@@ -2932,7 +2938,7 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
               </option>
             ))}
           </select>
-        </label>
+        </label>)}
         <label>New uploads go
           <select aria-label="Auto-sync position" value={form.position}
             onChange={(e) => set({ position: e.target.value })}>
@@ -2974,6 +2980,190 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
   );
 }
 
+
+const emptyAutoSync = () => ({
+  input: '', preview: null, position: 'end', includeLatest: 5,
+  skipShorts: true, skipLive: true, skipPremieres: false,
+  maxShows: '', notifications: true,
+});
+const autoSyncPayload = (v) => {
+  if (!v || !String(v.input || '').trim()) return null;
+  return {
+    input: String(v.input).trim(),
+    position: v.position, includeLatest: Number(v.includeLatest),
+    skipShorts: !!v.skipShorts, skipLive: !!v.skipLive,
+    skipPremieres: !!v.skipPremieres,
+    maxShows: v.maxShows === '' ? null : Number(v.maxShows),
+    notifications: !!v.notifications,
+  };
+};
+
+/** Resolve a typed @handle / link / UC id to a channel preview. */
+function useYtResolve() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const resolve = async (input) => {
+    const q = String(input || '').trim();
+    if (!q) { setError(new Error('Enter a YouTube @handle, channel link or UC… channel id first.')); return null; }
+    setBusy(true); setError(null);
+    try {
+      const d = await api(`/api/youtube/resolve-channel?input=${encodeURIComponent(q)}`);
+      const channel = d.channel || d;
+      if (!ytChannelId(channel)) throw new Error('Could not find that channel — check the @handle or link.');
+      return channel;
+    } catch (e) { setError(asErr(e)); return null; } finally { setBusy(false); }
+  };
+  return { busy, error, setError, resolve };
+}
+
+function YtChannelPreview({ channel }) {
+  if (!channel) return null;
+  const meta = [channel.handle || channel.customUrl,
+    channel.subscriberCount != null ? `${fmtCount(channel.subscriberCount)} subscribers` : null,
+    channel.videoCount != null ? `${fmtCount(channel.videoCount)} videos` : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <div className="yt-channel-head auto-sync-preview" role="status">
+      {channel.thumbnail
+        ? <img className="yt-avatar" src={channel.thumbnail} alt="" />
+        : <span className="yt-avatar yt-avatar-fallback">{(channel.title || '?').slice(0, 1)}</span>}
+      <div>
+        <strong>{channel.title}</strong>
+        {meta && <p className="muted small">{meta}</p>}
+        <p className="muted small">New uploads from this channel will be added automatically.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Direct @handle entry inside a channel's Auto-sync section: type the
+    handle, preview, choose options, start — no search tabs needed. */
+function DirectAutoSyncAdd({ channel, onChanged }) {
+  const [input, setInput] = useState('');
+  const [preview, setPreview] = useState(null);
+  const { busy, error, setError, resolve } = useYtResolve();
+  const find = async () => {
+    const found = await resolve(input);
+    if (found) setPreview(found);
+  };
+  return (
+    <div className="direct-auto-sync">
+      <label>YouTube channel @handle, URL or channel ID
+        <span className="direct-auto-sync-row">
+          <input placeholder="@MrBeast or youtube.com/@MrBeast" value={input}
+            autoCapitalize="none" autoCorrect="off" spellCheck="false"
+            onChange={(e) => { setInput(e.target.value); setPreview(null); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } }} />
+          <button type="button" className="btn btn-glass" disabled={busy || !input.trim()} onClick={find}>
+            {busy ? 'Finding…' : 'Find channel'}
+          </button>
+        </span>
+      </label>
+      <GatedNotice error={error} />
+      {preview && (
+        <AutoSyncForm ytChannel={preview} editable={[channel]} target={channel}
+          setTargetId={() => {}} fixedTarget
+          onCancel={() => { setPreview(null); setError(null); }}
+          onDone={(d, tgt) => {
+            setInput(''); setPreview(null);
+            onChanged?.(`Auto-sync on: new uploads from “${preview.title}” will be added to “${tgt.name}” automatically (checked about every ${d.syncMinutes || 15} minutes)${d.addedCount ? ` · ${d.addedCount} existing video${d.addedCount === 1 ? '' : 's'} added now` : ''}.`);
+          }} />
+      )}
+    </div>
+  );
+}
+
+/** Optional auto-sync block inside the Create Channel form. */
+function CreateChannelAutoSync({ value, setValue, channelForm, setChannelForm }) {
+  const { busy, error, setError, resolve } = useYtResolve();
+  const set = (patch) => setValue((v) => ({ ...v, ...patch }));
+  const toggle = (key, label, hint) => (
+    <label className="toggle-row">
+      <input type="checkbox" checked={!!value[key]}
+        onChange={(e) => set({ [key]: e.target.checked })} />
+      <span>{label}<small>{hint}</small></span>
+    </label>
+  );
+  const find = async () => {
+    const found = await resolve(value.input);
+    if (found) set({ preview: found });
+  };
+  return (
+    <fieldset className="create-auto-sync">
+      <legend>Auto-sync from YouTube <span className="muted small">(optional)</span></legend>
+      <p className="muted small">
+        Add a YouTube channel by its @handle and its new uploads will be
+        added to this channel automatically (checked about every 15 minutes).
+      </p>
+      <label>YouTube channel @handle, URL or channel ID
+        <span className="direct-auto-sync-row">
+          <input placeholder="@MrBeast or youtube.com/@MrBeast" value={value.input}
+            autoCapitalize="none" autoCorrect="off" spellCheck="false"
+            onChange={(e) => set({ input: e.target.value, preview: null })}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } }} />
+          <button type="button" className="btn btn-glass" disabled={busy || !value.input.trim()} onClick={find}>
+            {busy ? 'Finding…' : 'Find channel'}
+          </button>
+        </span>
+      </label>
+      <GatedNotice error={error} />
+      {value.preview && (
+        <>
+          <YtChannelPreview channel={value.preview} />
+          <div className="row auto-sync-quickfill">
+            <button type="button" className="btn btn-glass btn-sm"
+              onClick={() => setChannelForm({ ...channelForm, name: value.preview.title || channelForm.name })}>
+              Use YouTube channel name
+            </button>
+            {value.preview.thumbnail && (
+              <button type="button" className="btn btn-glass btn-sm"
+                onClick={() => setChannelForm({ ...channelForm, logoUrl: value.preview.thumbnail })}>
+                Use YouTube logo
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm"
+              onClick={() => { set({ input: '', preview: null }); setError(null); }}>
+              Clear
+            </button>
+          </div>
+          <div className="form-grid">
+            <label>New uploads go
+              <select aria-label="Auto-sync position" value={value.position}
+                onChange={(e) => set({ position: e.target.value })}>
+                <option value="end">At the end of the channel</option>
+                <option value="beginning">At the beginning (newest first)</option>
+              </select>
+            </label>
+            <label>Also add existing videos now
+              <select aria-label="Include latest existing videos" value={value.includeLatest}
+                onChange={(e) => set({ includeLatest: e.target.value })}>
+                <option value="0">None — only future uploads</option>
+                <option value="5">Latest 5</option>
+                <option value="10">Latest 10</option>
+                <option value="25">Latest 25</option>
+              </select>
+            </label>
+            <label>Keep at most
+              <select aria-label="Maximum shows to keep" value={value.maxShows}
+                onChange={(e) => set({ maxShows: e.target.value })}>
+                <option value="">No limit</option>
+                <option value="50">50 shows (oldest auto-added removed)</option>
+                <option value="100">100 shows (oldest auto-added removed)</option>
+              </select>
+            </label>
+          </div>
+          <div className="auto-sync-toggles">
+            {toggle('skipShorts', 'Skip Shorts', 'Videos up to 60 seconds (or tagged #shorts) are not added.')}
+            {toggle('skipLive', 'Skip live streams', 'Added later as a normal video once the stream ends.')}
+            {toggle('skipPremieres', 'Skip premieres', 'Premiere videos are not added at all.')}
+            {toggle('notifications', 'Notify me', 'Toast on TV/phone when a new upload is added.')}
+          </div>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 function ChannelAutoSync({ channel, onChanged }) {
   const [follows, setFollows] = useState(null);
   const [syncMinutes, setSyncMinutes] = useState(15);
@@ -3009,13 +3199,18 @@ function ChannelAutoSync({ channel, onChanged }) {
       <h3>Auto-sync from YouTube {follows?.length > 0 && <span className="count-pill">{follows.length}</span>}</h3>
       <p className="muted small">
         Followed YouTube channels add their new uploads here automatically —
-        checked about every {syncMinutes} minutes. Add one from
-        “Add from YouTube” below (Channels tab → Auto-sync).
+        checked about every {syncMinutes} minutes. Just enter the channel's
+        @handle below — or find it via “Add from YouTube” (Channels tab → Auto-sync).
       </p>
+      <DirectAutoSyncAdd channel={channel} onChanged={async (msg) => {
+        await load().catch(() => {});
+        if (msg) setNotice(msg);
+        onChanged?.();
+      }} />
       <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
       {follows === null && <SkeletonRows count={1} />}
-      {follows?.length === 0 && <p className="muted small">No YouTube channel is auto-syncing into this channel yet.</p>}
+      {follows?.length === 0 && <p className="muted small">No YouTube channel is auto-syncing into this channel yet — enter an @handle above to start.</p>}
       <div className="show-list stagger">
         {(follows || []).map((f) => (
           <div key={f.id} className="show-row auto-sync-row">
@@ -3560,6 +3755,8 @@ function Studio({ user }) {
   const [channels, setChannels] = useState([]);
   const [selected, setSelected] = useState(null);
   const [channelForm, setChannelForm] = useState(emptyChannelForm());
+  const [newSync, setNewSync] = useState(emptyAutoSync());
+  const [offerCreateWithoutSync, setOfferCreateWithoutSync] = useState(false);
   const [editForm, setEditForm] = useState(emptyChannelForm());
   const [showForm, setShowForm] = useState({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '' });
   const [editingShow, setEditingShow] = useState(null);
@@ -3731,13 +3928,46 @@ function Studio({ user }) {
           )}
 
           <form className="form inset" onSubmit={act(async () => {
-            const d = await api('/api/channels', { method: 'POST', body: channelPayload(channelForm) });
-            setChannelForm(emptyChannelForm()); await loadChannels(); await loadChannel(d.channel.id);
-            setNotice(`Channel "${d.channel.name}" created. Add shows on the right.`);
+            const sync = autoSyncPayload(newSync);
+            setOfferCreateWithoutSync(false);
+            let d;
+            try {
+              d = await api('/api/channels', {
+                method: 'POST',
+                body: { ...channelPayload(channelForm), ...(sync ? { autoSync: sync } : {}) },
+              });
+            } catch (err) {
+              // Bad @handle: nothing was created. Offer creating the
+              // channel on its own instead of a broken follow.
+              if (sync && String(err.code || '').startsWith('yt_')) setOfferCreateWithoutSync(true);
+              throw err;
+            }
+            setChannelForm(emptyChannelForm()); setNewSync(emptyAutoSync());
+            await loadChannels(); await loadChannel(d.channel.id);
+            setNotice(d.follow
+              ? `Channel "${d.channel.name}" created with auto-sync on${d.addedCount ? ` · ${d.addedCount} existing video${d.addedCount === 1 ? '' : 's'} added` : ''}. New uploads will be added automatically.`
+              : `Channel "${d.channel.name}" created. Add shows on the right.`);
+            if (d.warning) setError(new Error(d.warning));
           })}>
             <h3>New channel</h3>
             <ChannelFields form={channelForm} setForm={setChannelForm} setError={setError} idPrefix="new" />
-            <button className="btn btn-primary full">Create channel</button>
+            <CreateChannelAutoSync value={newSync} setValue={setNewSync}
+              channelForm={channelForm} setChannelForm={setChannelForm} />
+            <button className="btn btn-primary full">
+              {autoSyncPayload(newSync) ? 'Create channel + start auto-sync' : 'Create channel'}
+            </button>
+            {offerCreateWithoutSync && (
+              <button type="button" className="btn btn-glass full" onClick={act(async () => {
+                const d = await api('/api/channels',
+                  { method: 'POST', body: channelPayload(channelForm) });
+                setChannelForm(emptyChannelForm()); setNewSync(emptyAutoSync());
+                setOfferCreateWithoutSync(false);
+                await loadChannels(); await loadChannel(d.channel.id);
+                setNotice(`Channel "${d.channel.name}" created without auto-sync. You can add an @handle later in its Auto-sync section.`);
+              })}>
+                Create channel without auto-sync
+              </button>
+            )}
           </form>
 
           <PlaylistImport selected={selected} onImported={async (d) => {

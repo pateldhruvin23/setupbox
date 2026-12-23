@@ -34,7 +34,7 @@ function parseIsoDuration(value) {
 /**
  * Parse a YouTube channel reference into { kind, value } or null:
  *  - youtube.com/channel/UC...  or bare UC...        -> { kind:'id', value:'UC...' }
- *  - youtube.com/@handle        or bare @handle      -> { kind:'handle', value:'@handle' }
+ *  - youtube.com/@handle, bare @handle, or bare handle -> { kind:'handle', value:'@handle' }
  *  - youtube.com/user/name                           -> { kind:'username', value:'name' }
  *  - youtube.com/c/name                              -> { kind:'custom', value:'name' }
  * Handles/names may contain letters, digits, '.', '_' and '-'.
@@ -45,8 +45,11 @@ function parseChannelInput(input = '') {
   // Bare forms.
   if (/^UC[\w-]{22}$/.test(s)) return { kind: 'id', value: s };
   if (/^@[\w.-]{3,30}$/.test(s)) return { kind: 'handle', value: s };
-  // Strip scheme + host (www./m. youtube.com, youtube-nocookie.com).
-  s = s.replace(/^https?:\/\//i, '').replace(/^(www\.|m\.)?youtube(-nocookie)?\.com/i, '');
+  // Bare handle without the @ (e.g. "MrBeast"). Must start with a
+  // letter/digit so stray punctuation is rejected as invalid input.
+  if (/^[A-Za-z0-9][\w.-]{2,29}$/.test(s)) return { kind: 'handle', value: `@${s}` };
+  // Strip scheme + host (www./m./music. youtube.com, youtube-nocookie.com).
+  s = s.replace(/^https?:\/\//i, '').replace(/^(www\.|m\.|music\.)?youtube(-nocookie)?\.com/i, '');
   if (!s.startsWith('/')) return null;
   const path = s.split(/[?#]/)[0].replace(/\/+$/, '');
   let m; // optional sub-paths like /@handle/videos, /channel/UC.../about

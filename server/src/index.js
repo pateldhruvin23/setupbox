@@ -18,6 +18,7 @@ const { emailProvider, emailConfigured, sendLinkEmail: sendProviderLinkEmail } =
 const {
   normalizeFollowSettings, fetchLatestUploads, createSyncEngine, syncIntervalMinutes,
 } = require('./ytSync');
+const { resolveYoutubeChannel } = require('./ytResolve');
 const { createPushSender, normalizeNotificationPrefs } = require('./push');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -206,6 +207,8 @@ function rateLimit({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
   };
 }
 const authRateLimit = rateLimit();
+// @handle lookups hit YouTube; keep them polite (30 per 15 min per user/IP).
+const ytResolveRateLimit = rateLimit({ max: 30 });
 
 /* ---------- email (verification / password reset) ---------- */
 // Brevo HTTPS API first (Render free blocks outbound SMTP ports), SMTP
@@ -1204,11 +1207,51 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
   const fields = validateChannelFields(req.body);
   if (fields.isPublic) requireVerified(req);
   await assertChannelNumberFree(req.user.id, fields.channelNumber, null);
+  // Optional auto-sync straight from creation: { autoSync: { input:
+  // '@handle' | url | UC id, includeLatest, position, skipShorts, ... } }
+  // (also accepts youtubeHandle / youtube_handle at the top level).
+  // The @handle is resolved BEFORE creating anything, so a bad handle
+  // fails cleanly with no half-made channel/follow left behind.
+  const autoSyncBody = (req.body?.autoSync && typeof req.body.autoSync === 'object')
+    ? req.body.autoSync
+    : (req.body?.youtubeHandle || req.body?.youtube_handle || req.body?.youtubeInput
+      ? { input: req.body.youtubeHandle || req.body.youtube_handle || req.body.youtubeInput }
+      : null);
+  let resolvedYt = null;
+  let autoSyncSettings = null;
+  if (autoSyncBody && String(autoSyncBody.input || autoSyncBody.handle || '').trim()) {
+    requireVerified(req); // same gate as adding a follow later
+    autoSyncSettings = normalizeFollowSettings(autoSyncBody);
+    resolvedYt = await resolveYoutubeChannel(
+      autoSyncBody.input || autoSyncBody.handle,
+    );
+  }
   const channel = await store.createChannel({
     ownerId: req.user.id, name: req.body.name, description: req.body.description || '',
     channelNumber: fields.channelNumber, logoUrl: fields.logoUrl || '', isPublic: !!fields.isPublic,
   });
-  res.status(201).json({ channel: decorateChannel(channel, { role: 'owner', source: 'owner' }, req.user.id) });
+  let followResult = null;
+  if (resolvedYt) {
+    try {
+      followResult = await startAutoSyncFollow(req, channel, resolvedYt, autoSyncSettings);
+    } catch (e) {
+      // Roll back: never leave a channel whose promised sync failed.
+      await store.deleteChannel(channel.id).catch(() => {});
+      throw e;
+    }
+  }
+  res.status(201).json({
+    channel: decorateChannel(channel, { role: 'owner', source: 'owner' }, req.user.id),
+    ...(followResult ? {
+      follow: publicFollow(followResult.follow),
+      added: publicShows(followResult.added),
+      addedCount: followResult.added.length,
+      syncMinutes: syncIntervalMinutes(),
+      ...(followResult.error
+        ? { warning: `Auto-sync is on, but the first check failed: ${followResult.error}. It will retry automatically.` }
+        : {}),
+    } : {}),
+  });
 }));
 
 app.post('/api/channels/join', auth, wrap(async (req, res) => {
@@ -1521,45 +1564,69 @@ async function getFollowOr404(channelId, followId) {
   return follow;
 }
 
+/**
+ * Create a follow for an already-resolved YouTube channel and run the
+ * initial import + baseline. Shared by "add auto-sync to an existing
+ * channel" and "create channel with auto-sync". Throws 409 on duplicate.
+ */
+async function startAutoSyncFollow(req, channel, resolvedYt, settings) {
+  const youtubeChannelId = resolvedYt.youtube_channel_id || resolvedYt.channelId;
+  const existing = await store.listYoutubeFollowsForChannel(channel.id);
+  const duplicate = existing.find((f) => f.youtubeChannelId === youtubeChannelId);
+  if (duplicate) {
+    const e = fail(409, `“${duplicate.youtubeTitle || resolvedYt.title || 'That YouTube channel'}” is already auto-syncing into this channel`);
+    e.follow = publicFollow(duplicate);
+    throw e;
+  }
+  const follow = await store.createYoutubeFollow({
+    channelId: channel.id, ownerId: req.user.id, youtubeChannelId,
+    youtubeTitle: String(resolvedYt.title || '').slice(0, 200),
+    youtubeThumbnail: validateImageField(resolvedYt.thumbnail || '', 'Thumbnail'),
+    ...settings,
+  });
+  const result = await ytSync.syncFollow(follow, { includeLatest: settings.includeLatest });
+  await emitFollowUpdated(result.follow);
+  return result;
+}
+
 app.get('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const follows = await store.listYoutubeFollowsForChannel(req.params.id);
   res.json({ follows: follows.map(publicFollow), syncMinutes: syncIntervalMinutes() });
 }));
 
-app.post('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
+app.post('/api/channels/:id/youtube-follows', auth, ytResolveRateLimit, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   requireVerified(req); // same gate as sharing/publishing
   const channel = await store.getChannel(req.params.id);
   if (!channel) throw fail(404, 'Channel not found');
-  const youtubeChannelId = String(
-    req.body?.youtube_channel_id || req.body?.youtubeChannelId || req.body?.channelId || '',
-  ).trim();
-  if (!/^UC[\w-]{22}$/.test(youtubeChannelId)) {
-    throw fail(400, 'youtube_channel_id must be a YouTube channel id (UC...) — pick the channel from Studio search');
-  }
   const settings = normalizeFollowSettings(req.body || {});
-  const existing = await store.listYoutubeFollowsForChannel(req.params.id);
-  const duplicate = existing.find((f) => f.youtubeChannelId === youtubeChannelId);
-  if (duplicate) {
-    const e = fail(409, `“${duplicate.youtubeTitle || 'That YouTube channel'}” is already auto-syncing into this channel`);
-    e.follow = publicFollow(duplicate);
-    throw e;
+  // Two ways in: a UC id picked from Studio search (legacy fields), or
+  // a directly typed @handle / channel link / UC id in `input`, which
+  // the server resolves here so the user never needs the search tabs.
+  const directInput = String(
+    req.body?.input || req.body?.handle || req.body?.youtube_handle
+    || req.body?.youtubeHandle || req.body?.url || '',
+  ).trim();
+  let resolvedYt;
+  if (directInput) {
+    resolvedYt = await resolveYoutubeChannel(directInput);
+  } else {
+    const youtubeChannelId = String(
+      req.body?.youtube_channel_id || req.body?.youtubeChannelId || req.body?.channelId || '',
+    ).trim();
+    if (!/^UC[\w-]{22}$/.test(youtubeChannelId)) {
+      throw fail(400, 'Enter a YouTube @handle (e.g. @MrBeast), a channel link, or pick the channel from Studio search');
+    }
+    resolvedYt = {
+      youtube_channel_id: youtubeChannelId,
+      title: String(req.body?.youtube_title || req.body?.youtubeTitle || req.body?.title || '').slice(0, 200),
+      thumbnail: req.body?.youtube_thumbnail || req.body?.youtubeThumbnail || req.body?.thumbnail || '',
+    };
   }
-  let follow = await store.createYoutubeFollow({
-    channelId: req.params.id, ownerId: req.user.id, youtubeChannelId,
-    youtubeTitle: String(req.body?.youtube_title || req.body?.youtubeTitle || req.body?.title || '').slice(0, 200),
-    youtubeThumbnail: validateImageField(
-      req.body?.youtube_thumbnail || req.body?.youtubeThumbnail || req.body?.thumbnail || '', 'Thumbnail'),
-    ...settings,
-  });
-  // Initial import + baseline: add the latest N (per settings), remember
-  // everything else fetched as seen so old videos never flood in later.
-  const result = await ytSync.syncFollow(follow, { includeLatest: settings.includeLatest });
-  follow = result.follow;
-  await emitFollowUpdated(follow);
+  const result = await startAutoSyncFollow(req, channel, resolvedYt, settings);
   res.status(201).json({
-    follow: publicFollow(follow),
+    follow: publicFollow(result.follow),
     added: publicShows(result.added), addedCount: result.added.length,
     syncMinutes: syncIntervalMinutes(),
     ...(result.error ? { warning: `Follow saved, but the first check failed: ${result.error}. It will retry automatically.` } : {}),
@@ -1973,42 +2040,12 @@ app.get('/api/youtube/channel/:channelId/videos', auth, wrap(async (req, res) =>
   res.json(data);
 }));
 
-// Resolve a pasted channel URL / @handle / UC id to a channel object.
-app.get('/api/youtube/resolve-channel', auth, wrap(async (req, res) => {
-  requireYoutubeKey('YouTube channel lookup');
-  const parsed = parseChannelInput(req.query.input || '');
-  if (!parsed) {
-    throw fail(400, 'Paste a YouTube channel URL (youtube.com/channel/UC..., youtube.com/@handle) or a bare @handle / UC id');
-  }
-  const channel = await ytCached(`resolve:${parsed.kind}:${parsed.value.toLowerCase()}`, async () => {
-    const lookup = async (param) => {
-      const data = await ytApi(`channels?part=snippet,statistics,contentDetails&${param}`);
-      return (data.items || [])[0] || null;
-    };
-    let item = null;
-    if (parsed.kind === 'id') item = await lookup(`id=${encodeURIComponent(parsed.value)}`);
-    else if (parsed.kind === 'handle') item = await lookup(`forHandle=${encodeURIComponent(parsed.value)}`);
-    else if (parsed.kind === 'username') item = await lookup(`forUsername=${encodeURIComponent(parsed.value)}`);
-    else {
-      // /c/name legacy custom URL: often the handle, else match customUrl
-      // among channel search results for the name.
-      item = await lookup(`forHandle=${encodeURIComponent(`@${parsed.value}`)}`);
-      if (!item) {
-        const search = await ytApi(
-          `search?part=snippet&type=channel&maxResults=10&q=${encodeURIComponent(parsed.value)}`,
-        );
-        const ids = (search.items || []).map((i) => i.id?.channelId).filter(Boolean);
-        const details = await ytChannelDetails(ids);
-        const wanted = parsed.value.toLowerCase();
-        item = [...details.values()].find((c) => {
-          const custom = String(c.snippet?.customUrl || '').replace(/^@/, '').toLowerCase();
-          return custom === wanted;
-        }) || null;
-      }
-    }
-    if (!item) throw fail(404, 'YouTube channel not found — check the URL or @handle');
-    return ytChannel(item);
-  });
+// Resolve a typed @handle / bare handle / channel URL / UC id to a
+// channel preview (thumbnail, name, @handle, counts when available).
+// Works with YOUTUBE_API_KEY (Data API forHandle) and without it
+// (public page/RSS best-effort) — see ytResolve.js.
+app.get('/api/youtube/resolve-channel', auth, ytResolveRateLimit, wrap(async (req, res) => {
+  const channel = await resolveYoutubeChannel(req.query.input || req.query.handle || '');
   res.json({ channel });
 }));
 
