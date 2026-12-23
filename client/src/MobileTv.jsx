@@ -10,6 +10,11 @@ import {
   loadPrefs, savePrefs, toggleFavourite, pushRecentChannel, saveProgress,
   progressFor, haptic, defaultQuality, capQuality, setMiniPlayer,
 } from './mobilePrefs.js';
+import {
+  MODE_LIVE, MODE_CATCHUP, modeFromSaved, isLiveMode, canSeek,
+  liveProgrammeOf, liveOffsetSec, programmeDurationSec,
+  liveProgrammeEnded, driftAction, startPositionSec,
+} from './livePlayback.js';
 
 /**
  * Mobile TV: personal viewing on this phone, in our own player UI.
@@ -17,6 +22,14 @@ import {
  * it never opens the phone's native video viewer. This is separate
  * from the paired television: nothing here changes the real TV's
  * playback state; the Remote still controls the television.
+ *
+ * v7.1: LIVE mode is just like TV — joining a channel starts at the
+ * broadcast position, the bottom progress bar is display-only (no
+ * seeking, no speed change, no restart), drift is corrected back to
+ * the live edge, and resuming from pause jumps back to LIVE.
+ * CATCH-UP mode (from the guide's Catch up / Watch from start, or
+ * Continue watching) is personal on-demand viewing with a working
+ * seek slider, clearly labelled CATCH-UP instead of LIVE.
  *
  * Landscape-first: portrait shows a rotate prompt; the button tries
  * fullscreen + screen.orientation.lock('landscape') (Android Chrome /
@@ -78,6 +91,9 @@ const fmtTime = (sec) => {
     : `${m}:${String(s).padStart(2, '0')}`;
 };
 const entryShow = (e) => e?.show || e || null;
+const fmtClock = (iso) => (iso
+  ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  : '');
 
 let ytPromise = null;
 function loadYouTubeApi() {
@@ -135,6 +151,8 @@ export default function MobileTv({ user }) {
   const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
   const [lastChannelId, setLastChannelId] = useState('');
   const [gestureHint, setGestureHint] = useState('');
+  const [mode, setMode] = useState(MODE_LIVE); // 'live' (like TV) | 'catchup' (seekable)
+  const [pausedLive, setPausedLive] = useState(false);
   const [captionsOn, setCaptionsOn] = useCaptions(user); // OFF by default
   const captionsRef = useRef(false);
   captionsRef.current = captionsOn;
@@ -150,7 +168,18 @@ export default function MobileTv({ user }) {
   const showIndex = Math.max(0, shows.findIndex((s) => s.id === showId));
   const show = shows[showIndex] || shows[0] || null;
   const type = show ? sourceType(show) : 'youtube';
-  stateRef.current = { channel, show, shows, showIndex, playing, volume, muted, quality, speed };
+  const live = isLiveMode(mode);
+  const liveProgramme = liveProgrammeOf(channel);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
+  const skewRef = useRef(0); // serverNow - clientNow, from the EPG payload
+  const serverNowMs = useCallback(() => Date.now() + skewRef.current, []);
+  stateRef.current = {
+    channel, show, shows, showIndex, playing, volume, muted, quality, speed,
+    mode, liveProgramme,
+  };
   usePlaybackAnalytics({ channelId: channel?.id, showId: show?.id, playing });
 
   const showToast = useCallback((msg) => {
@@ -165,20 +194,27 @@ export default function MobileTv({ user }) {
     let cancelled = false;
     api('/api/epg').then((d) => {
       if (cancelled) return;
+      if (d.serverNow) skewRef.current = new Date(d.serverNow).getTime() - Date.now();
       const list = (d.channels || []).filter((c) => (c.shows || []).length);
       setChannels(list);
       let saved = {};
       try { saved = JSON.parse(localStorage.getItem('stb_phone_tv') || '{}'); } catch { /* ignore */ }
+      const savedMode = modeFromSaved(saved);
+      setMode(savedMode);
       for (const entry of loadPrefs().continueWatching) {
         if (entry.pos > 20) resumeRef.current[entry.showId] = entry.pos;
       }
-      // Catch-up always starts from the beginning of the programme.
+      // Catch-up from the guide always starts from the beginning.
       if (saved.catchUp && saved.showId) delete resumeRef.current[saved.showId];
       const first = list.find((c) => c.id === saved.channelId) || list[0];
       if (first) {
         setChannelId(first.id);
-        const nowShow = entryShow(first.schedule?.now);
-        const pick = first.shows.find((s) => s.id === saved.showId) || nowShow || first.shows[0];
+        const liveShowId = liveProgrammeOf(first)?.showId;
+        const pick = savedMode === MODE_CATCHUP
+          ? (first.shows.find((s) => s.id === saved.showId) || first.shows[0])
+          // Live: join whatever is broadcasting now, like a TV.
+          : (first.shows.find((s) => s.id === liveShowId)
+            || entryShow(first.schedule?.now) || first.shows[0]);
         if (pick) setShowId(pick.id);
       }
     }).catch((e) => { if (!cancelled) setError(e.message); })
@@ -188,9 +224,11 @@ export default function MobileTv({ user }) {
 
   useEffect(() => {
     if (channelId && showId) {
-      localStorage.setItem('stb_phone_tv', JSON.stringify({ channelId, showId }));
+      localStorage.setItem('stb_phone_tv', JSON.stringify({
+        channelId, showId, mode, catchUp: mode === MODE_CATCHUP,
+      }));
     }
-  }, [channelId, showId]);
+  }, [channelId, showId, mode]);
   const viewedRef = useRef('');
   useEffect(() => {
     if (channelId && viewedRef.current !== channelId) {
@@ -265,22 +303,60 @@ export default function MobileTv({ user }) {
     try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* ignore */ }
     videoRef.current?.pause?.();
   }, []);
-  const togglePlay = useCallback(() => {
-    if (stateRef.current.playing) pause(); else play();
-    pokeControls();
-  }, [pause, play, pokeControls]);
-
+  /* Internal seek: used for live-edge sync and catch-up seeking.
+     User-facing seek goes through userSeek/seekBy, blocked in LIVE. */
   const seekTo = useCallback((seconds) => {
     const target = Math.max(0, seconds);
     try { ytPlayerRef.current?.seekTo?.(target, true); } catch { /* ignore */ }
     if (videoRef.current) { try { videoRef.current.currentTime = target; } catch { /* ignore */ } }
     setPos(target);
   }, []);
+  const liveEdgeSec = useCallback(() => {
+    const prog = liveProgrammeOf(stateRef.current.channel);
+    return prog ? liveOffsetSec(prog, serverNowMs()) : null;
+  }, [serverNowMs]);
+  const togglePlay = useCallback(() => {
+    if (stateRef.current.playing) {
+      pause();
+      if (isLiveMode(modeRef.current)) setPausedLive(true);
+    } else {
+      if (isLiveMode(modeRef.current)) {
+        // Like a TV: resuming jumps straight back to the live edge.
+        const edge = liveEdgeSec();
+        if (edge !== null) seekTo(edge);
+        setPausedLive(false);
+        showToast('Back to LIVE');
+      }
+      play();
+    }
+    pokeControls();
+  }, [pause, play, pokeControls, liveEdgeSec, seekTo, showToast]);
+  const userSeek = useCallback((seconds) => {
+    if (!canSeek(modeRef.current)) {
+      showToast('LIVE — you can\'t seek on a live channel');
+      return;
+    }
+    seekTo(seconds);
+  }, [seekTo, showToast]);
   const seekBy = useCallback((delta) => {
+    if (!canSeek(modeRef.current)) {
+      showToast('LIVE — you can\'t seek on a live channel');
+      return;
+    }
     seekTo((stateRef.current.pos ?? pos) + delta);
     showToast(delta > 0 ? `+${delta}s` : `${delta}s`);
   }, [pos, seekTo, showToast]);
   useEffect(() => { stateRef.current.pos = pos; }, [pos]);
+
+  /* Where a freshly loaded show starts: live edge in LIVE mode,
+     saved resume position in catch-up. */
+  const startPositionFor = useCallback((showId) => startPositionSec({
+    mode: modeRef.current,
+    programme: liveProgrammeOf(stateRef.current.channel),
+    showId,
+    resumePos: resumeRef.current[showId] || 0,
+    serverNowMs: serverNowMs(),
+  }), [serverNowMs]);
 
   const stepShow = useCallback((delta) => {
     const { shows: list, showIndex: i } = stateRef.current;
@@ -300,9 +376,15 @@ export default function MobileTv({ user }) {
     trackEvent('channel_view', { channelId: c.id, showId: entryShow(c.schedule?.now)?.id || c.shows?.[0]?.id });
     setLastChannelId((prev) => (channel && channel.id !== c.id ? channel.id : prev));
     pushRecentChannel(c.id);
+    // Changing channel joins it LIVE at its broadcast position.
+    setMode(MODE_LIVE);
+    modeRef.current = MODE_LIVE;
+    setPausedLive(false);
+    setSpeed(1);
     setChannelId(c.id);
-    const nowShow = entryShow(c.schedule?.now);
-    const pick = nowShow && c.shows.some((s) => s.id === nowShow.id) ? nowShow : c.shows[0];
+    const liveShowId = liveProgrammeOf(c)?.showId;
+    const pick = c.shows.find((s) => s.id === liveShowId)
+      || entryShow(c.schedule?.now) || c.shows[0];
     if (pick) setShowId(pick.id);
     flashBanner(c, pick);
     haptic(16);
@@ -314,6 +396,65 @@ export default function MobileTv({ user }) {
     const next = list[(idx + delta + list.length) % list.length];
     selectChannel(next);
   }, [channels, channel]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Centre prev/next: channel up/down in LIVE (like a TV remote),
+     previous/next show in catch-up. */
+  const stepCentre = useCallback((delta) => {
+    if (isLiveMode(modeRef.current)) stepChannel(delta);
+    else stepShow(delta);
+  }, [stepChannel, stepShow]);
+  /* Re-fetch the guide so LIVE follows the broadcast: new programme
+     at boundaries, fresh server clock. In live mode, if the on-air
+     show changed, switch to it (joined at its live position). */
+  const refreshGuide = useCallback(async () => {
+    try {
+      const d = await api('/api/epg');
+      if (d.serverNow) skewRef.current = new Date(d.serverNow).getTime() - Date.now();
+      const list = (d.channels || []).filter((c) => (c.shows || []).length);
+      if (!list.length) return;
+      setChannels(list);
+      if (isLiveMode(modeRef.current)) {
+        const currentId = stateRef.current.channel?.id;
+        const fresh = list.find((c) => c.id === currentId);
+        const prog = liveProgrammeOf(fresh);
+        if (fresh && prog?.showId && prog.showId !== stateRef.current.show?.id
+          && fresh.shows.some((s) => s.id === prog.showId)) {
+          setShowId(prog.showId);
+          setPausedLive(false);
+          flashBanner(fresh, fresh.shows.find((s) => s.id === prog.showId));
+        }
+      }
+    } catch { /* keep playing; next refresh retries */ }
+  }, [flashBanner]);
+  const handleEnded = useCallback(() => {
+    if (isLiveMode(modeRef.current)) {
+      // Broadcast rolls on: join whatever is on now.
+      refreshGuide();
+    } else {
+      stepShow(1);
+    }
+  }, [refreshGuide, stepShow]);
+  const handleEndedRef = useRef(handleEnded);
+  handleEndedRef.current = handleEnded;
+  /* Catch-up -> back to the live broadcast of this channel. */
+  const goLive = useCallback(() => {
+    const ch = stateRef.current.channel;
+    if (!ch) return;
+    setMode(MODE_LIVE);
+    modeRef.current = MODE_LIVE;
+    setPausedLive(false);
+    setSpeed(1);
+    try { ytPlayerRef.current?.setPlaybackRate?.(1); } catch { /* ignore */ }
+    if (videoRef.current) videoRef.current.playbackRate = 1;
+    const prog = liveProgrammeOf(ch);
+    if (prog?.showId && prog.showId !== stateRef.current.show?.id
+      && ch.shows.some((s) => s.id === prog.showId)) {
+      setShowId(prog.showId); // loader joins at the live edge
+    } else if (prog) {
+      seekTo(liveOffsetSec(prog, serverNowMs()));
+    }
+    play();
+    showToast('LIVE');
+  }, [play, seekTo, serverNowMs, showToast]);
   const goLastChannel = () => {
     const target = channels.find((c) => c.id === lastChannelId);
     if (target) selectChannel(target);
@@ -331,7 +472,7 @@ export default function MobileTv({ user }) {
         applyCaptionsSoon(ytPlayerRef.current, captionsRef.current);
         ytPlayerRef.current.loadVideoById({
           videoId: show.youtubeVideoId,
-          startSeconds: Math.floor(resumeRef.current[show.id] || 0),
+          startSeconds: startPositionFor(show.id),
           suggestedQuality: QUALITY_MAP[stateRef.current.quality] || 'default',
         });
         return;
@@ -341,13 +482,13 @@ export default function MobileTv({ user }) {
         playerVars: {
           autoplay: 1, controls: 0, modestbranding: 1, rel: 0, disablekb: 1,
           fs: 0, iv_load_policy: 3, cc_load_policy: 0, playsinline: 1,
-          start: Math.floor(resumeRef.current[show.id] || 0),
+          start: startPositionFor(show.id),
         },
         events: {
           onReady: (e) => {
             applyCaptionsSoon(e.target, captionsRef.current);
             try {
-              e.target.setPlaybackRate(stateRef.current.speed || 1);
+              e.target.setPlaybackRate(isLiveMode(modeRef.current) ? 1 : (stateRef.current.speed || 1));
               e.target.setVolume(stateRef.current.volume);
               if (stateRef.current.muted) e.target.mute();
               e.target.playVideo();
@@ -357,13 +498,13 @@ export default function MobileTv({ user }) {
             applyCaptionsSoon(e.target, captionsRef.current);
             if (e.data === YT.PlayerState.PLAYING) setPlaying(true);
             if (e.data === YT.PlayerState.PAUSED) setPlaying(false);
-            if (e.data === YT.PlayerState.ENDED) stepShow(1);
+            if (e.data === YT.PlayerState.ENDED) handleEndedRef.current();
           },
         },
       });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [type, show?.youtubeVideoId, stepShow]);
+  }, [type, show?.youtubeVideoId, stepShow, startPositionFor]);
 
   /* HTML5 / HLS player. */
   useEffect(() => {
@@ -373,8 +514,13 @@ export default function MobileTv({ user }) {
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
-      const resume = resumeRef.current[show.id];
-      if (resume > 20) { try { video.currentTime = resume; } catch { /* ignore */ } }
+      const startAt = startPositionFor(show.id);
+      if (startAt > 0) {
+        const applyStart = () => { try { video.currentTime = startAt; } catch { /* ignore */ } };
+        if (video.readyState >= 1) applyStart();
+        else video.addEventListener('loadedmetadata', applyStart, { once: true });
+      }
+      video.playbackRate = isLiveMode(modeRef.current) ? 1 : speed;
       video.play?.().catch(() => {});
     };
     if (type === 'hls' && !video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -422,10 +568,37 @@ export default function MobileTv({ user }) {
     return () => clearInterval(timer);
   }, [type, show?.id, show?.durationSec]);
 
-  /* Continue watching: save resume progress while watching. */
+  /* LIVE sync: keep playback on the broadcast edge. Every few
+     seconds, correct drift beyond a small threshold and roll to
+     the next programme at boundaries; refresh the guide regularly
+     so the schedule (and server clock) stays current. */
+  useEffect(() => {
+    if (!user) return undefined;
+    const driftTimer = setInterval(() => {
+      if (!isLiveMode(modeRef.current)) return;
+      const prog = liveProgrammeOf(stateRef.current.channel);
+      if (!prog) return;
+      if (liveProgrammeEnded(prog, serverNowMs())) { refreshGuide(); return; }
+      if (prog.showId !== stateRef.current.show?.id) { refreshGuide(); return; }
+      const action = driftAction({
+        mode: modeRef.current,
+        playing: stateRef.current.playing,
+        actualPos: stateRef.current.pos || 0,
+        expectedPos: liveOffsetSec(prog, serverNowMs()),
+        controllable: sourceType(stateRef.current.show) !== 'embed',
+      });
+      if (action.type === 'seek') seekTo(action.to);
+    }, 4000);
+    const refreshTimer = setInterval(refreshGuide, 60000);
+    return () => { clearInterval(driftTimer); clearInterval(refreshTimer); };
+  }, [user, refreshGuide, seekTo, serverNowMs]);
+
+  /* Continue watching: save resume progress while watching.
+     Catch-up only — live viewing has no resume position. */
   useEffect(() => {
     if (!show || !channel) return undefined;
     const timer = setInterval(() => {
+      if (isLiveMode(modeRef.current)) return;
       const p = stateRef.current.pos || 0;
       if (p > 0) {
         resumeRef.current[show.id] = p;
@@ -472,6 +645,7 @@ export default function MobileTv({ user }) {
       if (left <= 0) {
         clearInterval(timer);
         pause();
+        if (isLiveMode(modeRef.current)) setPausedLive(true);
         setSleepMinutes(0);
         setVolume(baseVolume); setBrightness(baseBrightness);
         showToast('Sleep timer: paused. Good night');
@@ -485,7 +659,7 @@ export default function MobileTv({ user }) {
   useEffect(() => () => {
     const { channel: ch, show: sh, pos: p } = stateRef.current;
     if (!stopRef.current && ch && sh) {
-      setMiniPlayer({ channelId: ch.id, showId: sh.id, pos: p || 0 });
+      setMiniPlayer({ channelId: ch.id, showId: sh.id, pos: p || 0, mode: modeRef.current });
     }
   }, []);
 
@@ -507,6 +681,7 @@ export default function MobileTv({ user }) {
     showToast(`Quality ${q === 'auto' ? 'Auto' : `${q}p`}`);
   };
   const applySpeed = (rate) => {
+    if (!canSeek(modeRef.current)) { showToast('LIVE — speed is fixed on a live channel'); return; }
     setSpeed(rate);
     try { ytPlayerRef.current?.setPlaybackRate?.(rate); } catch { /* ignore */ }
     if (videoRef.current) videoRef.current.playbackRate = rate;
@@ -528,6 +703,7 @@ export default function MobileTv({ user }) {
      - long-press: 2x speed while held; pinch: fit/fill toggle */
   const gestureRef = useRef({ pointers: new Map(), start: null, longTimer: null, longActive: false, pinchDist: 0, pinched: false });
   const setSpeedHeld = (held) => {
+    if (!canSeek(modeRef.current)) { setGestureHint(held ? 'LIVE' : ''); return; }
     const rate = held ? 2 : speed;
     try { ytPlayerRef.current?.setPlaybackRate?.(rate); } catch { /* ignore */ }
     if (videoRef.current) videoRef.current.playbackRate = rate;
@@ -614,11 +790,11 @@ export default function MobileTv({ user }) {
     const now = Date.now();
     if (now - tapRef.current.at < 320 && Math.abs(e.clientX - tapRef.current.x) < 90) {
       if (e.clientX < width * 0.4) {
-        seekBy(-10);
-        setRipple({ side: 'left', label: '-10s', key: now });
+        seekBy(-10); // blocked with a toast in LIVE mode
+        if (canSeek(modeRef.current)) setRipple({ side: 'left', label: '-10s', key: now });
       } else if (e.clientX > width * 0.6) {
         seekBy(10);
-        setRipple({ side: 'right', label: '+10s', key: now });
+        if (canSeek(modeRef.current)) setRipple({ side: 'right', label: '+10s', key: now });
       } else {
         setAspect((prev) => (prev === 'fit' ? 'fill' : 'fit'));
         showToast(aspect === 'fit' ? 'Fill screen' : 'Fit screen');
@@ -646,7 +822,16 @@ export default function MobileTv({ user }) {
     );
   }
 
-  const progress = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+  /* Bottom bar values: in LIVE they describe the broadcast
+     programme (elapsed / total, display-only); in catch-up they
+     describe personal playback (seekable). */
+  const liveElapsed = live && liveProgramme
+    ? liveOffsetSec(liveProgramme, serverNowMs()) : pos;
+  const liveTotal = live && liveProgramme
+    ? (programmeDurationSec(liveProgramme) || dur) : dur;
+  const barPos = live ? liveElapsed : pos;
+  const barDur = live ? liveTotal : dur;
+  const progress = barDur > 0 ? Math.min(100, (barPos / barDur) * 100) : 0;
   const showRotate = portrait && !watchAnyway;
 
   return (
@@ -662,7 +847,7 @@ export default function MobileTv({ user }) {
             onLoadedMetadata={(e) => applyCaptionsToVideo(e.currentTarget, captionsRef.current)}
             onPlay={(e) => { setPlaying(true); applyCaptionsToVideo(e.currentTarget, captionsRef.current); }}
             onPause={() => setPlaying(false)}
-            onEnded={() => stepShow(1)} />
+            onEnded={() => handleEndedRef.current()} />
         )}
         {type === 'embed' && show && (
           <iframe className="mtv-embed" title={show.title} src={sourceUrl(show)}
@@ -698,9 +883,17 @@ export default function MobileTv({ user }) {
 
       {toast && <div className="mtv-toast" role="status">{toast}</div>}
       {!playing && show && !showRotate && (
-        <button type="button" className="mtv-bigplay" aria-label="Play" onClick={togglePlay}>
-          <Icon d={I.play} size={34} />
-        </button>
+        <>
+          <button type="button" className="mtv-bigplay"
+            aria-label={live ? 'Play — return to LIVE' : 'Play'} onClick={togglePlay}>
+            <Icon d={I.play} size={34} />
+          </button>
+          {live && pausedLive && (
+            <p className="mtv-paused-live" role="status">
+              Paused — tap play to return to LIVE
+            </p>
+          )}
+        </>
       )}
 
       {locked ? (
@@ -717,8 +910,16 @@ export default function MobileTv({ user }) {
               <strong>
                 {channel?.channelNumber != null ? `${channel.channelNumber} · ` : ''}
                 {channel?.name || 'SetupBox'}
+                {live
+                  ? <span className="mtv-live-badge"><i />LIVE</span>
+                  : <span className="mtv-catchup-badge">CATCH-UP</span>}
               </strong>
-              <span>{show?.title || ''} · Watching on this phone</span>
+              <span>
+                {show?.title || ''}
+                {live && liveProgramme
+                  ? ` · ${fmtClock(liveProgramme.startsAt)}–${fmtClock(liveProgramme.endsAt)}`
+                  : ' · Watching on this phone'}
+              </span>
             </div>
             <span className="mtv-top-actions">
               <button type="button" className={`mtv-iconbtn ${channel && favourites.includes(channel.id) ? 'mtv-fav-on' : ''}`}
@@ -751,18 +952,26 @@ export default function MobileTv({ user }) {
                   ))}
                 </span>
               </div>
-              <div className="mtv-more-row"><span>Speed</span>
-                <span className="mtv-chips">
-                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
-                    <button key={r} type="button" className={speed === r ? 'on' : ''}
-                      onClick={() => applySpeed(r)}>{r}×</button>
-                  ))}
-                </span>
-              </div>
-              <button type="button" className="mtv-more-item"
-                onClick={() => { seekTo(0); play(); setMore(false); showToast('Watching from the start'); }}>
-                <Icon d={I.restart} size={18} /> Watch from start
-              </button>
+              {!live && (
+                <>
+                  <div className="mtv-more-row"><span>Speed</span>
+                    <span className="mtv-chips">
+                      {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                        <button key={r} type="button" className={speed === r ? 'on' : ''}
+                          onClick={() => applySpeed(r)}>{r}×</button>
+                      ))}
+                    </span>
+                  </div>
+                  <button type="button" className="mtv-more-item"
+                    onClick={() => { seekTo(0); play(); setMore(false); showToast('Watching from the start'); }}>
+                    <Icon d={I.restart} size={18} /> Watch from start
+                  </button>
+                  <button type="button" className="mtv-more-item"
+                    onClick={() => { goLive(); setMore(false); }}>
+                    <Icon d={I.tv} size={18} /> Watch live
+                  </button>
+                </>
+              )}
               <button type="button" className="mtv-more-item"
                 onClick={() => { setAspect(aspect === 'fit' ? 'fill' : 'fit'); }}>
                 <Icon d={I.aspect} size={18} /> Aspect: {aspect === 'fit' ? 'Fit screen' : 'Fill screen'}
@@ -810,6 +1019,9 @@ export default function MobileTv({ user }) {
                 <Icon d={I.x} size={18} /> Stop watching
               </button>
               <p className="mtv-more-note">
+                {live
+                  ? 'LIVE, just like TV — seeking is off. Use Catch up in the guide to watch from the start. '
+                  : 'Catch-up viewing — seek and speed are on. '}
                 Personal viewing on this phone — your television is not affected.
                 Brightness here is in-app only.
                 {type === 'embed' ? ' This embed source may limit seek/volume control.' : ''}
@@ -818,14 +1030,16 @@ export default function MobileTv({ user }) {
           )}
 
           <div className="mtv-centre">
-            <button type="button" className="mtv-centre-btn" aria-label="Previous show"
-              onClick={() => stepShow(-1)}><Icon d={I.prev} size={30} /></button>
+            <button type="button" className="mtv-centre-btn"
+              aria-label={live ? 'Previous channel' : 'Previous show'}
+              onClick={() => stepCentre(-1)}><Icon d={I.prev} size={30} /></button>
             <button type="button" className="mtv-centre-btn mtv-centre-main"
               aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>
               <Icon d={playing ? I.pause : I.play} size={36} />
             </button>
-            <button type="button" className="mtv-centre-btn" aria-label="Next show"
-              onClick={() => stepShow(1)}><Icon d={I.next} size={30} /></button>
+            <button type="button" className="mtv-centre-btn"
+              aria-label={live ? 'Next channel' : 'Next show'}
+              onClick={() => stepCentre(1)}><Icon d={I.next} size={30} /></button>
           </div>
 
           <label className="mtv-slider mtv-slider--left" aria-label="Brightness">
@@ -850,13 +1064,26 @@ export default function MobileTv({ user }) {
               onClick={() => { setLocked(true); setControlsOn(false); setMore(false); }}>
               <Icon d={I.lock} size={19} />
             </button>
-            <span className="mtv-time">{fmtTime(pos)}</span>
-            <input className="mtv-seek" type="range" min="0" max={Math.max(1, Math.floor(dur))}
-              value={Math.min(Math.floor(pos), Math.max(1, Math.floor(dur)))}
-              aria-label="Seek"
-              style={{ '--fill': `${progress}%` }}
-              onChange={(e) => seekTo(Number(e.target.value))} />
-            <span className="mtv-time">{dur ? fmtTime(dur) : '--:--'}</span>
+            <span className="mtv-time">{fmtTime(barPos)}</span>
+            {live ? (
+              <span className="mtv-live-progress" role="progressbar"
+                aria-label="Live programme progress (display only)"
+                aria-valuemin={0} aria-valuemax={Math.max(1, Math.floor(barDur))}
+                aria-valuenow={Math.min(Math.floor(barPos), Math.max(1, Math.floor(barDur)))}>
+                <i style={{ width: `${progress}%` }} />
+              </span>
+            ) : (
+              <input className="mtv-seek" type="range" min="0" max={Math.max(1, Math.floor(dur))}
+                value={Math.min(Math.floor(pos), Math.max(1, Math.floor(dur)))}
+                aria-label="Seek"
+                style={{ '--fill': `${progress}%` }}
+                onChange={(e) => userSeek(Number(e.target.value))} />
+            )}
+            <span className="mtv-time">
+              {live
+                ? (barDur ? `-${fmtTime(Math.max(0, barDur - barPos))}` : '--:--')
+                : (dur ? fmtTime(dur) : '--:--')}
+            </span>
             <button type="button" className="mtv-iconbtn"
               aria-label={aspect === 'fit' ? 'Fill screen' : 'Fit screen'}
               onClick={() => setAspect(aspect === 'fit' ? 'fill' : 'fit')}>
@@ -915,7 +1142,12 @@ export default function MobileTv({ user }) {
                         {c.shows.map((s, i) => (
                           <button key={s.id} type="button"
                             className={`mtv-show ${s.id === show?.id ? 'on' : ''}`}
-                            onClick={() => { setShowId(s.id); setDrawer(false); pokeControls(); }}>
+                            onClick={() => {
+                              setMode(MODE_CATCHUP); modeRef.current = MODE_CATCHUP;
+                              setPausedLive(false);
+                              setShowId(s.id); setDrawer(false); pokeControls();
+                              showToast('Catch-up — seek is on');
+                            }}>
                             {poster(s) && <img src={poster(s)} alt="" loading="lazy" />}
                             <span>{i + 1}. {s.title}
                               <small>{s.scheduleTime ? `Daily ${s.scheduleTime}` : 'On demand'}

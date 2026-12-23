@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { api, API_BASE, getToken } from './api.js';
 import { fmtNum, fmtWatchTime } from './v6.js';
+import {
+  LiveTab, ActivityTab, RolesTab, TasksTab, AttendanceTab, PerformanceTab,
+  ChatTab, ApprovalsTab, SecurityTab, BulkBar, ScheduledTab, BannersTab,
+  AdvancedAnalyticsTab, AlertsTab, FlagsTab, HealthTab, ClockButton,
+  EmployeeMetaEditor,
+} from './AdminV8.jsx';
 import './admin.css';
 
 /**
@@ -293,6 +299,7 @@ function AnalyticsTab({ setError, canExport }) {
 }
 
 function UsersTab({ setError, setNotice, me, can }) {
+  const [selected, setSelected] = useState([]);
   const [q, setQ] = useState('');
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -310,7 +317,12 @@ function UsersTab({ setError, setNotice, me, can }) {
   }, [q, load]);
   const act = async (fn, done) => {
     setError(null); setNotice('');
-    try { await fn(); if (done) setNotice(done); load(q.trim()); }
+    try {
+      const d = await fn();
+      if (d?.approvalRequired) setNotice(d.message);
+      else if (done) setNotice(done);
+      load(q.trim());
+    }
     catch (e) { setError(e); }
   };
   const patch = (u, body, done) => act(
@@ -330,12 +342,21 @@ function UsersTab({ setError, setNotice, me, can }) {
           </button>
         )}
       </div>
+      {can('bulk.actions') && (
+        <BulkBar kind="users" selected={selected} clear={() => setSelected([])}
+          setError={setError} setNotice={setNotice} reload={() => load(q.trim())}
+          actions={[
+            ...(can('users.ban') ? [['ban', 'Ban'], ['unban', 'Unban']] : []),
+            ...(can('users.verify') ? [['verify', 'Verify']] : []),
+            ...(can('users.delete') ? [['delete', 'Delete']] : []),
+          ]} />
+      )}
       {loading && users.length === 0 && <div className="adm-skel" />}
       {!loading && users.length === 0 && <p className="adm-muted">No users match{q ? ` “${q}”` : ''}.</p>}
       {users.length > 0 && (
         <div className="adm-table-wrap">
           <table className="adm-table">
-            <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Joined</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <thead><tr>{can('bulk.actions') && <th aria-label="Select" />}<th>User</th><th>Role</th><th>Status</th><th>Joined</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {users.map((u) => {
                 const verified = u.emailVerified ?? u.email_verified;
@@ -344,6 +365,12 @@ function UsersTab({ setError, setNotice, me, can }) {
                 const locked = isSuper && !me?.isSuperAdmin;
                 return (
                   <tr key={u.id}>
+                    {can('bulk.actions') && (
+                      <td><input type="checkbox" aria-label={`Select ${u.email}`}
+                        checked={selected.includes(u.id)} disabled={isSuper || isSelf}
+                        onChange={(e) => setSelected(e.target.checked
+                          ? [...selected, u.id] : selected.filter((x) => x !== u.id))} /></td>
+                    )}
                     <td>
                       <span className="adm-person"><Avatar user={u} />
                         <div><strong>{u.name || 'No name'}{isSelf ? ' (you)' : ''}</strong>
@@ -424,6 +451,7 @@ function UsersTab({ setError, setNotice, me, can }) {
 }
 
 function ChannelsTab({ setError, setNotice, can }) {
+  const [selected, setSelected] = useState([]);
   const [q, setQ] = useState('');
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -441,7 +469,12 @@ function ChannelsTab({ setError, setNotice, can }) {
   }, [q, load]);
   const act = async (fn, done) => {
     setError(null); setNotice('');
-    try { await fn(); if (done) setNotice(done); load(q.trim()); }
+    try {
+      const d = await fn();
+      if (d?.approvalRequired) setNotice(d.message);
+      else if (done) setNotice(done);
+      load(q.trim());
+    }
     catch (e) { setError(e); }
   };
   const patch = (c, body, done) => act(
@@ -461,15 +494,29 @@ function ChannelsTab({ setError, setNotice, can }) {
           </button>
         )}
       </div>
+      {can('bulk.actions') && (
+        <BulkBar kind="channels" selected={selected} clear={() => setSelected([])}
+          setError={setError} setNotice={setNotice} reload={() => load(q.trim())}
+          actions={[
+            ...(can('channels.feature') ? [['feature', 'Feature'], ['unfeature', 'Unfeature'], ['hide', 'Hide'], ['unhide', 'Unhide']] : []),
+            ...(can('channels.delete') ? [['delete', 'Delete']] : []),
+          ]} />
+      )}
       {loading && channels.length === 0 && <div className="adm-skel" />}
       {!loading && channels.length === 0 && <p className="adm-muted">No channels match{q ? ` “${q}”` : ''}.</p>}
       {channels.length > 0 && (
         <div className="adm-table-wrap">
           <table className="adm-table">
-            <thead><tr><th>Channel</th><th>Owner</th><th>Shows</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <thead><tr>{can('bulk.actions') && <th aria-label="Select" />}<th>Channel</th><th>Owner</th><th>Shows</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {channels.map((c) => (
                 <tr key={c.id}>
+                  {can('bulk.actions') && (
+                    <td><input type="checkbox" aria-label={`Select ${c.name}`}
+                      checked={selected.includes(c.id)}
+                      onChange={(e) => setSelected(e.target.checked
+                        ? [...selected, c.id] : selected.filter((x) => x !== c.id))} /></td>
+                  )}
                   <td>
                     <span className="adm-person">
                       <span className="adm-num">{c.channelNumber ?? '–'}</span>
@@ -521,7 +568,7 @@ function ChannelsTab({ setError, setNotice, can }) {
 }
 
 function AnnouncementsTab({ setError, setNotice }) {
-  const [form, setForm] = useState({ title: '', body: '', url: '' });
+  const [form, setForm] = useState({ title: '', body: '', url: '', target: 'all' });
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState([]);
   const submit = async (e) => {
@@ -529,12 +576,13 @@ function AnnouncementsTab({ setError, setNotice }) {
     if (!window.confirm('Send this announcement to everyone with announcements enabled?')) return;
     setBusy(true); setError(null); setNotice('');
     try {
-      const payload = { title: form.title.trim(), body: form.body.trim() };
+      const payload = { title: form.title.trim(), body: form.body.trim(), target: form.target };
       if (form.url.trim()) payload.url = form.url.trim();
-      await api('/api/admin/announcements', { method: 'POST', body: payload });
+      const d = await api('/api/admin/announcements', { method: 'POST', body: payload });
+      if (d.approvalRequired) { setNotice(d.message); return; }
       setSent((s) => [{ ...payload, at: new Date() }, ...s]);
-      setForm({ title: '', body: '', url: '' });
-      setNotice('Announcement sent.');
+      setForm({ title: '', body: '', url: '', target: 'all' });
+      setNotice(`Announcement sent to ${d.recipients ?? 'all'} users.`);
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
   return (
@@ -553,6 +601,15 @@ function AnnouncementsTab({ setError, setNotice }) {
           <textarea className="adm-input" required rows={4} maxLength={300}
             placeholder="What should everyone know?"
             value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+        </label>
+        <label className="adm-label">Audience
+          <select className="adm-input" value={form.target}
+            onChange={(e) => setForm({ ...form, target: e.target.value })}>
+            <option value="all">Everyone</option>
+            <option value="new">New users (7 days)</option>
+            <option value="verified">Verified users</option>
+            <option value="premium">Premium</option>
+          </select>
         </label>
         <label className="adm-label">Link (optional)
           <input className="adm-input" placeholder="https://… or /store"
@@ -665,6 +722,8 @@ function EmployeeEditor({ employee, defs, presets, onClose, onSaved, setError, s
           <Toggle label="Suspend employee access" hint="They keep their account but lose all admin access until you switch this off"
             checked={suspended} onChange={setSuspended} />
         </div>
+        <EmployeeMetaEditor employee={employee} setError={setError}
+          setNotice={setNotice} onSaved={onSaved} />
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 8 }}>
           <button type="button" className="adm-btn adm-btn--primary" disabled={busy} onClick={save}>
             {busy ? 'Saving…' : 'Save permissions'}
@@ -892,21 +951,52 @@ export function ChannelStats({ channelId }) {
 }
 
 const SECTIONS = [
-  ['overview', 'Overview', I.home, 'overview.view'],
-  ['analytics', 'Analytics', I.chart, 'analytics.view'],
-  ['users', 'Users', I.users, 'users.view'],
-  ['channels', 'Channels', I.tv, 'channels.view'],
-  ['employees', 'Employees', I.briefcase, null], // super admin only
-  ['announcements', 'Announcements', I.mega, 'announcements.send'],
-  ['audit', 'Audit log', I.list, 'audit.view'],
+  // [id, label, icon, permission|null=super only, group]
+  ['overview', 'Overview', I.home, 'overview.view', 'Dashboard'],
+  ['live', 'Live dashboard', I.eye, 'live.view', 'Dashboard'],
+  ['analytics', 'Analytics', I.chart, 'analytics.view', 'Dashboard'],
+  ['advanced', 'Advanced analytics', I.chart, 'analytics.advanced', 'Dashboard'],
+  ['users', 'Users', I.users, 'users.view', 'People'],
+  ['employees', 'Employees', I.briefcase, null, 'People'],
+  ['roles', 'Custom roles', I.shield, 'roles.manage', 'People'],
+  ['activity', 'Employee activity', I.clock, 'activity.view', 'People'],
+  ['tasks', 'Tasks', I.list, 'tasks.view', 'People'],
+  ['attendance', 'Attendance', I.clock, 'attendance.view', 'People'],
+  ['performance', 'Performance', I.chart, 'performance.view', 'People'],
+  ['channels', 'Channels', I.tv, 'channels.view', 'Content'],
+  ['announcements', 'Announcements', I.mega, 'announcements.send', 'Communication'],
+  ['scheduled', 'Scheduled', I.clock, 'announcements.schedule', 'Communication'],
+  ['banners', 'Banners & notices', I.mega, 'banners.manage', 'Communication'],
+  ['chat', 'Internal chat', I.mail, 'chat.use', 'Communication'],
+  ['approvals', 'Approvals & problems', I.shield, 'approvals.view', 'System'],
+  ['alerts', 'Alerts', I.mega, 'alerts.view', 'System'],
+  ['flags', 'Feature flags', I.list, 'flags.manage', 'System'],
+  ['security', 'IP / device security', I.shield, 'security.manage', 'System'],
+  ['health', 'System health', I.eye, 'health.view', 'System'],
+  ['audit', 'Audit log', I.list, 'audit.view', 'System'],
 ];
 const TITLES = {
   overview: ['Overview', 'Headline numbers for the whole box.'],
+  live: ['Live dashboard', 'Online now, watching now, live activity.'],
   analytics: ['Analytics', 'Plays, watch time and growth.'],
+  advanced: ['Advanced analytics', 'Retention, funnel, searches, devices and countries.'],
   users: ['Users', 'Accounts, verification and bans.'],
-  channels: ['Channels', 'Feature, hide or remove channels.'],
   employees: ['Employees', 'Staff access with per-feature toggle switches.'],
-  announcements: ['Announcements', 'Message everyone who opted in.'],
+  roles: ['Custom roles', 'Build roles once, assign them to employees.'],
+  activity: ['Employee activity', 'Who is online and what staff have done.'],
+  tasks: ['Tasks', 'Assign work, track progress and deadlines.'],
+  attendance: ['Attendance', 'Clock in/out, breaks and timesheets.'],
+  performance: ['Performance', 'Per-employee weekly and monthly reports.'],
+  channels: ['Channels', 'Feature, hide or remove channels.'],
+  announcements: ['Announcements', 'Message your audience.'],
+  scheduled: ['Scheduled announcements', 'Timed and recurring announcements.'],
+  banners: ['Banners & notices', 'Homepage banners and maintenance notice.'],
+  chat: ['Internal chat', 'Staff-only channels and direct messages.'],
+  approvals: ['Approvals & problems', 'Major actions wait here for approval.'],
+  alerts: ['Alerts', 'Spikes, failures and things needing attention.'],
+  flags: ['Feature flags', 'Turn features on/off, maintenance mode.'],
+  security: ['IP / device security', 'Allowed IPs and trusted devices.'],
+  health: ['System health', 'Server, database, email, push and API status.'],
   audit: ['Audit log', 'Every staff action, recorded.'],
 };
 
@@ -979,19 +1069,38 @@ export default function AdminPanel({ user }) {
   }
 
   const can = (key) => me.isSuperAdmin || (me.permissions || []).includes(key);
-  const sections = SECTIONS.filter(([, , , perm]) => (perm ? can(perm) : me.isSuperAdmin));
+  const sectionVisible = ([id, , , perm]) => {
+    if (!perm) return me.isSuperAdmin;
+    if (id === 'approvals') return can('approvals.view') || can('approvals.decide') || can('problems.report');
+    if (id === 'scheduled') return can('announcements.schedule') || can('announcements.send');
+    if (id === 'attendance') return can('attendance.view') || can('attendance.manage');
+    if (id === 'live') return can('live.view') || can('overview.view');
+    return can(perm);
+  };
+  const sections = SECTIONS.filter(sectionVisible);
   const wanted = params.get('tab');
   const tab = sections.some(([id]) => id === wanted) ? wanted : (sections[0]?.[0] || 'overview');
   const go = (id) => { setError(null); setNotice(''); setParams(id === 'overview' ? {} : { tab: id }); };
   const [title, subtitle] = TITLES[tab] || TITLES.overview;
 
+  const groups = [];
+  for (const section of sections) {
+    let g = groups.find((x) => x.name === section[4]);
+    if (!g) { g = { name: section[4], items: [] }; groups.push(g); }
+    g.items.push(section);
+  }
   const nav = (
     <>
-      {sections.map(([id, label, icon]) => (
-        <button key={id} type="button" className={tab === id ? 'on' : ''}
-          aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
-          <Icon d={icon} size={17} />{label}
-        </button>
+      {groups.map((g) => (
+        <div key={g.name} className="adm-nav-group">
+          <p>{g.name}</p>
+          {g.items.map(([id, label, icon]) => (
+            <button key={id} type="button" className={tab === id ? 'on' : ''}
+              aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
+              <Icon d={icon} size={17} />{label}
+            </button>
+          ))}
+        </div>
       ))}
     </>
   );
@@ -1013,6 +1122,7 @@ export default function AdminPanel({ user }) {
                 <small>{me.isSuperAdmin ? 'Super admin' : 'Employee'}</small>
               </div>
             </div>
+            <ClockButton setError={setError} setNotice={setNotice} />
             <Link className="adm-back" to="/"><Icon d={I.back} size={16} /> Back to app</Link>
           </div>
         </aside>
@@ -1066,6 +1176,21 @@ export default function AdminPanel({ user }) {
               <AnnouncementsTab setError={setError} setNotice={setNotice} />
             )}
             {tab === 'audit' && can('audit.view') && <AuditTab setError={setError} />}
+            {tab === 'live' && (can('live.view') || can('overview.view')) && <LiveTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'advanced' && can('analytics.advanced') && <AdvancedAnalyticsTab setError={setError} />}
+            {tab === 'roles' && can('roles.manage') && <RolesTab setError={setError} setNotice={setNotice} />}
+            {tab === 'activity' && can('activity.view') && <ActivityTab setError={setError} />}
+            {tab === 'tasks' && can('tasks.view') && <TasksTab setError={setError} setNotice={setNotice} can={can} me={me} />}
+            {tab === 'attendance' && (can('attendance.view') || can('attendance.manage')) && <AttendanceTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'performance' && can('performance.view') && <PerformanceTab setError={setError} />}
+            {tab === 'scheduled' && (can('announcements.schedule') || can('announcements.send')) && <ScheduledTab setError={setError} setNotice={setNotice} />}
+            {tab === 'banners' && can('banners.manage') && <BannersTab setError={setError} setNotice={setNotice} />}
+            {tab === 'chat' && can('chat.use') && <ChatTab setError={setError} me={me} />}
+            {tab === 'approvals' && (can('approvals.view') || can('approvals.decide') || can('problems.report')) && <ApprovalsTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'alerts' && can('alerts.view') && <AlertsTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'flags' && can('flags.manage') && <FlagsTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'security' && can('security.manage') && <SecurityTab setError={setError} setNotice={setNotice} />}
+            {tab === 'health' && can('health.view') && <HealthTab setError={setError} />}
           </main>
         </div>
       </div>

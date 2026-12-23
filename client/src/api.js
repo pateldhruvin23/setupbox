@@ -13,6 +13,15 @@ export const setGuestToken = (t) => (t ? localStorage.setItem('stb_guest_token',
 /** User token wins; otherwise fall back to a guest-remote token. */
 export const activeToken = () => getToken() || getGuestToken();
 
+export const getDeviceId = () => {
+  let id = localStorage.getItem('stb_device_id');
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random()}`);
+    localStorage.setItem('stb_device_id', id);
+  }
+  return id;
+};
+
 export async function api(path, options = {}) {
   const token = options.token ?? activeToken();
   const { token: _omit, ...rest } = options;
@@ -21,6 +30,7 @@ export async function api(path, options = {}) {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'X-Device-Id': getDeviceId(),
       ...(options.headers || {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,

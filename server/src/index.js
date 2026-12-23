@@ -26,6 +26,8 @@ const {
 } = require('./ytSync');
 const { resolveYoutubeChannel } = require('./ytResolve');
 const { createPushSender, normalizeNotificationPrefs } = require('./push');
+const { createAdminV8 } = require('./adminV8');
+const { deviceLabel } = require('./v8');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
 const {
@@ -87,6 +89,7 @@ const publicUser = (u) => ({
   permissions: effectivePermissions(u),
   isSuperAdmin: isSuperAdmin(u), isEmployee: isEmployee(u), isStaff: isStaff(u),
   lastActiveAt: u.lastActiveAt || null, last_active_at: u.lastActiveAt || null,
+  staffMeta: u.staffMeta || null,
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
 });
 
@@ -255,6 +258,14 @@ async function issueVerification(user) {
   );
   return { user: updated || user, emailSent };
 }
+
+/* ---------- v8 advanced admin (roles/tasks/chat/approvals/flags...) ---------- */
+const adminV8 = createAdminV8({
+  app, store, io, auth, wrap, fail, logAdmin, publicUser, staffUser,
+  sendPushToUsers, sendLinkEmail, appUrl, emailConfigured, emailProvider,
+  pushConfigured: () => pushSender.configured(), JWT_SECRET, adminEmails,
+  decorateChannel: (...args) => decorateChannel(...args),
+});
 
 function requireVerified(req) {
   if (!req.dbUser?.emailVerified) {
@@ -880,6 +891,7 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
 // no auth, no logging — just enough inbound traffic to stop Render's
 // free tier spinning the service down after ~15 idle minutes.
 app.get('/api/ping', (_req, res) => {
+  adminV8.notePing();
   res.set('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
@@ -892,7 +904,8 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true },
+  version: '8.0.0', flags: adminV8.flags(),
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -904,6 +917,9 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
   // account an employee with the invited permission toggles.
   const invite = isAdminEmail(normalizedEmail)
     ? null : await store.findEmployeeInviteByEmail(normalizedEmail).catch(() => null);
+  if (!adminV8.flagOn('registrations') && !invite && !isAdminEmail(normalizedEmail)) {
+    throw fail(503, 'New registrations are currently turned off by the admin', 'feature_disabled');
+  }
   const created = await store.createUser({
     email: normalizedEmail, name: name || '',
     passwordHash: await bcrypt.hash(password, 10),
@@ -925,7 +941,14 @@ app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
   const found = email && await store.findUserByEmail(String(email).trim().toLowerCase());
   if (!found || !(await bcrypt.compare(password || '', found.passwordHash))) throw fail(401, 'Wrong email or password');
   if (found.banned) throw fail(403, 'This account has been suspended', 'account_banned');
-  const user = await ensureAdminRole(found);
+  let user = await ensureAdminRole(found);
+  user = (await store.updateUser(user.id, {
+    staffMeta: {
+      ...(user.staffMeta || {}), lastLoginAt: new Date().toISOString(),
+      lastCountry: String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || (user.staffMeta || {}).lastCountry || 'Unknown'),
+      lastDevice: deviceLabel(req.headers['user-agent']),
+    },
+  }).catch(() => null)) || user;
   res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified });
 }));
 
@@ -1196,7 +1219,7 @@ app.get('/api/guide', auth, wrap(async (req, res) => {
 }));
 
 // Voice assistant intent parsing (clients also parse locally for speed).
-app.post('/api/voice/parse', auth, wrap(async (req, res) => {
+app.post('/api/voice/parse', auth, adminV8.guardFlag('voice', 'Voice assistant'), wrap(async (req, res) => {
   const text = String(req.body?.text || '').slice(0, 300);
   res.json({ intent: parseVoiceIntent(text), suggestions: VOICE_SUGGESTIONS });
 }));
@@ -1205,7 +1228,7 @@ app.post('/api/voice/parse', auth, wrap(async (req, res) => {
 // either return it for personal playback or send it to a paired TV
 // (select + restart from the beginning; live viewers elsewhere are
 // untouched because this only changes that TV's playback row).
-app.post('/api/catchup/play', auth, wrap(async (req, res) => {
+app.post('/api/catchup/play', auth, adminV8.guardFlag('catchup', 'Catch-up TV'), wrap(async (req, res) => {
   const { channelId, showId, startsAt, tvId } = req.body || {};
   if (!channelId || !showId || !startsAt) {
     throw fail(400, 'channelId, showId and startsAt are required');
@@ -1831,7 +1854,7 @@ app.get('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
   res.json({ follows: follows.map(publicFollow), syncMinutes: syncIntervalMinutes() });
 }));
 
-app.post('/api/channels/:id/youtube-follows', auth, ytResolveRateLimit, wrap(async (req, res) => {
+app.post('/api/channels/:id/youtube-follows', auth, adminV8.guardFlag('autoSync', 'YouTube auto-sync'), ytResolveRateLimit, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   requireVerified(req); // same gate as sharing/publishing
   const channel = await store.getChannel(req.params.id);
@@ -1902,7 +1925,7 @@ app.delete('/api/channels/:id/youtube-follows/:followId', auth, wrap(async (req,
 }));
 
 /* ---------- channel store (public channels) ---------- */
-app.get('/api/store', auth, wrap(async (req, res) => {
+app.get('/api/store', auth, adminV8.guardFlag('store', 'Channel store'), wrap(async (req, res) => {
   const [channels, mine] = await Promise.all([
     store.listPublicChannels(req.query.q || ''),
     store.listChannelsForUser(req.user.id),
@@ -1922,7 +1945,7 @@ app.get('/api/store', auth, wrap(async (req, res) => {
 // Adding from the store SUBSCRIBES (view-only membership, source='store')
 // instead of copying: owner edits show up for subscribers immediately,
 // and subscribers can never edit the channel or its shows.
-app.post('/api/store/:id/add', auth, wrap(async (req, res) => {
+app.post('/api/store/:id/add', auth, adminV8.guardFlag('store', 'Channel store'), wrap(async (req, res) => {
   const channel = await store.getChannel(req.params.id);
   if (!channel || !channel.isPublic) throw fail(404, 'Public channel not found');
   if (channel.ownerId === req.user.id) throw fail(400, 'That channel is already yours');
@@ -2068,7 +2091,7 @@ app.delete('/api/tvs/:id/guests/:guestId', auth, wrap(async (req, res) => {
 }));
 
 // Guest claims access with the code + PIN the owner gave them.
-app.post('/api/guest/claim', wrap(async (req, res) => {
+app.post('/api/guest/claim', adminV8.guardFlag('guestMode', 'Guest remote mode'), wrap(async (req, res) => {
   const session = await store.getGuestByCode(String(req.body?.guestCode || '').trim().toUpperCase());
   if (!session) throw fail(404, 'Guest code not found — check the code from the TV owner');
   if (!(await bcrypt.compare(String(req.body?.pin || ''), session.pinHash))) throw fail(401, 'Wrong PIN');
@@ -2129,6 +2152,7 @@ async function ytCached(key, loader) {
   return data;
 }
 async function ytApi(pathAndQuery) {
+  adminV8.noteYtCall(pathAndQuery.startsWith('search?') ? 100 : 1);
   let r;
   try {
     r = await fetch(`https://www.googleapis.com/youtube/v3/${pathAndQuery}&key=${process.env.YOUTUBE_API_KEY}`);
@@ -2198,6 +2222,7 @@ app.get('/api/youtube/search', auth, wrap(async (req, res) => {
   requireYoutubeKey('YouTube search');
   const q = String(req.query.q || '').trim();
   if (!q) throw fail(400, 'Search query q is required');
+  adminV8.recordSearch(req.user.id, q, 'youtube');
   const type = String(req.query.type || 'video').toLowerCase();
   if (!['video', 'channel'].includes(type)) throw fail(400, 'type must be video or channel');
   const pageToken = String(req.query.pageToken || '');
@@ -2306,7 +2331,7 @@ function validatePushSubscription(sub) {
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
-app.post('/api/push/subscribe', auth, wrap(async (req, res) => {
+app.post('/api/push/subscribe', auth, adminV8.guardFlag('push', 'Push notifications'), wrap(async (req, res) => {
   const subscription = validatePushSubscription(req.body?.subscription || req.body);
   const saved = await store.upsertPushSubscription(req.user.id, subscription);
   res.status(201).json({ ok: true, configured: pushSender.configured(), subscription: { id: saved.id, endpoint: saved.endpoint } });
@@ -2521,6 +2546,7 @@ app.get('/api/admin/me', auth, requireAdmin, wrap(async (req, res) => {
     presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, {
       label: v.label, hint: v.hint, permissions: v.permissions,
     }])),
+    flags: adminV8.flags(),
   });
 }));
 
@@ -2591,6 +2617,11 @@ app.patch('/api/admin/users/:id', auth, requireAdmin, wrap(async (req, res) => {
     }
   }
   if (!Object.keys(patch).length) throw fail(400, 'Nothing to update');
+  if (patch.banned === true) {
+    const approval = await adminV8.maybeApproval(req, 'user.ban',
+      { userId: target.id, banned: true }, `Ban user ${target.email}`);
+    if (approval) return adminV8.approvalResponse(res, approval);
+  }
   const user = await store.updateUser(target.id, patch);
   await logAdmin(req, 'user.update', 'user', target.id, patch);
   res.json({ user: adminUser(user) });
@@ -2604,6 +2635,9 @@ app.delete('/api/admin/users/:id', auth, requirePermission('users.delete'), wrap
     throw fail(403, 'Employees cannot delete a super admin', 'permission_denied');
   }
   if (isSuperAdmin(target)) throw fail(400, 'Demote this super admin before deleting the account');
+  const approval = await adminV8.maybeApproval(req, 'user.delete',
+    { userId: target.id }, `Delete user ${target.email}`);
+  if (approval) return adminV8.approvalResponse(res, approval);
   await logAdmin(req, 'user.delete', 'user', target.id, { email: target.email });
   await store.deleteUser(target.id);
   res.json({ ok: true });
@@ -2638,6 +2672,9 @@ app.patch('/api/admin/channels/:id', auth, requirePermission('channels.feature')
 app.delete('/api/admin/channels/:id', auth, requirePermission('channels.delete'), wrap(async (req, res) => {
   const target = await store.getChannel(req.params.id);
   if (!target) throw fail(404, 'Channel not found');
+  const approval = await adminV8.maybeApproval(req, 'channel.delete',
+    { channelId: target.id }, `Delete channel ${target.name}`);
+  if (approval) return adminV8.approvalResponse(res, approval);
   const members = await store.listMembers(target.id).catch(() => []);
   await logAdmin(req, 'channel.delete', 'channel', target.id, { name: target.name });
   await store.deleteChannel(target.id);
@@ -2653,14 +2690,17 @@ app.post('/api/admin/announcements', auth, requirePermission('announcements.send
   const body = String(req.body?.body || '').trim().slice(0, 1000);
   const url = String(req.body?.url || '/').trim().slice(0, 500) || '/';
   if (!title) throw fail(400, 'title is required');
-  const announcement = await store.createAnnouncement({
-    title, body, url, createdBy: req.user.id,
+  const target = ['all', 'new', 'verified', 'premium'].includes(req.body?.target) ? req.body.target : 'all';
+  if (target === 'all') {
+    const approval = await adminV8.maybeApproval(req, 'announcement.all',
+      { title, body, url, target }, `Announcement to everyone: ${title}`);
+    if (approval) return adminV8.approvalResponse(res, approval);
+  }
+  const { announcement, recipients, push } = await adminV8.sendAnnouncement({
+    title, body, url, target, createdBy: req.user.id,
   });
-  await logAdmin(req, 'announcement.create', 'announcement', announcement.id, { title });
-  io.emit('notification:announcement', { announcement });
-  const users = await store.listAllUsers('', 10000);
-  const push = await sendPushToUsers(users.map((u) => u.id), { title, body, url }, 'announcements');
-  res.status(201).json({ announcement, push });
+  await logAdmin(req, 'announcement.create', 'announcement', announcement.id, { title, target, recipients });
+  res.status(201).json({ announcement, push, recipients });
 }));
 
 app.get('/api/admin/audit', auth, requirePermission('audit.view'), wrap(async (req, res) => {
@@ -2753,6 +2793,20 @@ app.patch('/api/admin/employees/:id', auth, requireSuperAdmin, wrap(async (req, 
   if (body.permissions !== undefined || body.preset !== undefined) {
     patch.staffPermissions = resolvePermissionsInput(body);
     patch.staffPreset = body.preset && PRESETS[body.preset] ? body.preset : null;
+    // With a custom role assigned, direct toggle edits become
+    // per-employee overrides on top of the role.
+    const meta = { ...(target.staffMeta || {}) };
+    if (meta.roleId && body.permissions !== undefined) {
+      const role = await store.v8Get('staff_roles', meta.roleId).catch(() => null);
+      if (role) {
+        const base = normalizePermissions(role.permissions);
+        meta.overrides = {
+          add: patch.staffPermissions.filter((k) => !base.includes(k)),
+          remove: base.filter((k) => !patch.staffPermissions.includes(k)),
+        };
+        patch.staffMeta = meta;
+      }
+    }
   }
   if (body.suspended !== undefined) {
     if (typeof body.suspended !== 'boolean') throw fail(400, 'suspended must be true or false');
@@ -2772,6 +2826,7 @@ app.delete('/api/admin/employees/:id', auth, requireSuperAdmin, wrap(async (req,
   if (target && isEmployee(target)) {
     const user = await store.updateUser(target.id, {
       role: 'user', staffPermissions: null, staffPreset: null, staffSuspended: false,
+      staffMeta: { ...(target.staffMeta || {}), roleId: null, overrides: null },
     });
     await logAdmin(req, 'employee.remove', 'user', target.id, { email: target.email });
     return res.json({ ok: true, user: adminUser(user) });
@@ -2786,6 +2841,22 @@ app.delete('/api/admin/employees/:id', auth, requireSuperAdmin, wrap(async (req,
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 app.get('/api/admin/export/:kind', auth, requirePermission('data.export'), wrap(async (req, res) => {
   const kind = req.params.kind;
+  if (!isSuperAdmin(staffUser(req))) {
+    const approvedId = req.query.approvalId;
+    let approved = null;
+    if (approvedId) {
+      const row = await store.v8Get('approvals', approvedId).catch(() => null);
+      if (row && row.status === 'approved' && row.action === 'data.export'
+        && row.requestedBy === req.user.id && row.payload?.kind === kind && !row.usedAt) approved = row;
+    }
+    if (!approved) {
+      const approval = await adminV8.maybeApproval(req, 'data.export',
+        { kind }, `Export ${kind} data (CSV)`);
+      if (approval) return adminV8.approvalResponse(res, approval);
+    } else {
+      await store.v8Update('approvals', approved.id, { usedAt: new Date().toISOString() });
+    }
+  }
   let rows;
   if (kind === 'users') {
     const users = await store.listAllUsers('', 10000);
@@ -2835,6 +2906,7 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
 });
 
 app.use((err, _req, res, _next) => {
+  if (!err.status || err.status >= 500) adminV8.noteError(err);
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'That image is too large — logos, avatars and posters must be 500KB or smaller' });
   }
@@ -2863,6 +2935,7 @@ io.use(async (socket, next) => {
 });
 
 io.on('connection', (socket) => {
+  adminV8.presenceSocket(socket);
   if (socket.userId) socket.join(`user:${socket.userId}`); // reminder notifications
   // TV screen + every phone remote for that TV join the same room,
   // so 3 phones logged in at once all control (and see) the same TV.
@@ -2990,6 +3063,8 @@ async function backgroundTick() {
         }
       } catch (e) { console.error('reminder tick', e.message); }
     }
+    // 3) v8: scheduled announcements + alert evaluation.
+    await adminV8.jobs();
   } catch (e) {
     console.error('background tick', e.message);
   } finally {
@@ -3082,10 +3157,47 @@ async function seedDemo() {
       });
     }
   }
+  // v8 demo staff: an employee with a custom role, a task, chat + banner
+  // so the advanced admin can be explored in demo mode.
+  try {
+    const role = await store.v8Create('staff_roles', {
+      name: 'Content Lead', description: 'Demo custom role',
+      permissions: ['overview.view', 'live.view', 'channels.view', 'channels.feature',
+        'tasks.view', 'tasks.assign', 'chat.use', 'problems.report', 'dashboard.customize'],
+      approvalRequired: ['channel.delete', 'bulk.delete', 'flags.change'],
+      createdBy: user.id,
+    });
+    const employee = await store.createUser({
+      email: 'employee@example.com', name: 'Demo Employee', role: 'employee',
+      emailVerified: true, passwordHash: await bcrypt.hash('demo1234', 10),
+      staffPermissions: role.permissions, staffPreset: null,
+      staffMeta: { roleId: role.id, shiftStart: '09:00', shiftEnd: '17:00' },
+    });
+    await store.v8Create('staff_tasks', {
+      title: 'Review featured channels', description: 'Check the Store featured row looks good.',
+      priority: 'normal', deadline: new Date(Date.now() + 86400000).toISOString(),
+      status: 'todo', assigneeId: employee.id, assignerId: user.id, comments: [], completedAt: null,
+    });
+    const general = await store.v8Create('staff_chat_channels', {
+      slug: 'general', name: 'general', description: 'All staff', createdBy: user.id,
+    });
+    await store.v8Create('staff_messages', {
+      channelId: general.id, dmUserId: null, senderId: user.id,
+      senderName: 'Demo', text: 'Welcome to the staff chat!', pinned: true,
+    });
+    await store.v8Create('banners', {
+      title: 'Welcome to SetupBox', text: 'Your channels, live like real TV.',
+      imageUrl: '', linkUrl: '/guide', bg: '#0e7490', fg: '#ffffff',
+      kind: 'banner', audience: 'all', startsAt: null, endsAt: null, enabled: true,
+      createdBy: user.id,
+    });
+    console.log('Demo employee (in-memory mode): employee@example.com / demo1234');
+  } catch (e) { console.error('[v8 seed]', e.message); }
   console.log('Demo login (in-memory mode): demo@example.com / demo1234');
 }
 
 store.init()
+  .then(() => adminV8.loadFlags())
   .then(seedDemo)
   .then(promoteAdminEmails)
   .then(() => server.listen(PORT, () => {
@@ -3095,8 +3207,8 @@ store.init()
     // YouTube auto-sync: first check shortly after boot, then every
     // YT_SYNC_MINUTES (default 15). unref so it never holds the process.
     const ytSyncMs = syncIntervalMinutes() * 60 * 1000;
-    setTimeout(() => ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)), 20000).unref();
-    setInterval(() => ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)), ytSyncMs).unref();
+    setTimeout(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, 20000).unref();
+    setInterval(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, ytSyncMs).unref();
     console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min.`);
   }))
   .catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });

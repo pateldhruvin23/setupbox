@@ -77,6 +77,11 @@ function memoryStore() {
     guests = new Map(), reminders = new Map(), ytFollows = new Map(),
     pushSubs = new Map(), analyticsEvents = new Map(), adminAudit = new Map(),
     announcements = new Map(), employeeInvites = new Map();
+  // v8 advanced admin collections (generic JSON records, mirrored in PG).
+  const V8_COLLECTIONS = ['staff_roles','staff_tasks','attendance_records','staff_messages',
+    'staff_chat_channels','approvals','scheduled_announcements','banners','feature_flags',
+    'alerts','search_logs','trusted_devices'];
+  const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
   const assignDefined = (row, patch) => {
     for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) row[k] = v;
@@ -91,12 +96,14 @@ function memoryStore() {
         tokenVersion: 0, verificationTokenHash: null, verificationExpiresAt: null,
         resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null,
         banned: false, captionsEnabled: false, notificationPrefs: null,
-        staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null, ...u,
+        staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null,
+        staffMeta: null, ...u,
       };
       row.banned = !!row.banned;
       row.captionsEnabled = !!row.captionsEnabled;
       row.notificationPrefs = normalizePrefs(row.notificationPrefs);
       row.staffPermissions = parseJson(row.staffPermissions);
+      row.staffMeta = parseJson(row.staffMeta);
       row.staffSuspended = !!row.staffSuspended;
       row.theme = parseTheme(row.theme);
       row.screensaverSettings = parseJson(row.screensaverSettings);
@@ -120,6 +127,7 @@ function memoryStore() {
       if (p.banned !== undefined) p.banned = !!p.banned;
       if (p.captionsEnabled !== undefined) p.captionsEnabled = !!p.captionsEnabled;
       if (p.staffPermissions !== undefined) p.staffPermissions = parseJson(p.staffPermissions);
+      if (p.staffMeta !== undefined) p.staffMeta = parseJson(p.staffMeta);
       if (p.staffSuspended !== undefined) p.staffSuspended = !!p.staffSuspended;
       return assignDefined(u, p);
     },
@@ -482,6 +490,28 @@ function memoryStore() {
       for (const [k, v] of employeeInvites) if (v.email === e) { employeeInvites.delete(k); removed = true; }
       return removed;
     },
+
+    /* ----- v8: generic admin collections ----- */
+    async v8List(collection) {
+      return [...(v8[collection]?.values() || [])]
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    },
+    async v8Get(collection, rid) { return v8[collection]?.get(rid) || null; },
+    async v8Create(collection, data) {
+      const row = { id: id(), createdAt: new Date(), updatedAt: new Date(), ...(data || {}) };
+      v8[collection].set(row.id, row); return row;
+    },
+    async v8Update(collection, rid, patch) {
+      const row = v8[collection]?.get(rid); if (!row) return null;
+      assignDefined(row, patch || {}); row.updatedAt = new Date(); return row;
+    },
+    async v8Delete(collection, rid) { return v8[collection]?.delete(rid) || false; },
+    async dbStats() {
+      return { mode: 'memory', tables: {
+        users: users.size, channels: channels.size, shows: shows.size, tvs: tvs.size,
+        ...Object.fromEntries(Object.entries(v8).map(([k, m]) => [k, m.size])),
+      }, sizeBytes: null };
+    },
   };
 }
 
@@ -653,7 +683,23 @@ CREATE TABLE IF NOT EXISTS employee_invites (
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS programming_settings TEXT;
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
-ALTER TABLE shows ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';`;
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+-- v8 advanced admin: staff meta JSON on users + generic JSON-record
+-- tables (id + data + timestamps) for roles/tasks/attendance/chat/
+-- approvals/banners/flags/alerts/search logs/trusted devices.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_meta TEXT;
+CREATE TABLE IF NOT EXISTS staff_roles (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS staff_tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS attendance_records (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS staff_messages (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS staff_chat_channels (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS scheduled_announcements (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS banners (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS feature_flags (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS search_logs (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS trusted_devices (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -676,6 +722,7 @@ function pgStore(connectionString) {
     staffPreset: r.staff_preset || null,
     staffSuspended: !!r.staff_suspended,
     lastActiveAt: r.last_active_at || null,
+    staffMeta: parseJson(r.staff_meta),
   });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
@@ -753,6 +800,19 @@ function pgStore(connectionString) {
     status: r.status || 'pending', createdAt: r.created_at,
   });
 
+  const V8_TABLES = {
+    staff_roles: 'staff_roles', staff_tasks: 'staff_tasks',
+    attendance_records: 'attendance_records', staff_messages: 'staff_messages',
+    staff_chat_channels: 'staff_chat_channels', approvals: 'approvals',
+    scheduled_announcements: 'scheduled_announcements', banners: 'banners',
+    feature_flags: 'feature_flags', alerts: 'alerts', search_logs: 'search_logs',
+    trusted_devices: 'trusted_devices',
+  };
+  const v8Row = (r) => r && ({
+    ...(parseJson(r.data) || {}), id: r.id,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  });
+
   const store = {
     mode: 'postgres',
     async init() {
@@ -761,8 +821,8 @@ function pgStore(connectionString) {
       await pool.query(MIGRATION_SQL);
     },
     async createUser(u) {
-      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
         [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
           u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
           Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
@@ -771,7 +831,8 @@ function pgStore(connectionString) {
           !!u.banned, !!u.captionsEnabled,
           u.notificationPrefs ? JSON.stringify(normalizePrefs(u.notificationPrefs)) : null,
           u.staffPermissions ? JSON.stringify(u.staffPermissions) : null,
-          u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null]));
+          u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null,
+          u.staffMeta ? JSON.stringify(u.staffMeta) : null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
@@ -789,7 +850,7 @@ function pgStore(connectionString) {
           avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
           verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14,
           banned=$15, captions_enabled=$16, notification_prefs=$17,
-          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21
+          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22
         WHERE id=$1 RETURNING *`,
         [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
           n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
@@ -799,7 +860,8 @@ function pgStore(connectionString) {
           !!n.banned, !!n.captionsEnabled,
           n.notificationPrefs ? JSON.stringify(normalizePrefs(n.notificationPrefs)) : null,
           n.staffPermissions ? JSON.stringify(n.staffPermissions) : null,
-          n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null]));
+          n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null,
+          n.staffMeta ? JSON.stringify(n.staffMeta) : null]));
     },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',
@@ -1178,6 +1240,47 @@ function pgStore(connectionString) {
       const rows = await q('DELETE FROM employee_invites WHERE email=$1 RETURNING id',
         [String(email || '').trim().toLowerCase()]);
       return rows.length > 0;
+    },
+    /* ----- v8: generic admin collections (JSON records) ----- */
+    async v8List(collection) {
+      const table = V8_TABLES[collection]; if (!table) return [];
+      const rows = await q(`SELECT * FROM ${table} ORDER BY created_at DESC LIMIT 5000`);
+      return rows.map(v8Row);
+    },
+    async v8Get(collection, rid) {
+      const table = V8_TABLES[collection]; if (!table) return null;
+      return v8Row(await one(`SELECT * FROM ${table} WHERE id=$1`, [rid]));
+    },
+    async v8Create(collection, data) {
+      const table = V8_TABLES[collection];
+      const rowId = (data && data.id) || id();
+      const { id: _omit, createdAt: _c, updatedAt: _u, ...rest } = data || {};
+      return v8Row(await one(
+        `INSERT INTO ${table}(id,data) VALUES($1,$2) RETURNING *`,
+        [rowId, JSON.stringify(rest)]));
+    },
+    async v8Update(collection, rid, patch) {
+      const cur = await store.v8Get(collection, rid); if (!cur) return null;
+      const { id: _i, createdAt, updatedAt: _u, ...rest } = { ...cur, ...(patch || {}) };
+      const table = V8_TABLES[collection];
+      return v8Row(await one(
+        `UPDATE ${table} SET data=$2, updated_at=now() WHERE id=$1 RETURNING *`,
+        [rid, JSON.stringify(rest)]));
+    },
+    async v8Delete(collection, rid) {
+      const table = V8_TABLES[collection]; if (!table) return false;
+      const rows = await q(`DELETE FROM ${table} WHERE id=$1 RETURNING id`, [rid]);
+      return rows.length > 0;
+    },
+    async dbStats() {
+      const tables = {};
+      for (const t of ['users','channels','shows','tvs', ...Object.values(V8_TABLES)]) {
+        try { tables[t] = Number((await one(`SELECT COUNT(*)::int AS n FROM ${t}`))?.n) || 0; }
+        catch { tables[t] = null; }
+      }
+      let sizeBytes = null;
+      try { sizeBytes = Number((await one('SELECT pg_database_size(current_database()) AS n'))?.n) || null; } catch { /* ignore */ }
+      return { mode: 'postgres', tables, sizeBytes };
     },
   };
   return store;

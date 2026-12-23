@@ -1,0 +1,1096 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, API_BASE, getToken, getSocket } from './api.js';
+import { fmtNum } from './v6.js';
+
+/** v8 advanced admin sections (white theme, adm-* classes). */
+const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+}) : '—');
+const fmtH = (sec) => `${Math.floor((sec || 0) / 3600)}h ${Math.round(((sec || 0) % 3600) / 60)}m`;
+const Avatar = ({ user }) => (
+  <span className="adm-avatar">{(user?.name || user?.email || '?').slice(0, 1).toUpperCase()}</span>
+);
+function Toggle({ checked, onChange, label, hint }) {
+  return (
+    <label className="adm-perm-row">
+      <span>{label}{hint && <small>{hint}</small>}</span>
+      <span className="adm-switch">
+        <input type="checkbox" checked={!!checked} aria-label={label}
+          onChange={(e) => onChange(e.target.checked)} /><i />
+      </span>
+    </label>
+  );
+}
+function PermissionToggles({ defs, value, onChange }) {
+  const groups = useMemo(() => {
+    const out = [];
+    for (const d of defs || []) {
+      let g = out.find((x) => x.name === d.group);
+      if (!g) { g = { name: d.group, items: [] }; out.push(g); }
+      g.items.push(d);
+    }
+    return out;
+  }, [defs]);
+  const set = (key, on) => onChange(on ? [...new Set([...value, key])] : value.filter((k) => k !== key));
+  return (
+    <div>{groups.map((g) => (
+      <div key={g.name} className="adm-perm-group"><h4>{g.name}</h4>
+        {g.items.map((d) => (
+          <Toggle key={d.key} label={d.label} hint={d.hint}
+            checked={value.includes(d.key)} onChange={(on) => set(d.key, on)} />
+        ))}
+      </div>
+    ))}</div>
+  );
+}
+async function downloadCsv(path, name, setError) {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.message || d.error || `Export failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { setError(e); }
+}
+const useLoad = (path, setError, deps = []) => {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(() => {
+    setLoading(true);
+    return api(path).then(setData).catch(setError).finally(() => setLoading(false));
+  }, [path]); // eslint-disable-line
+  useEffect(() => { reload(); }, [reload, ...deps]); // eslint-disable-line
+  return { data, loading, reload, setData };
+};
+
+/* ---------- 19 Live dashboard + 21 widgets ---------- */
+export function LiveTab({ setError, setNotice, can }) {
+  const { data, reload } = useLoad('/api/admin/live', setError);
+  const [layout, setLayout] = useState([]);
+  const [widgets, setWidgets] = useState([]);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    const t = setInterval(reload, 15000);
+    api('/api/admin/dashboard-layout').then((d) => { setLayout(d.layout); setWidgets(d.widgets); }).catch(() => {});
+    return () => clearInterval(t);
+  }, [reload]);
+  if (!data) return <div className="adm-skel" />;
+  const label = (k) => widgets.find((w) => w.key === k)?.label || k;
+  const move = (i, dir) => {
+    const next = [...layout]; const j = i + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]]; setLayout(next);
+  };
+  const saveLayout = async () => {
+    try {
+      await api('/api/admin/dashboard-layout', { method: 'PUT', body: { layout } });
+      setEditing(false); setNotice('Dashboard layout saved.');
+    } catch (e) { setError(e); }
+  };
+  const maxViewers = Math.max(1, ...(data.viewersChart || []).map((r) => r.viewers));
+  const widgetBody = {
+    live: (
+      <div className="adm-stats">
+        <div className="adm-stat"><strong>{fmtNum(data.onlineNow)}</strong><span>Online now</span></div>
+        <div className="adm-stat"><strong>{fmtNum(data.watchingNow)}</strong><span>Watching now</span></div>
+        <div className="adm-stat"><strong>{fmtNum(data.onlineStaff)}</strong><span>Staff online</span></div>
+      </div>
+    ),
+    totals: (
+      <div className="adm-stats">
+        {[['Users', data.totals?.users], ['Channels', data.totals?.channels],
+          ['Shows', data.totals?.shows], ['Store channels', data.totals?.storeChannels]]
+          .map(([l, v]) => <div key={l} className="adm-stat"><strong>{fmtNum(v)}</strong><span>{l}</span></div>)}
+      </div>
+    ),
+    signups: <p className="adm-big-num">{fmtNum(data.signupsToday)} <small>signups today</small></p>,
+    watching: (data.watchingByChannel || []).length ? (
+      <ul className="adm-mini">{data.watchingByChannel.map((c) => (
+        <li key={c.channelId}><span className="grow"><strong>{c.name}</strong></span>
+          <span className="adm-badge adm-badge--accent">{c.viewers} watching</span></li>
+      ))}</ul>
+    ) : <p className="adm-muted adm-small">Nobody watching right now.</p>,
+    activity: (
+      <ul className="adm-mini">{(data.activity || []).slice(0, 8).map((a) => (
+        <li key={a.id}><span className="grow"><strong>{a.actorName}</strong>
+          <small>{a.action} · {fmtDT(a.createdAt)}</small></span></li>
+      ))}</ul>
+    ),
+    tasks: <p className="adm-big-num">{fmtNum(data.overdueTasks)} <small>overdue tasks</small></p>,
+    approvals: <p className="adm-big-num">{fmtNum(data.pendingApprovals)} <small>pending approvals</small></p>,
+    alerts: <p className="adm-big-num">{fmtNum(data.openAlerts)} <small>open alerts</small></p>,
+  };
+  return (
+    <>
+      <div className="adm-toolbar">
+        <span className="adm-live-dot" /> Live · auto-refreshes every 15s
+        <span className="grow" />
+        <button type="button" className="adm-btn" onClick={reload}>Refresh</button>
+        <button type="button" className="adm-btn" onClick={() => setEditing(!editing)}>
+          {editing ? 'Close' : 'Customise widgets'}
+        </button>
+      </div>
+      {editing && (
+        <section className="adm-card">
+          <h3>Your dashboard widgets</h3>
+          <p className="adm-muted adm-small">Reorder with ↑ ↓ (or drag on desktop), hide what you do not need. Saved per staff account.</p>
+          {layout.map((w, i) => (
+            <div key={w.key} className="adm-widget-row" draggable
+              onDragStart={(e) => e.dataTransfer.setData('text/plain', String(i))}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                const from = Number(e.dataTransfer.getData('text/plain'));
+                const next = [...layout]; const [item] = next.splice(from, 1);
+                next.splice(i, 0, item); setLayout(next);
+              }}>
+              <span className="grow">{label(w.key)}</span>
+              <button type="button" className="adm-btn adm-btn--sm" onClick={() => move(i, -1)}>↑</button>
+              <button type="button" className="adm-btn adm-btn--sm" onClick={() => move(i, 1)}>↓</button>
+              <Toggle label="Show" checked={!w.hidden} onChange={(on) => setLayout(
+                layout.map((x) => (x.key === w.key ? { ...x, hidden: !on } : x)))} />
+            </div>
+          ))}
+          <button type="button" className="adm-btn adm-btn--primary" onClick={saveLayout}>Save layout</button>
+        </section>
+      )}
+      <div className="adm-widget-grid">
+        {(layout.length ? layout : Object.keys(widgetBody).map((key) => ({ key })))
+          .filter((w) => !w.hidden && widgetBody[w.key])
+          .map((w) => (
+            <section key={w.key} className="adm-card"><h3>{label(w.key)}</h3>{widgetBody[w.key]}</section>
+          ))}
+      </div>
+      <section className="adm-card">
+        <h3>Viewers — last 12 hours</h3>
+        <div className="adm-bars">{(data.viewersChart || []).map((r, i) => (
+          <div key={i} className="adm-bar-col" title={`${fmtDT(r.hour)}: ${r.viewers}`}>
+            <span className="adm-bar-track"><i style={{ height: `${Math.max(r.viewers ? 6 : 0, (r.viewers / maxViewers) * 100)}%` }} /></span>
+            <span className="adm-bar-label">{new Date(r.hour).getHours()}:00</span>
+          </div>
+        ))}</div>
+      </section>
+      {can('alerts.view') && data.openAlerts > 0 && (
+        <p className="adm-banner adm-banner--error">{data.openAlerts} open alert(s) — see System → Alerts.</p>
+      )}
+    </>
+  );
+}
+
+/* ---------- 3 Employee activity ---------- */
+export function ActivityTab({ setError }) {
+  const { data, reload } = useLoad('/api/admin/activity', setError);
+  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
+  if (!data) return <div className="adm-skel" />;
+  return (
+    <div className="adm-two">
+      <section className="adm-card">
+        <h3>Staff</h3>
+        <ul className="adm-mini">{data.employees.map((u) => (
+          <li key={u.id}><Avatar user={u} />
+            <span className="grow"><strong>{u.name || u.email}</strong>
+              <small>{u.email} · last login {fmtDT(u.lastLoginAt)} · {u.actionsToday} actions today · {u.actionsWeek} this week</small></span>
+            <span className={`adm-badge ${u.online ? 'adm-badge--ok' : ''}`}>{u.online ? 'Online' : 'Offline'}</span>
+          </li>
+        ))}</ul>
+      </section>
+      <section className="adm-card">
+        <h3>Recent staff actions</h3>
+        <ul className="adm-mini">{data.feed.slice(0, 20).map((a) => (
+          <li key={a.id}><span className="grow"><strong>{a.actorName}</strong>
+            <small>{a.action}{a.targetType ? ` · ${a.targetType}` : ''} · {fmtDT(a.createdAt)}</small></span></li>
+        ))}</ul>
+      </section>
+    </div>
+  );
+}
+
+/* ---------- 2 Custom roles builder ---------- */
+export function RolesTab({ setError, setNotice }) {
+  const { data, reload } = useLoad('/api/admin/roles', setError);
+  const [editing, setEditing] = useState(null); // role or 'new'
+  const [form, setForm] = useState({ name: '', description: '', permissions: [], approvalRequired: [] });
+  if (!data) return <div className="adm-skel" />;
+  const open = (role) => {
+    setEditing(role || 'new');
+    setForm(role ? {
+      name: role.name, description: role.description || '',
+      permissions: role.permissions || [], approvalRequired: role.approvalRequired || [],
+    } : { name: '', description: '', permissions: [], approvalRequired: [] });
+  };
+  const save = async () => {
+    try {
+      if (editing === 'new') await api('/api/admin/roles', { method: 'POST', body: form });
+      else await api(`/api/admin/roles/${editing.id}`, { method: 'PATCH', body: form });
+      setEditing(null); setNotice('Role saved — assigned employees updated instantly.'); reload();
+    } catch (e) { setError(e); }
+  };
+  const act = async (fn, msg) => { try { await fn(); setNotice(msg); reload(); } catch (e) { setError(e); } };
+  return (
+    <>
+      <div className="adm-toolbar">
+        <p className="adm-muted adm-small grow">Custom roles with permission toggles. Assign a role in Employees → Edit → Role; per-employee overrides still apply on top.</p>
+        <button type="button" className="adm-btn adm-btn--primary" onClick={() => open(null)}>New role</button>
+      </div>
+      <section className="adm-card">
+        {data.roles.length === 0 && <p className="adm-muted">No custom roles yet. Built-in presets (Support, Moderator, Analyst, Manager) still work in Employees.</p>}
+        <ul className="adm-mini">{data.roles.map((r) => (
+          <li key={r.id}><span className="grow"><strong>{r.name}</strong>
+            <small>{r.description || '—'} · {(r.permissions || []).length} features · {r.memberCount} employee(s)</small></span>
+            <button type="button" className="adm-btn adm-btn--sm" onClick={() => open(r)}>Edit</button>
+            <button type="button" className="adm-btn adm-btn--sm"
+              onClick={() => act(() => api(`/api/admin/roles/${r.id}/clone`, { method: 'POST' }), 'Role cloned.')}>Clone</button>
+            <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
+              onClick={() => { if (window.confirm(`Delete role ${r.name}? Employees keep their current toggles.`)) act(() => api(`/api/admin/roles/${r.id}`, { method: 'DELETE' }), 'Role deleted.'); }}>Delete</button>
+          </li>
+        ))}</ul>
+      </section>
+      {editing && (
+        <div className="adm-drawer-wrap" role="dialog" aria-label="Role editor">
+          <div className="adm-drawer">
+            <div className="adm-drawer-head"><h3>{editing === 'new' ? 'New role' : `Edit ${editing.name}`}</h3>
+              <button type="button" className="adm-btn adm-btn--sm" onClick={() => setEditing(null)}>Close</button></div>
+            <label className="adm-field">Role name
+              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Content Lead" /></label>
+            <label className="adm-field">Description
+              <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+            <h4>Features this role can see</h4>
+            <PermissionToggles defs={data.permissionDefs} value={form.permissions}
+              onChange={(permissions) => setForm({ ...form, permissions })} />
+            <h4>Major actions needing super-admin approval</h4>
+            {(data.approvalActions || []).map((a) => (
+              <Toggle key={a.key} label={a.label} checked={form.approvalRequired.includes(a.key)}
+                onChange={(on) => setForm({
+                  ...form,
+                  approvalRequired: on ? [...form.approvalRequired, a.key]
+                    : form.approvalRequired.filter((k) => k !== a.key),
+                })} />
+            ))}
+            <button type="button" className="adm-btn adm-btn--primary" onClick={save}>Save role</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* Employee meta editor (role / overrides / approvals / IP / device / shift) */
+export function EmployeeMetaEditor({ employee, setError, setNotice, onSaved }) {
+  const [roles, setRoles] = useState([]);
+  const [approvalActions, setApprovalActions] = useState([]);
+  const meta = employee.staffMeta || {};
+  const [form, setForm] = useState({
+    roleId: meta.roleId || '',
+    approvalRequired: meta.approvalRequired || [],
+    allowedIps: (meta.allowedIps || []).join(', '),
+    deviceRestriction: !!meta.deviceRestriction,
+    shiftStart: meta.shiftStart || '', shiftEnd: meta.shiftEnd || '',
+  });
+  useEffect(() => {
+    api('/api/admin/roles').then((d) => { setRoles(d.roles); setApprovalActions(d.approvalActions || []); }).catch(() => {});
+  }, []);
+  const save = async () => {
+    try {
+      const d = await api(`/api/admin/employees/${employee.id}/meta`, {
+        method: 'PATCH',
+        body: { ...form, roleId: form.roleId || null },
+      });
+      setNotice('Employee access settings saved.'); onSaved?.(d.employee);
+    } catch (e) { setError(e); }
+  };
+  return (
+    <div className="adm-meta-editor">
+      <h4>Role, approvals &amp; security</h4>
+      <label className="adm-field">Custom role
+        <select value={form.roleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })}>
+          <option value="">No role — use toggles above</option>
+          {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <small>Role features + the toggles above as per-employee overrides.</small>
+      </label>
+      <p className="adm-muted adm-small">Major actions needing your approval:</p>
+      {approvalActions.map((a) => (
+        <Toggle key={a.key} label={a.label} checked={form.approvalRequired.includes(a.key)}
+          onChange={(on) => setForm({
+            ...form,
+            approvalRequired: on ? [...form.approvalRequired, a.key]
+              : form.approvalRequired.filter((k) => k !== a.key),
+          })} />
+      ))}
+      <label className="adm-field">Allowed IPs (comma separated, CIDR ok — empty = any)
+        <input value={form.allowedIps} placeholder="203.0.113.10, 198.51.100.0/24"
+          onChange={(e) => setForm({ ...form, allowedIps: e.target.value })} /></label>
+      <Toggle label="Trusted-device restriction" hint="New devices need your approval in System → Security"
+        checked={form.deviceRestriction}
+        onChange={(on) => setForm({ ...form, deviceRestriction: on })} />
+      <div className="adm-two">
+        <label className="adm-field">Shift start<input type="time" value={form.shiftStart}
+          onChange={(e) => setForm({ ...form, shiftStart: e.target.value })} /></label>
+        <label className="adm-field">Shift end<input type="time" value={form.shiftEnd}
+          onChange={(e) => setForm({ ...form, shiftEnd: e.target.value })} /></label>
+      </div>
+      <button type="button" className="adm-btn" onClick={save}>Save access settings</button>
+    </div>
+  );
+}
+
+/* ---------- 4 Tasks ---------- */
+export function TasksTab({ setError, setNotice, can, me }) {
+  const { data, reload } = useLoad('/api/admin/tasks', setError);
+  const [form, setForm] = useState({ title: '', description: '', assigneeId: '', priority: 'normal', deadline: '' });
+  const [filter, setFilter] = useState('all');
+  if (!data) return <div className="adm-skel" />;
+  const create = async () => {
+    try {
+      await api('/api/admin/tasks', { method: 'POST', body: { ...form, deadline: form.deadline || null } });
+      setForm({ ...form, title: '', description: '' }); setNotice('Task assigned.'); reload();
+    } catch (e) { setError(e); }
+  };
+  const patch = async (task, body) => {
+    try { await api(`/api/admin/tasks/${task.id}`, { method: 'PATCH', body }); reload(); }
+    catch (e) { setError(e); }
+  };
+  const tasks = data.tasks.filter((t) => filter === 'all'
+    || (filter === 'mine' && t.assigneeId === me.user.id)
+    || (filter === 'overdue' && t.overdue) || t.status === filter);
+  return (
+    <>
+      {can('tasks.assign') && (
+        <section className="adm-card"><h3>Assign a task</h3>
+          <div className="adm-form-grid">
+            <label className="adm-field">Title<input value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Review 10 channels" /></label>
+            <label className="adm-field">Employee
+              <select value={form.assigneeId} onChange={(e) => setForm({ ...form, assigneeId: e.target.value })}>
+                <option value="">Choose…</option>
+                {data.employees.map((u) => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
+              </select></label>
+            <label className="adm-field">Priority
+              <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+                {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p}>{p}</option>)}
+              </select></label>
+            <label className="adm-field">Deadline<input type="datetime-local" value={form.deadline}
+              onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></label>
+          </div>
+          <label className="adm-field">Description<textarea rows="2" value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+          <button type="button" className="adm-btn adm-btn--primary" onClick={create}>Assign task</button>
+        </section>
+      )}
+      <div className="adm-toolbar">
+        {['all', 'mine', 'todo', 'in_progress', 'done', 'overdue'].map((f) => (
+          <button key={f} type="button" className={`adm-chip ${filter === f ? 'on' : ''}`}
+            onClick={() => setFilter(f)}>{f.replace('_', ' ')}</button>
+        ))}
+      </div>
+      <section className="adm-card">
+        {tasks.length === 0 && <p className="adm-muted">No tasks here.</p>}
+        <ul className="adm-mini">{tasks.map((t) => (
+          <li key={t.id} className={t.overdue ? 'adm-overdue' : ''}>
+            <span className="grow"><strong>{t.title}</strong>
+              <small>{t.assigneeName} · {t.priority}{t.deadline ? ` · due ${fmtDT(t.deadline)}` : ''}
+                {t.overdue ? ' · OVERDUE' : ''}{t.description ? ` · ${t.description}` : ''}</small>
+              {(t.comments || []).map((c) => (
+                <small key={c.id} className="adm-comment">{c.name}: {c.text}</small>
+              ))}</span>
+            <select aria-label="Task status" value={t.status}
+              onChange={(e) => patch(t, { status: e.target.value })}>
+              <option value="todo">To do</option>
+              <option value="in_progress">In progress</option>
+              <option value="done">Done</option>
+            </select>
+            <button type="button" className="adm-btn adm-btn--sm" onClick={() => {
+              const comment = window.prompt('Add a comment');
+              if (comment) patch(t, { comment });
+            }}>Comment</button>
+          </li>
+        ))}</ul>
+      </section>
+    </>
+  );
+}
+
+/* ---------- 5 Attendance ---------- */
+export function AttendanceTab({ setError, setNotice, can }) {
+  const { data, reload } = useLoad('/api/admin/attendance?days=7', setError);
+  const act = async (action) => {
+    try {
+      await api(`/api/admin/attendance/${action}`, { method: 'POST' });
+      setNotice(`Attendance: ${action.replace('-', ' ')} recorded.`); reload();
+    } catch (e) { setError(e); }
+  };
+  if (!data) return <div className="adm-skel" />;
+  const mineToday = (data.mine || []).find((r) => !r.clockOutAt);
+  const weekHours = (data.mine || []).reduce((s, r) => s + (r.workedSeconds || 0), 0);
+  return (
+    <>
+      <section className="adm-card"><h3>My attendance</h3>
+        <p className="adm-muted adm-small">
+          {mineToday ? `Clocked in ${fmtDT(mineToday.clockInAt)} · ${fmtH(mineToday.workedSeconds)} today${mineToday.onBreak ? ' · on break' : ''}`
+            : 'Not clocked in.'} · {fmtH(weekHours)} in the last 7 days.
+        </p>
+        <div className="adm-toolbar">
+          {!mineToday && <button type="button" className="adm-btn adm-btn--primary" onClick={() => act('clock-in')}>Clock in</button>}
+          {mineToday && !mineToday.onBreak && <button type="button" className="adm-btn" onClick={() => act('break-start')}>Start break</button>}
+          {mineToday?.onBreak && <button type="button" className="adm-btn" onClick={() => act('break-end')}>End break</button>}
+          {mineToday && <button type="button" className="adm-btn adm-btn--danger" onClick={() => act('clock-out')}>Clock out</button>}
+          {(can('attendance.manage') || can('data.export')) && (
+            <button type="button" className="adm-btn"
+              onClick={() => downloadCsv('/api/admin/attendance/export', 'setupbox-attendance.csv', setError)}>Export CSV</button>
+          )}
+        </div>
+      </section>
+      {(data.absent || []).length > 0 && (
+        <p className="adm-banner adm-banner--error">Absent today: {data.absent.map((a) => a.userName).join(', ')}</p>
+      )}
+      <section className="adm-card"><h3>{data.canAll ? 'Team timesheet (7 days)' : 'My timesheet (7 days)'}</h3>
+        <div className="adm-table-wrap"><table className="adm-table">
+          <thead><tr><th>Employee</th><th>Clock in</th><th>Clock out</th><th>Worked</th><th>Flags</th></tr></thead>
+          <tbody>{data.records.map((r) => (
+            <tr key={r.id}><td>{r.userName}</td><td>{fmtDT(r.clockInAt)}</td>
+              <td>{r.clockOutAt ? fmtDT(r.clockOutAt) : '—'}</td><td>{fmtH(r.workedSeconds)}</td>
+              <td>{(r.flags || []).map((f) => <span key={f} className="adm-badge adm-badge--bad">{f}</span>)}</td></tr>
+          ))}</tbody>
+        </table></div>
+      </section>
+    </>
+  );
+}
+
+/* Clock button for sidebar (all staff) */
+export function ClockButton({ setError, setNotice }) {
+  const [open, setOpen] = useState(null);
+  const load = useCallback(() => {
+    api('/api/admin/attendance?days=1').then((d) => {
+      setOpen((d.mine || []).find((r) => !r.clockOutAt) || false);
+    }).catch(() => setOpen(false));
+  }, []);
+  useEffect(load, [load]);
+  if (open === null) return null;
+  const act = async () => {
+    try {
+      await api(`/api/admin/attendance/${open ? 'clock-out' : 'clock-in'}`, { method: 'POST' });
+      setNotice(open ? 'Clocked out.' : 'Clocked in.'); load();
+    } catch (e) { setError(e); }
+  };
+  return (
+    <button type="button" className="adm-btn adm-clock" onClick={act}>
+      {open ? `Clock out · ${fmtH(open.workedSeconds)}` : 'Clock in'}
+    </button>
+  );
+}
+
+/* ---------- 6 Performance ---------- */
+export function PerformanceTab({ setError }) {
+  const [period, setPeriod] = useState('week');
+  const { data } = useLoad(`/api/admin/performance?period=${period}`, setError, [period]);
+  const maxDone = Math.max(1, ...(data?.rows || []).map((r) => r.tasksDone));
+  return (
+    <>
+      <div className="adm-toolbar">
+        {['week', 'month'].map((p) => (
+          <button key={p} type="button" className={`adm-chip ${period === p ? 'on' : ''}`}
+            onClick={() => setPeriod(p)}>{p === 'week' ? 'This week' : 'This month'}</button>
+        ))}
+        <span className="grow" />
+        <button type="button" className="adm-btn"
+          onClick={() => downloadCsv(`/api/admin/performance/export?period=${period}`, `setupbox-performance-${period}.csv`, setError)}>Export CSV</button>
+      </div>
+      {!data ? <div className="adm-skel" /> : (
+        <section className="adm-card">
+          <div className="adm-table-wrap"><table className="adm-table">
+            <thead><tr><th>Employee</th><th>Tasks done</th><th>On time</th><th>Overdue</th>
+              <th>Actions</th><th>Hours</th><th>Approvals</th></tr></thead>
+            <tbody>{data.rows.map((r) => (
+              <tr key={r.userId}><td><strong>{r.name}</strong><small className="adm-muted"> {r.email}</small>
+                <span className="adm-perf-bar"><i style={{ width: `${(r.tasksDone / maxDone) * 100}%` }} /></span></td>
+                <td>{r.tasksDone}/{r.tasksAssigned}</td>
+                <td>{r.onTimeRate == null ? '—' : `${r.onTimeRate}%`}</td>
+                <td>{r.tasksOverdue}</td><td>{r.actions}</td>
+                <td>{r.attendanceHours}h</td><td>{r.approvalsHandled}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      )}
+    </>
+  );
+}
+
+/* ---------- 7 Internal chat ---------- */
+export function ChatTab({ setError, me }) {
+  const { data, reload } = useLoad('/api/admin/chat/channels', setError);
+  const [active, setActive] = useState(null); // {type:'channel'|'dm', id, label}
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [typing, setTyping] = useState('');
+  const [newChannel, setNewChannel] = useState('');
+  const bottomRef = useRef(null);
+  const loadMessages = useCallback(async (target) => {
+    if (!target) return;
+    const q = target.type === 'channel' ? `channelId=${target.id}` : `dmUserId=${target.id}`;
+    const d = await api(`/api/admin/chat/messages?${q}`);
+    setMessages(d.messages);
+    api('/api/admin/chat/read', {
+      method: 'POST',
+      body: target.type === 'channel' ? { channelId: target.id } : { dmUserId: target.id },
+    }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!active && data?.channels?.length) {
+      const general = data.channels.find((c) => c.slug === 'general') || data.channels[0];
+      setActive({ type: 'channel', id: general.id, label: `#${general.name}` });
+    }
+  }, [data, active]);
+  useEffect(() => { loadMessages(active).catch(setError); }, [active, loadMessages, setError]);
+  useEffect(() => {
+    const socket = getSocket();
+    if (active?.type === 'channel') socket.emit('staffchat:join', active.id);
+    const onMsg = ({ message }) => {
+      const relevant = active && ((active.type === 'channel' && message.channelId === active.id)
+        || (active.type === 'dm' && ((message.senderId === active.id && message.dmUserId === me.user.id)
+          || (message.senderId === me.user.id && message.dmUserId === active.id))));
+      if (relevant) setMessages((m) => [...m.filter((x) => x.id !== message.id), message]);
+      reload();
+    };
+    const onTyping = () => { setTyping('Someone is typing…'); setTimeout(() => setTyping(''), 2500); };
+    socket.on('staff:message', onMsg);
+    socket.on('staff:typing', onTyping);
+    return () => { socket.off('staff:message', onMsg); socket.off('staff:typing', onTyping); };
+  }, [active, me.user.id, reload]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  if (!data) return <div className="adm-skel" />;
+  const send = async () => {
+    if (!text.trim() || !active) return;
+    try {
+      const d = await api('/api/admin/chat/messages', {
+        method: 'POST',
+        body: active.type === 'channel' ? { channelId: active.id, text } : { dmUserId: active.id, text },
+      });
+      setMessages((m) => [...m.filter((x) => x.id !== d.message.id), d.message]);
+      setText('');
+    } catch (e) { setError(e); }
+  };
+  const pinned = messages.filter((m) => m.pinned);
+  return (
+    <div className="adm-chat">
+      <aside className="adm-chat-side">
+        <h4>Channels</h4>
+        {data.channels.map((c) => (
+          <button key={c.id} type="button"
+            className={active?.id === c.id ? 'on' : ''}
+            onClick={() => setActive({ type: 'channel', id: c.id, label: `#${c.name}` })}>
+            #{c.name}{c.unread > 0 && <span className="adm-unread">{c.unread}</span>}
+          </button>
+        ))}
+        <div className="adm-chat-new">
+          <input value={newChannel} placeholder="New channel" aria-label="New channel name"
+            onChange={(e) => setNewChannel(e.target.value)} />
+          <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
+            try {
+              await api('/api/admin/chat/channels', { method: 'POST', body: { name: newChannel } });
+              setNewChannel(''); reload();
+            } catch (e) { setError(e); }
+          }}>Add</button>
+        </div>
+        <h4>Direct messages</h4>
+        {data.staff.map((u) => (
+          <button key={u.id} type="button" className={active?.id === u.id ? 'on' : ''}
+            onClick={() => setActive({ type: 'dm', id: u.id, label: u.name || u.email })}>
+            <span className={`adm-dot ${u.online ? 'on' : ''}`} />{u.name || u.email}
+            {u.unread > 0 && <span className="adm-unread">{u.unread}</span>}
+          </button>
+        ))}
+      </aside>
+      <section className="adm-chat-main">
+        <h3>{active?.label || 'Staff chat'}</h3>
+        {pinned.length > 0 && (
+          <div className="adm-pinned">📌 {pinned[pinned.length - 1].senderName}: {pinned[pinned.length - 1].text}</div>
+        )}
+        <div className="adm-chat-msgs">
+          {messages.map((m) => (
+            <div key={m.id} className={`adm-msg ${m.senderId === me.user.id ? 'mine' : ''}`}>
+              <strong>{m.senderName}</strong>
+              <span>{m.text}</span>
+              <small>{fmtDT(m.createdAt)}{m.pinned ? ' · pinned' : ''}
+                <button type="button" className="adm-link-btn" onClick={async () => {
+                  await api(`/api/admin/chat/messages/${m.id}/pin`, { method: 'POST' }).catch(setError);
+                  loadMessages(active);
+                }}>{m.pinned ? 'Unpin' : 'Pin'}</button>
+              </small>
+            </div>
+          ))}
+          <div ref={bottomRef} />
+        </div>
+        {typing && <p className="adm-muted adm-small">{typing}</p>}
+        <div className="adm-chat-compose">
+          <input value={text} placeholder="Message staff…" aria-label="Message"
+            onChange={(e) => {
+              setText(e.target.value);
+              getSocket().emit('staff:typing', active?.type === 'channel'
+                ? { channelId: active.id } : { dmUserId: active?.id });
+            }}
+            onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />
+          <button type="button" className="adm-btn adm-btn--primary" onClick={send}>Send</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ---------- 8 Approvals + problems ---------- */
+export function ApprovalsTab({ setError, setNotice, can }) {
+  const { data, reload } = useLoad('/api/admin/approvals', setError);
+  const [problem, setProblem] = useState({ title: '', body: '', priority: 'normal' });
+  if (!data) return <div className="adm-skel" />;
+  const decide = async (a, approve) => {
+    const note = window.prompt(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
+    try {
+      await api(`/api/admin/approvals/${a.id}/decide`, { method: 'POST', body: { approve, note } });
+      setNotice(approve ? 'Approved and done.' : 'Rejected.'); reload();
+    } catch (e) { setError(e); }
+  };
+  const pending = data.approvals.filter((a) => a.status === 'pending');
+  const decided = data.approvals.filter((a) => a.status !== 'pending');
+  const row = (a) => (
+    <li key={a.id}>
+      <span className="grow">
+        <strong>{a.kind === 'problem' ? `Problem: ${a.title}` : a.summary}</strong>
+        <small>{a.requesterEmail} · {fmtDT(a.createdAt)}
+          {a.priority ? ` · ${a.priority}` : ''}{a.reason ? ` · “${a.reason}”` : ''}
+          {a.body ? ` · ${a.body}` : ''}
+          {a.result ? ` · ${a.result}` : ''}
+          {a.decisionNote ? ` · note: ${a.decisionNote}` : ''}</small>
+      </span>
+      <span className={`adm-badge ${a.status === 'approved' ? 'adm-badge--ok' : a.status === 'rejected' ? 'adm-badge--bad' : 'adm-badge--accent'}`}>
+        {a.status}
+      </span>
+      {a.status === 'pending' && can('approvals.decide') && (
+        <>
+          <button type="button" className="adm-btn adm-btn--sm adm-btn--primary" onClick={() => decide(a, true)}>Approve</button>
+          <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={() => decide(a, false)}>Reject</button>
+        </>
+      )}
+    </li>
+  );
+  return (
+    <>
+      <section className="adm-card"><h3>Waiting for approval ({pending.length})</h3>
+        {pending.length === 0 ? <p className="adm-muted">Nothing waiting. Major employee actions (deletes, bulk delete, flags, announcements to everyone, exports) land here first.</p>
+          : <ul className="adm-mini">{pending.map(row)}</ul>}
+      </section>
+      <section className="adm-card"><h3>Report a problem</h3>
+        <div className="adm-form-grid">
+          <label className="adm-field">Title<input value={problem.title}
+            onChange={(e) => setProblem({ ...problem, title: e.target.value })}
+            placeholder="e.g. Store page showing wrong channels" /></label>
+          <label className="adm-field">Priority
+            <select value={problem.priority} onChange={(e) => setProblem({ ...problem, priority: e.target.value })}>
+              {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p}>{p}</option>)}
+            </select></label>
+        </div>
+        <label className="adm-field">Details<textarea rows="2" value={problem.body}
+          onChange={(e) => setProblem({ ...problem, body: e.target.value })} /></label>
+        <button type="button" className="adm-btn adm-btn--primary" onClick={async () => {
+          try {
+            await api('/api/admin/problems', { method: 'POST', body: problem });
+            setProblem({ title: '', body: '', priority: 'normal' });
+            setNotice('Problem sent to the super admin.'); reload();
+          } catch (e) { setError(e); }
+        }}>Send to super admin</button>
+      </section>
+      {decided.length > 0 && (
+        <section className="adm-card"><h3>History</h3><ul className="adm-mini">{decided.slice(0, 20).map(row)}</ul></section>
+      )}
+    </>
+  );
+}
+
+/* ---------- 10 Security ---------- */
+export function SecurityTab({ setError, setNotice }) {
+  const { data, reload } = useLoad('/api/admin/security/devices', setError);
+  if (!data) return <div className="adm-skel" />;
+  const decide = async (d, status) => {
+    try {
+      await api(`/api/admin/security/devices/${d.id}`, { method: 'PATCH', body: { status } });
+      setNotice(`Device ${status}.`); reload();
+    } catch (e) { setError(e); }
+  };
+  return (
+    <>
+      <p className="adm-muted adm-small">Per-employee allowed IPs and trusted-device restriction are set in Employees → Edit → Role, approvals &amp; security. New devices appear here for approval. Super admins are exempt.</p>
+      <section className="adm-card"><h3>Employee devices</h3>
+        {data.devices.length === 0 && <p className="adm-muted">No device requests yet.</p>}
+        <ul className="adm-mini">{data.devices.map((d) => (
+          <li key={d.id}><span className="grow"><strong>{d.userName || d.userEmail}</strong>
+            <small>{d.label} · {d.ip || 'IP unknown'} · {fmtDT(d.createdAt)}</small></span>
+            <span className={`adm-badge ${d.status === 'approved' ? 'adm-badge--ok' : d.status === 'rejected' ? 'adm-badge--bad' : 'adm-badge--accent'}`}>{d.status}</span>
+            {d.status !== 'approved' && <button type="button" className="adm-btn adm-btn--sm adm-btn--primary" onClick={() => decide(d, 'approved')}>Approve</button>}
+            {d.status !== 'rejected' && <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={() => decide(d, 'rejected')}>Reject</button>}
+          </li>
+        ))}</ul>
+      </section>
+      <section className="adm-card"><h3>Restrictions summary</h3>
+        <ul className="adm-mini">{data.employees.map((u) => (
+          <li key={u.id}><Avatar user={u} /><span className="grow"><strong>{u.name || u.email}</strong>
+            <small>IPs: {(u.staffMeta?.allowedIps || []).join(', ') || 'any'} ·
+              Device restriction: {u.staffMeta?.deviceRestriction ? 'on' : 'off'}</small></span></li>
+        ))}</ul>
+      </section>
+    </>
+  );
+}
+
+/* ---------- 16 Bulk bar (used in Users / Channels) ---------- */
+export function BulkBar({ kind, selected, clear, actions, setError, setNotice, reload }) {
+  if (!selected.length) return null;
+  const run = async (action, label) => {
+    if (action === 'delete' && !window.confirm(`Bulk delete ${selected.length} ${kind}?`)) return;
+    try {
+      const d = await api('/api/admin/bulk', { method: 'POST', body: { kind, action, ids: selected } });
+      setNotice(d.approvalRequired ? d.message : `${label}: ${d.done} done, ${d.failed} failed.`);
+      clear(); reload?.();
+    } catch (e) {
+      if (e.data?.approvalRequired) { setNotice(e.data.message); clear(); }
+      else setError(e);
+    }
+  };
+  return (
+    <div className="adm-bulkbar" role="toolbar" aria-label="Bulk actions">
+      <strong>{selected.length} selected</strong>
+      {actions.map(([action, label]) => (
+        <button key={action} type="button"
+          className={`adm-btn adm-btn--sm ${action === 'delete' ? 'adm-btn--danger' : ''}`}
+          onClick={() => run(action, label)}>{label}</button>
+      ))}
+      <button type="button" className="adm-btn adm-btn--sm" onClick={clear}>Clear</button>
+    </div>
+  );
+}
+
+/* ---------- 17 Scheduled announcements ---------- */
+export function ScheduledTab({ setError, setNotice }) {
+  const { data, reload } = useLoad('/api/admin/scheduled-announcements', setError);
+  const [form, setForm] = useState({
+    title: '', body: '', url: '/', target: 'all', scheduledAt: '', recurrence: 'none',
+  });
+  if (!data) return <div className="adm-skel" />;
+  const create = async () => {
+    try {
+      await api('/api/admin/scheduled-announcements', {
+        method: 'POST',
+        body: { ...form, scheduledAt: form.scheduledAt ? new Date(form.scheduledAt).toISOString() : null },
+      });
+      setForm({ ...form, title: '', body: '' }); setNotice('Announcement scheduled.'); reload();
+    } catch (e) { setError(e); }
+  };
+  const act = async (fn, msg) => { try { await fn(); setNotice(msg); reload(); } catch (e) { setError(e); } };
+  return (
+    <>
+      <section className="adm-card"><h3>Schedule an announcement</h3>
+        <div className="adm-form-grid">
+          <label className="adm-field">Title<input value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+          <label className="adm-field">Send at<input type="datetime-local" value={form.scheduledAt}
+            onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })} /></label>
+          <label className="adm-field">Audience
+            <select value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })}>
+              <option value="all">Everyone</option><option value="new">New users (7 days)</option>
+              <option value="verified">Verified users</option><option value="premium">Premium</option>
+            </select></label>
+          <label className="adm-field">Repeat
+            <select value={form.recurrence} onChange={(e) => setForm({ ...form, recurrence: e.target.value })}>
+              <option value="none">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
+            </select></label>
+        </div>
+        <label className="adm-field">Message<textarea rows="2" value={form.body}
+          onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
+        <button type="button" className="adm-btn adm-btn--primary" onClick={create}>Schedule</button>
+      </section>
+      <section className="adm-card"><h3>Scheduled &amp; history</h3>
+        {data.scheduled.length === 0 && <p className="adm-muted">Nothing scheduled.</p>}
+        <ul className="adm-mini">{data.scheduled.map((a) => (
+          <li key={a.id}><span className="grow"><strong>{a.title}</strong>
+            <small>{a.target} · {fmtDT(a.scheduledAt)} · {a.recurrence}
+              {a.recipients != null ? ` · sent to ${a.recipients}` : ''}</small></span>
+            <span className="adm-badge">{a.status}</span>
+            {a.status === 'scheduled' && (
+              <>
+                <button type="button" className="adm-btn adm-btn--sm"
+                  onClick={() => act(() => api(`/api/admin/scheduled-announcements/${a.id}/send-now`, { method: 'POST' }), 'Announcement sent.')}>Send now</button>
+                <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
+                  onClick={() => act(() => api(`/api/admin/scheduled-announcements/${a.id}`, { method: 'DELETE' }), 'Cancelled.')}>Cancel</button>
+              </>
+            )}
+          </li>
+        ))}</ul>
+      </section>
+    </>
+  );
+}
+
+/* ---------- 18 Banners ---------- */
+export function BannersTab({ setError, setNotice }) {
+  const { data, reload } = useLoad('/api/admin/banners', setError);
+  const empty = {
+    title: '', text: '', imageUrl: '', linkUrl: '', bg: '#0e7490', fg: '#ffffff',
+    kind: 'banner', audience: 'all', startsAt: '', endsAt: '', enabled: true,
+  };
+  const [form, setForm] = useState(empty);
+  const [editingId, setEditingId] = useState(null);
+  if (!data) return <div className="adm-skel" />;
+  const save = async () => {
+    try {
+      const body = {
+        ...form,
+        startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
+        endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
+      };
+      if (editingId) await api(`/api/admin/banners/${editingId}`, { method: 'PATCH', body });
+      else await api('/api/admin/banners', { method: 'POST', body });
+      setForm(empty); setEditingId(null); setNotice('Banner saved — live in the app.'); reload();
+    } catch (e) { setError(e); }
+  };
+  return (
+    <>
+      <section className="adm-card"><h3>{editingId ? 'Edit banner' : 'New banner / notice'}</h3>
+        <div className="adm-banner-preview" style={{ background: form.bg, color: form.fg }}>
+          {form.imageUrl && <img src={form.imageUrl} alt="" />}
+          <strong>{form.title || 'Banner title'}</strong><span>{form.text || 'Banner text preview'}</span>
+        </div>
+        <div className="adm-form-grid">
+          <label className="adm-field">Title<input value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+          <label className="adm-field">Type
+            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+              <option value="banner">Homepage banner</option>
+              <option value="notice">Maintenance notice bar</option>
+            </select></label>
+          <label className="adm-field">Link URL<input value={form.linkUrl} placeholder="/guide"
+            onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} /></label>
+          <label className="adm-field">Image URL<input value={form.imageUrl}
+            onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} /></label>
+          <label className="adm-field">Background<input type="color" value={form.bg}
+            onChange={(e) => setForm({ ...form, bg: e.target.value })} /></label>
+          <label className="adm-field">Text colour<input type="color" value={form.fg}
+            onChange={(e) => setForm({ ...form, fg: e.target.value })} /></label>
+          <label className="adm-field">Starts<input type="datetime-local" value={form.startsAt}
+            onChange={(e) => setForm({ ...form, startsAt: e.target.value })} /></label>
+          <label className="adm-field">Ends<input type="datetime-local" value={form.endsAt}
+            onChange={(e) => setForm({ ...form, endsAt: e.target.value })} /></label>
+        </div>
+        <label className="adm-field">Text<textarea rows="2" value={form.text}
+          onChange={(e) => setForm({ ...form, text: e.target.value })} /></label>
+        <Toggle label="Enabled" checked={form.enabled}
+          onChange={(on) => setForm({ ...form, enabled: on })} />
+        <button type="button" className="adm-btn adm-btn--primary" onClick={save}>
+          {editingId ? 'Save banner' : 'Create banner'}
+        </button>
+        {editingId && <button type="button" className="adm-btn" onClick={() => { setEditingId(null); setForm(empty); }}>Cancel edit</button>}
+      </section>
+      <section className="adm-card"><h3>Banners</h3>
+        {data.banners.length === 0 && <p className="adm-muted">No banners yet.</p>}
+        <ul className="adm-mini">{data.banners.map((b) => (
+          <li key={b.id}><span className="adm-swatch" style={{ background: b.bg }} />
+            <span className="grow"><strong>{b.title || b.text}</strong>
+              <small>{b.kind} · {b.audience}{b.startsAt ? ` · from ${fmtDT(b.startsAt)}` : ''}
+                {b.endsAt ? ` · until ${fmtDT(b.endsAt)}` : ''}</small></span>
+            <Toggle label="On" checked={b.enabled !== false} onChange={async (on) => {
+              await api(`/api/admin/banners/${b.id}`, { method: 'PATCH', body: { enabled: on } }).catch(setError);
+              reload();
+            }} />
+            <button type="button" className="adm-btn adm-btn--sm" onClick={() => {
+              setEditingId(b.id);
+              setForm({ ...empty, ...b, startsAt: b.startsAt?.slice(0, 16) || '', endsAt: b.endsAt?.slice(0, 16) || '' });
+            }}>Edit</button>
+            <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
+              await api(`/api/admin/banners/${b.id}`, { method: 'DELETE' }).catch(setError); reload();
+            }}>Delete</button>
+          </li>
+        ))}</ul>
+      </section>
+    </>
+  );
+}
+
+/* ---------- 20 Advanced analytics ---------- */
+export function AdvancedAnalyticsTab({ setError }) {
+  const [days, setDays] = useState(30);
+  const { data } = useLoad(`/api/admin/analytics/advanced?days=${days}`, setError, [days]);
+  if (!data) return <div className="adm-skel" />;
+  const maxGrowth = Math.max(1, ...data.growth.map((g) => g.signups + g.plays));
+  const splitList = (title, rows) => (
+    <section className="adm-card"><h3>{title}</h3>
+      {rows.length === 0 ? <p className="adm-muted adm-small">No data yet.</p> : (
+        <ul className="adm-mini">{rows.map((r) => (
+          <li key={r.label}><span className="grow">{r.label}</span><strong>{fmtNum(r.count)}</strong></li>
+        ))}</ul>
+      )}</section>
+  );
+  return (
+    <>
+      <div className="adm-toolbar">
+        {[7, 30, 90].map((d) => (
+          <button key={d} type="button" className={`adm-chip ${days === d ? 'on' : ''}`}
+            onClick={() => setDays(d)}>{d} days</button>
+        ))}
+        <span className="grow" />
+        <button type="button" className="adm-btn"
+          onClick={() => downloadCsv(`/api/admin/analytics/advanced/export?days=${days}`, 'setupbox-advanced-analytics.csv', setError)}>Export CSV</button>
+      </div>
+      <div className="adm-stats">
+        {data.retention.map((r) => (
+          <div key={r.days} className="adm-stat">
+            <strong>{r.rate == null ? '—' : `${r.rate}%`}</strong>
+            <span>{r.days}-day retention ({r.retained}/{r.cohort})</span>
+          </div>
+        ))}
+      </div>
+      <section className="adm-card"><h3>Growth — signups + plays per day</h3>
+        <div className="adm-bars">{data.growth.map((g) => (
+          <div key={g.day} className="adm-bar-col" title={`${g.day}: ${g.signups} signups, ${g.plays} plays`}>
+            <span className="adm-bar-track"><i style={{ height: `${Math.max(g.signups + g.plays ? 5 : 0, ((g.signups + g.plays) / maxGrowth) * 100)}%` }} /></span>
+            <span className="adm-bar-label">{g.day.slice(5)}</span>
+          </div>
+        ))}</div>
+      </section>
+      <section className="adm-card"><h3>Funnel</h3>
+        {data.funnel.map((f) => (
+          <div key={f.step} className="adm-funnel-row">
+            <span>{f.step}</span>
+            <span className="adm-funnel-bar"><i style={{ width: `${f.conversion}%` }} /></span>
+            <strong>{fmtNum(f.count)} · {f.conversion}%</strong>
+          </div>
+        ))}
+      </section>
+      <div className="adm-two">
+        <section className="adm-card"><h3>Top searches</h3>
+          {data.topSearches.length === 0 ? <p className="adm-muted adm-small">No searches logged yet.</p> : (
+            <ul className="adm-mini">{data.topSearches.map((s, i) => (
+              <li key={s.query}><span className="adm-num">{i + 1}</span>
+                <span className="grow">{s.query}</span><strong>{s.count}</strong></li>
+            ))}</ul>
+          )}</section>
+        {splitList('Devices (last login)', data.deviceSplit)}
+        {splitList('Countries (from login headers)', data.countrySplit)}
+      </div>
+    </>
+  );
+}
+
+/* ---------- 23 Alerts ---------- */
+export function AlertsTab({ setError, setNotice, me }) {
+  const { data, reload } = useLoad('/api/admin/alerts', setError);
+  if (!data) return <div className="adm-skel" />;
+  return (
+    <>
+      {me.isSuperAdmin && (
+        <div className="adm-toolbar">
+          <button type="button" className="adm-btn" onClick={async () => {
+            try {
+              const d = await api('/api/admin/alerts/evaluate', { method: 'POST' });
+              setNotice(d.created.length ? `${d.created.length} new alert(s).` : 'No new alerts.');
+              reload();
+            } catch (e) { setError(e); }
+          }}>Check now</button>
+        </div>
+      )}
+      <section className="adm-card">
+        {data.alerts.length === 0 && <p className="adm-muted">No alerts. Signup spikes, old approvals, overdue tasks and email/push problems appear here and notify the super admin.</p>}
+        <ul className="adm-mini">{data.alerts.map((a) => (
+          <li key={a.id}>
+            <span className={`adm-badge ${a.severity === 'critical' ? 'adm-badge--bad' : a.severity === 'warning' ? 'adm-badge--accent' : ''}`}>{a.severity}</span>
+            <span className="grow"><strong>{a.title}</strong>
+              <small>{a.body} · {fmtDT(a.createdAt)}{a.acknowledgedAt ? ' · acknowledged' : ''}</small></span>
+            {!a.acknowledgedAt && (
+              <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
+                await api(`/api/admin/alerts/${a.id}/ack`, { method: 'POST' }).catch(setError); reload();
+              }}>Acknowledge</button>
+            )}
+          </li>
+        ))}</ul>
+      </section>
+    </>
+  );
+}
+
+/* ---------- 24 Feature flags ---------- */
+export function FlagsTab({ setError, setNotice, can }) {
+  const { data, reload, setData } = useLoad('/api/admin/flags', setError);
+  if (!data) return <div className="adm-skel" />;
+  const toggle = async (key, on) => {
+    if (key === 'maintenance' && on
+      && !window.confirm('Turn maintenance mode ON? Normal users will see a maintenance page. Staff can still use everything.')) return;
+    try {
+      const d = await api('/api/admin/flags', {
+        method: 'PATCH', body: { flags: { ...data.flags, [key]: on } },
+      });
+      if (d.approvalRequired) setNotice(d.message);
+      else { setData(d); setNotice('Feature flags updated.'); }
+    } catch (e) {
+      if (e.data?.approvalRequired) setNotice(e.data.message);
+      else setError(e);
+      reload();
+    }
+  };
+  return (
+    <section className="adm-card">
+      <p className="adm-muted adm-small">Changes apply instantly and are audited. Employee changes may need super-admin approval (Approvals tab).</p>
+      {data.defs.map((f) => (
+        <Toggle key={f.key} label={f.label} hint={f.hint}
+          checked={!!data.flags[f.key]} onChange={(on) => can('flags.manage') && toggle(f.key, on)} />
+      ))}
+      {data.flags.maintenance && (
+        <p className="adm-banner adm-banner--error">Maintenance mode is ON — normal users see the maintenance page.</p>
+      )}
+    </section>
+  );
+}
+
+/* ---------- 26 System health ---------- */
+export function HealthTab({ setError }) {
+  const { data, reload } = useLoad('/api/admin/health', setError);
+  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
+  if (!data) return <div className="adm-skel" />;
+  const row = (label, value, ok) => (
+    <li key={label}><span className={`adm-dot ${ok ? 'on' : ''}`} />
+      <span className="grow"><strong>{label}</strong><small>{value}</small></span>
+      <span className={`adm-badge ${ok ? 'adm-badge--ok' : 'adm-badge--bad'}`}>{ok ? 'OK' : 'Check'}</span></li>
+  );
+  return (
+    <>
+      <div className="adm-stats">
+        <div className="adm-stat"><strong>v{data.version}</strong><span>Version</span></div>
+        <div className="adm-stat"><strong>{Math.floor(data.uptimeSeconds / 3600)}h {Math.floor((data.uptimeSeconds % 3600) / 60)}m</strong><span>Uptime</span></div>
+        <div className="adm-stat"><strong>{fmtNum(data.onlineNow)}</strong><span>Online now</span></div>
+        <div className="adm-stat"><strong>{data.memory.rssMb} MB</strong><span>Memory (RSS)</span></div>
+      </div>
+      <section className="adm-card"><h3>Services</h3>
+        <ul className="adm-mini">
+          {row('Database', `${data.database.mode}${data.database.sizeBytes ? ` · ${Math.round(data.database.sizeBytes / 1048576)} MB` : ''}${data.database.error ? ` · ${data.database.error}` : ''}`, !data.database.error)}
+          {row('YouTube API', data.youtube.configured
+            ? `Configured · ~${fmtNum(data.youtube.quotaUnitsEstimateThisRun)} quota units this run. ${data.youtube.note}`
+            : 'YOUTUBE_API_KEY not set — search/auto-sync limited', data.youtube.configured)}
+          {row('Email', data.email.configured ? `Provider: ${data.email.provider}` : 'Not configured — set BREVO_API_KEY + EMAIL_FROM on Render', data.email.configured)}
+          {row('Push notifications', data.push.configured ? 'VAPID keys configured' : 'Not configured — add VAPID keys on Render', data.push.configured)}
+          {row('Keep-alive ping', data.keepAlive.lastPingAt ? `Last ping ${fmtDT(data.keepAlive.lastPingAt)}` : data.keepAlive.note, !!data.keepAlive.lastPingAt)}
+          {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
+        </ul>
+      </section>
+      <section className="adm-card"><h3>Database tables</h3>
+        <ul className="adm-mini">{Object.entries(data.database.tables || {}).map(([t, n]) => (
+          <li key={t}><span className="grow">{t}</span><strong>{n == null ? '—' : fmtNum(n)}</strong></li>
+        ))}</ul>
+      </section>
+      <section className="adm-card"><h3>Recent server errors</h3>
+        {data.recentErrors.length === 0 ? <p className="adm-muted">No errors recorded this run.</p> : (
+          <ul className="adm-mini">{data.recentErrors.map((e, i) => (
+            <li key={i}><span className="grow">{e.message}<small>{fmtDT(e.at)}</small></span></li>
+          ))}</ul>
+        )}
+      </section>
+    </>
+  );
+}

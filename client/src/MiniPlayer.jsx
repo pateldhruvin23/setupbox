@@ -5,12 +5,20 @@ import { getMiniPlayer, setMiniPlayer, saveProgress, haptic } from './mobilePref
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo, usePlaybackAnalytics,
 } from './v6.js';
+import {
+  MODE_CATCHUP, isLiveMode, liveProgrammeOf, liveOffsetSec,
+  liveProgrammeEnded, driftAction,
+} from './livePlayback.js';
 
 /**
  * Floating mini-player: leaving mobile TV to browse Guide/Home keeps
  * the show playing inline in our UI (never the phone's native viewer).
  * Draggable, tap to expand back to /tv, close to stop. Hidden on /tv
  * itself, where the full mobile player takes over.
+ * v7.1: in LIVE mode the mini-player is locked like TV too — it
+ * joins at the broadcast position, corrects drift to the live edge,
+ * and resuming from pause jumps back to LIVE. Catch-up keeps its
+ * saved position.
  */
 const Icon = ({ d, size = 18 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -55,6 +63,12 @@ export default function MiniPlayer({ user }) {
   const hlsRef = useRef(null);
   const dragRef = useRef(null);
   const progressRef = useRef(0);
+  const skewRef = useRef(0);
+  const liveProgRef = useRef(null);
+  const mode = mini?.mode === MODE_CATCHUP ? MODE_CATCHUP : 'live';
+  const live = isLiveMode(mode);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [captionsOn] = useCaptions(user); // OFF by default
   const captionsRef = useRef(false);
   captionsRef.current = captionsOn;
@@ -82,14 +96,26 @@ export default function MiniPlayer({ user }) {
     let cancelled = false;
     api('/api/epg').then((d) => {
       if (cancelled) return;
+      if (d.serverNow) skewRef.current = new Date(d.serverNow).getTime() - Date.now();
       const ch = (d.channels || []).find((c) => c.id === mini.channelId);
-      const sh = ch?.shows?.find((s) => s.id === mini.showId) || ch?.shows?.[0];
+      liveProgRef.current = liveProgrammeOf(ch);
+      const liveShowId = isLiveMode(modeRef.current) ? liveProgRef.current?.showId : null;
+      const sh = ch?.shows?.find((s) => s.id === (liveShowId || mini.showId))
+        || ch?.shows?.find((s) => s.id === mini.showId) || ch?.shows?.[0];
       setChannel(ch || null);
       setShow(sh || null);
       if (!sh) setMiniPlayer(null);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [active, mini?.channelId, mini?.showId]);
+
+  const startPos = () => {
+    if (isLiveMode(modeRef.current) && liveProgRef.current
+      && liveProgRef.current.showId === show?.id) {
+      return liveOffsetSec(liveProgRef.current, Date.now() + skewRef.current);
+    }
+    return Math.floor(mini?.pos || 0);
+  };
 
   /* YouTube inline mini player */
   useEffect(() => {
@@ -100,7 +126,7 @@ export default function MiniPlayer({ user }) {
       if (ytPlayerRef.current?.loadVideoById) {
         applyCaptionsSoon(ytPlayerRef.current, captionsRef.current);
         ytPlayerRef.current.loadVideoById({
-          videoId: show.youtubeVideoId, startSeconds: Math.floor(mini?.pos || 0),
+          videoId: show.youtubeVideoId, startSeconds: startPos(),
         });
         return;
       }
@@ -108,7 +134,7 @@ export default function MiniPlayer({ user }) {
         videoId: show.youtubeVideoId,
         playerVars: {
           autoplay: 1, controls: 0, modestbranding: 1, rel: 0, disablekb: 1,
-          fs: 0, iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, start: Math.floor(mini?.pos || 0),
+          fs: 0, iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, start: startPos(),
         },
         events: {
           onReady: (e) => {
@@ -134,7 +160,7 @@ export default function MiniPlayer({ user }) {
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
-      try { if (mini?.pos) video.currentTime = mini.pos; } catch { /* ignore */ }
+      try { const at = startPos(); if (at) video.currentTime = at; } catch { /* ignore */ }
       video.play?.().catch(() => {});
     };
     if (type === 'hls' && !video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -170,6 +196,30 @@ export default function MiniPlayer({ user }) {
         }
       } catch { /* ignore */ }
       progressRef.current = p;
+      if (isLiveMode(modeRef.current)) {
+        // Locked to the broadcast: correct drift, roll at boundaries.
+        const prog = liveProgRef.current;
+        if (prog && liveProgrammeEnded(prog, Date.now() + skewRef.current)) {
+          api('/api/epg').then((d) => {
+            if (d.serverNow) skewRef.current = new Date(d.serverNow).getTime() - Date.now();
+            const ch = (d.channels || []).find((c) => c.id === mini.channelId);
+            liveProgRef.current = liveProgrammeOf(ch);
+            const next = ch?.shows?.find((x) => x.id === liveProgRef.current?.showId);
+            if (next && next.id !== show.id) { setChannel(ch); setShow(next); }
+          }).catch(() => {});
+        } else if (prog && prog.showId === show.id) {
+          const action = driftAction({
+            mode: modeRef.current, playing: true, actualPos: p,
+            expectedPos: liveOffsetSec(prog, Date.now() + skewRef.current),
+            controllable: type !== 'embed',
+          });
+          if (action.type === 'seek') {
+            try { ytPlayerRef.current?.seekTo?.(action.to, true); } catch { /* ignore */ }
+            if (videoRef.current) { try { videoRef.current.currentTime = action.to; } catch { /* ignore */ } }
+          }
+        }
+        return;
+      }
       if (p > 0) {
         saveProgress({
           channelId: channel?.id || mini.channelId, showId: show.id,
@@ -191,6 +241,12 @@ export default function MiniPlayer({ user }) {
       videoRef.current?.pause?.();
       setPlaying(false);
     } else {
+      if (isLiveMode(modeRef.current) && liveProgRef.current
+        && liveProgRef.current.showId === show?.id) {
+        const edge = liveOffsetSec(liveProgRef.current, Date.now() + skewRef.current);
+        try { ytPlayerRef.current?.seekTo?.(edge, true); } catch { /* ignore */ }
+        if (videoRef.current) { try { videoRef.current.currentTime = edge; } catch { /* ignore */ } }
+      }
       try { ytPlayerRef.current?.playVideo?.(); } catch { /* ignore */ }
       videoRef.current?.play?.().catch(() => {});
       setPlaying(true);
@@ -198,15 +254,18 @@ export default function MiniPlayer({ user }) {
   };
   const expand = () => {
     haptic();
-    saveProgress({
-      channelId: channel?.id || mini.channelId, showId: show.id,
-      title: show.title, channelName: channel?.name || '',
-      poster: poster(show), pos: progressRef.current || mini.pos || 0,
-      dur: show.durationSec || 0,
-    });
+    if (!isLiveMode(modeRef.current)) {
+      saveProgress({
+        channelId: channel?.id || mini.channelId, showId: show.id,
+        title: show.title, channelName: channel?.name || '',
+        poster: poster(show), pos: progressRef.current || mini.pos || 0,
+        dur: show.durationSec || 0,
+      });
+    }
     try {
       localStorage.setItem('stb_phone_tv', JSON.stringify({
         channelId: channel?.id || mini.channelId, showId: show.id,
+        mode: modeRef.current, catchUp: modeRef.current === MODE_CATCHUP,
       }));
     } catch { /* ignore */ }
     setMiniPlayer(null);
@@ -262,6 +321,9 @@ export default function MiniPlayer({ user }) {
           <iframe title={show.title} src={sourceUrl(show)} allow="autoplay; encrypted-media" />
         )}
         <span className="mini-shield" aria-hidden="true" />
+        {live
+          ? <span className="mini-live-badge"><i />LIVE</span>
+          : <span className="mini-catchup-badge">CATCH-UP</span>}
       </div>
       <div className="mini-bar">
         <button type="button" className="mini-btn" aria-label={playing ? 'Pause' : 'Play'}

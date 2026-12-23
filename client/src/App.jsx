@@ -472,9 +472,13 @@ function HomeRows({ user }) {
     return () => window.removeEventListener('stb-mobile-prefs', onPrefs);
   }, [user]);
   if (!user) return null;
-  const openShow = (channelId, showId) => {
+  const openShow = (channelId, showId, mode = 'live') => {
     haptic(14);
-    try { localStorage.setItem('stb_phone_tv', JSON.stringify({ channelId, showId })); } catch { /* ignore */ }
+    try {
+      localStorage.setItem('stb_phone_tv', JSON.stringify({
+        channelId, showId, mode, catchUp: mode === 'catchup',
+      }));
+    } catch { /* ignore */ }
     navigate('/watch');
   };
   const favs = prefs.favourites.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
@@ -482,7 +486,7 @@ function HomeRows({ user }) {
   const watching = prefs.continueWatching;
   if (!watching.length && !favs.length && !recents.length) return null;
   const channelChip = (c) => (
-    <button key={c.id} type="button" className="home-chan-chip" onClick={() => openShow(c.id, c.shows?.[0]?.id)}>
+    <button key={c.id} type="button" className="home-chan-chip" onClick={() => openShow(c.id, entryShow(c.schedule?.now)?.id || c.shows?.[0]?.id, 'live')}>
       <Logo channel={c} size={44} />
       <span>{c.channelNumber ?? ''} {c.name}
         <small>{entryShow(c.schedule?.now)?.title || c.shows?.[0]?.title || ''}</small>
@@ -500,7 +504,7 @@ function HomeRows({ user }) {
             {watching.map((w) => (
               <div key={w.showId} className="continue-card">
                 <button type="button" className="continue-main"
-                  onClick={() => openShow(w.channelId, w.showId)}>
+                  onClick={() => openShow(w.channelId, w.showId, 'catchup')}>
                   {w.poster
                     ? <img src={w.poster} alt="" loading="lazy"
                         onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
@@ -4713,6 +4717,48 @@ function MobileBottomNav({ isPhone, user }) {
   );
 }
 
+/* v8: admin banners / maintenance notice + feature flags */
+function AdminBanners({ user }) {
+  const [config, setConfig] = useState(null);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const load = () => api('/api/public/config', { token: '' }).then(setConfig).catch(() => {});
+    load();
+    const socket = getSocket();
+    socket.on('config:banners', load);
+    socket.on('config:flags', load);
+    return () => { socket.off('config:banners', load); socket.off('config:flags', load); };
+  }, []);
+  if (!config || pathname === '/admin' || pathname === '/tv' || pathname === '/watch') return null;
+  const isStaff = ['super_admin', 'admin', 'employee'].includes(user?.role);
+  if (config.maintenance && !isStaff && pathname !== '/login') {
+    return (
+      <main className="page maintenance-page">
+        <section className="card maintenance-card">
+          <h1>Under maintenance</h1>
+          <p>SetupBox is being looked after right now. Please try again soon.</p>
+          <Link className="btn" to="/login">Staff login</Link>
+        </section>
+      </main>
+    );
+  }
+  if (!(config.banners || []).length) return null;
+  return (
+    <div className="admin-banners">
+      {config.banners.map((b) => {
+        const inner = (<>
+          {b.imageUrl && <img src={b.imageUrl} alt="" />}
+          <span><strong>{b.title}</strong>{b.text && <small>{b.text}</small>}</span>
+        </>);
+        const style = { background: b.bg, color: b.fg };
+        return b.linkUrl
+          ? <Link key={b.id} className={`admin-banner admin-banner--${b.kind}`} style={style} to={b.linkUrl}>{inner}</Link>
+          : <div key={b.id} className={`admin-banner admin-banner--${b.kind}`} style={style}>{inner}</div>;
+      })}
+    </div>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useUser();
   const [theme, setTheme] = useState(loadTheme);
@@ -4726,6 +4772,14 @@ export default function App() {
       const t = { mode: user.theme.mode === 'light' ? 'light' : 'dark', accent: user.theme.accent };
       setTheme(t); applyTheme(t);
     }
+  }, [user?.id]); // eslint-disable-line
+
+  useEffect(() => {
+    if (!user) return undefined;
+    const beat = () => api('/api/presence', { method: 'POST', body: {} }).catch(() => {});
+    beat();
+    const t = setInterval(beat, 60000);
+    return () => clearInterval(t);
   }, [user?.id]); // eslint-disable-line
 
   useEffect(() => {
@@ -4754,6 +4808,7 @@ export default function App() {
       <ScrollToTop />
       <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
+      <AdminBanners user={user} />
       <UnverifiedBanner user={user} />
       <PushPromptBanner user={user} />
       <Routes>

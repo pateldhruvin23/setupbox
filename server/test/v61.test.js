@@ -130,7 +130,15 @@ test('integration: employee permission matrix, toggles, invite flow', async (t) 
     token: workerToken, body: { title: 'Hi', body: 'Nope' },
   });
   assert.equal(ann.status, 403);
-  const csv = await call('GET', '/api/admin/export/users', { token: workerToken });
+  // v8: data export is a major action — approval first, then download.
+  const csvReq = await call('GET', '/api/admin/export/users', { token: workerToken });
+  assert.equal(csvReq.status, 202);
+  assert.equal(csvReq.json.approvalRequired, true);
+  await call('POST', `/api/admin/approvals/${csvReq.json.approval.id}/decide`, {
+    token: boss.json.token, body: { approve: true },
+  });
+  const csv = await call('GET', `/api/admin/export/users?approvalId=${csvReq.json.approval.id}`,
+    { token: workerToken });
   assert.equal(csv.status, 200);
   assert.ok(csv.text.includes('worker@example.com'));
 
@@ -183,7 +191,7 @@ test('integration: employee permission matrix, toggles, invite flow', async (t) 
   assert.equal(hire.json.user.role, 'employee');
   assert.ok(hire.json.user.permissions.includes('channels.delete'));
   const list = await call('GET', '/api/admin/employees', { token: bossToken });
-  assert.equal(list.json.employees.length, 2);
+  assert.equal(list.json.employees.length, 3); // worker + new hire + v8 demo employee
   assert.equal(list.json.invites.length, 0);
   assert.ok(list.json.superAdmins.some((u) => u.email === 'boss@example.com'));
 

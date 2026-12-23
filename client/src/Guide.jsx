@@ -196,9 +196,15 @@ export default function GuidePage({ user }) {
   const personalWatch = (channel, programme, catchUp = false) => {
     trackEvent('channel_view', { channelId: channel.id, showId: programme.showId });
     if (catchUp) removeProgress(programme.showId);
+    // Watch live joins the broadcast (locked, like TV); Catch up /
+    // Watch from start is personal seekable viewing.
+    const liveShowId = channel.schedule?.now?.show?.id
+      || (channel.programmes || []).find((x) => x.status === 'live')?.showId;
     try {
       localStorage.setItem('stb_phone_tv', JSON.stringify({
-        channelId: channel.id, showId: programme.showId,
+        channelId: channel.id,
+        showId: catchUp ? programme.showId : (liveShowId || programme.showId),
+        mode: catchUp ? 'catchup' : 'live',
         catchUp, startsAt: programme.startsAt,
       }));
     } catch { /* ignore */ }

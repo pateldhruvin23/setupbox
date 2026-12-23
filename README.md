@@ -28,6 +28,89 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v8 — advanced admin + employees
+
+**No manual SQL and no new environment variables.** The server
+auto-migrates the new tables on boot. The white admin sidebar is grouped
+(Dashboard / People / Content / Communication / System) and every new
+section has its own per-employee permission toggle (Employees → Edit),
+enforced on the server as well as hidden in the UI. Existing employees
+keep their old toggles — switch the new sections on for them.
+
+- **2 Custom roles builder** — create/clone/edit/delete roles with
+  permission toggles; assign in Employees → Edit → Role. Per-employee
+  overrides apply on top; role edits update assigned employees instantly.
+- **3 Employee activity** — online now, last login, actions today/week,
+  recent actions feed.
+- **4 Tasks** — assign with priority/deadline, employee status
+  (todo/in-progress/done), comments, overdue highlight, notifications.
+- **5 Attendance** — clock in/out + breaks (sidebar button for all
+  staff), weekly timesheet, late/absent flags vs shift times, CSV export.
+- **6 Performance** — per-employee weekly/monthly tasks, on-time rate,
+  actions, hours, approvals handled, CSV export.
+- **7 Internal chat** — staff-only channels (#general + your own) and
+  DMs, realtime, unread badges, typing, pinned messages.
+- **8 Approvals for major stuff** — employee delete user/channel, bulk
+  delete, feature-flag changes, announcements to everyone and data
+  exports (configurable per role/employee; ban optional) are queued, not
+  executed, until a super admin approves. Employees can also report a
+  problem to the super admin with a priority.
+- **10 IP / device restriction** — per-employee allowed IPs (exact or
+  CIDR) and trusted-device approval for new devices. Super admins exempt.
+- **16 Bulk actions** — multi-select users/channels: ban/unban/verify/
+  feature/hide/delete with a result summary (major ones approval-gated).
+- **17 Scheduled announcements** — timed/recurring, audience targeting
+  (all/new/verified/premium), history and cancel.
+- **18 Banners & notices** — homepage banners and a maintenance notice
+  bar with colours, image, link, schedule and preview; shown in the app.
+- **19 Live dashboard** — online now, watching now per channel, viewers
+  chart, signups today, live activity, auto-refresh.
+- **20 Advanced analytics** — retention, growth, top searches (searches
+  are now logged), device/country split from login headers (unknown when
+  unavailable — never invented), signup→watching funnel, CSV export.
+- **21 Custom dashboard widgets** — reorder (drag or ↑↓) and hide
+  widgets; layout saved per staff account.
+- **23 Alerts** — signup spikes, old approvals, overdue tasks,
+  email/push problems → alert centre + push/email to the super admin.
+- **24 Feature flags + maintenance mode** — registrations, store,
+  auto-sync, voice, catch-up, push, guest mode; maintenance page for
+  normal users while staff bypass. Changes audited.
+- **26 System health** — version/uptime, database status/size/tables,
+  YouTube API quota estimate, email/push status, keep-alive last ping,
+  memory and recent server errors.
+
+Demo mode seeds a demo employee (`employee@example.com` / `demo1234`)
+with a Content Lead role, a task, staff chat and a banner.
+
+
+## v7.1 — mobile TV is LIVE like a real TV (no seeking)
+
+**No manual SQL and no new environment variables.**
+
+- **Mobile live channels behave like TV:** opening a channel (mobile TV,
+  guide "Watch live", favourites/recents, channel up/down, mini-player)
+  joins at the **broadcast position** from the server schedule
+  (scheduled / 24-7 / rotation channels), shows a red **LIVE** badge with
+  programme start–end times, stays synced to the live edge (drift is
+  corrected automatically), and rolls to the next programme at
+  boundaries.
+- **The bottom slider cannot change duration in LIVE:** it is a
+  display-only progress bar (elapsed / remaining). Double-tap ±10s,
+  long-press 2×, the speed menu and Watch-from-start are all off in
+  LIVE. Centre prev/next changes **channel**, like a TV remote.
+  Pausing shows "Paused — tap play to return to LIVE"; resuming jumps
+  straight back to the live edge.
+- **Catch-up stays seekable:** guide "Catch up" / "Watch from start",
+  Continue watching, and tapping a show in the channel drawer open
+  **CATCH-UP** mode (labelled, not LIVE) with a working seek slider,
+  speed menu and resume position. "Watch live" in the player menu
+  returns to the broadcast.
+- Desktop/TV player was already locked and is unchanged.
+- Honest limit: third-party **embed** sources cannot be seeked by
+  SetupBox cross-origin, so live-edge correction is best-effort there;
+  YouTube and direct MP4/WebM/HLS sources are fully synced.
+
+
 ## v7 — advanced guide, 7-day catch-up, 24/7 auto programming, voice assistant
 
 **No manual SQL and no new environment variables.** The server auto-migrates
