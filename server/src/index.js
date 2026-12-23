@@ -15,10 +15,25 @@ const {
   resolveShowSource, titleFromSourceUrl,
 } = require('./sources');
 const { emailProvider, emailConfigured, sendLinkEmail: sendProviderLinkEmail } = require('./email');
+const {
+  normalizeFollowSettings, fetchLatestUploads, createSyncEngine, syncIntervalMinutes,
+} = require('./ytSync');
+const { createPushSender, normalizeNotificationPrefs } = require('./push');
+const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
+const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
+const {
+  PERMISSION_DEFS, PERMISSION_KEYS, PRESETS, normalizePermissions,
+  isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission,
+} = require('./permissions');
 
 const PORT = process.env.PORT || 4000;
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-change-me';
 const store = createStore();
+const pushSender = createPushSender({ store });
+/** Fire-and-forget push; failures never break the request that triggered it. */
+const sendPushToUsers = (userIds, payload, prefKey) =>
+  pushSender.sendPushToUsers(userIds, payload, prefKey)
+    .catch((e) => { console.error('[push]', e.message); return null; });
 
 const app = express();
 // CLIENT_ORIGIN can be one URL or comma-separated list
@@ -51,8 +66,75 @@ const publicUser = (u) => ({
   id: u.id, email: u.email, name: u.name, role: u.role, theme: parseTheme(u.theme),
   avatar_url: u.avatarUrl || '', avatarUrl: u.avatarUrl || '',
   email_verified: !!u.emailVerified, emailVerified: !!u.emailVerified,
+  // v6: captions preference (player enforces it client-side), push
+  // notification preferences, and ban state (admin views).
+  captionsEnabled: !!u.captionsEnabled, captions_enabled: !!u.captionsEnabled,
+  notificationPrefs: normalizeNotificationPrefs(u.notificationPrefs),
+  notification_prefs: normalizeNotificationPrefs(u.notificationPrefs),
+  banned: !!u.banned,
+  // v6.1 staff: role is super_admin | employee | user ('admin' legacy =
+  // super_admin). permissions = effective keys the UI may show.
+  staffPreset: u.staffPreset || null, staff_preset: u.staffPreset || null,
+  staffSuspended: !!u.staffSuspended, staff_suspended: !!u.staffSuspended,
+  staffPermissions: normalizePermissions(u.staffPermissions),
+  permissions: effectivePermissions(u),
+  isSuperAdmin: isSuperAdmin(u), isEmployee: isEmployee(u), isStaff: isStaff(u),
+  lastActiveAt: u.lastActiveAt || null, last_active_at: u.lastActiveAt || null,
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
 });
+
+/* ---------- admin + employees (v6 / v6.1) ---------- */
+// ADMIN_EMAILS=you@example.com,other@example.com — those accounts are
+// super admins (full access, manage employees), auto-promoted on
+// register, login, any authenticated request, and at boot. Legacy
+// role 'admin' rows are migrated to 'super_admin' on boot. Employees
+// (role 'employee') only get the features their permission toggles
+// allow — enforced here per endpoint, mirrored in the admin UI.
+const adminEmails = () => String(process.env.ADMIN_EMAILS || '')
+  .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+const isAdminEmail = (email) => adminEmails().includes(String(email || '').trim().toLowerCase());
+async function ensureAdminRole(user) {
+  if (!user) return user;
+  if (isAdminEmail(user.email) && user.role !== 'super_admin') {
+    return (await store.updateUser(user.id, { role: 'super_admin' }))
+      || { ...user, role: 'super_admin' };
+  }
+  if (user.role === 'admin') { // legacy row, pre-v6.1
+    return (await store.updateUser(user.id, { role: 'super_admin' }))
+      || { ...user, role: 'super_admin' };
+  }
+  return user;
+}
+async function promoteAdminEmails() {
+  for (const email of adminEmails()) {
+    const user = await store.findUserByEmail(email).catch(() => null);
+    if (user) await ensureAdminRole(user).catch(() => {});
+  }
+  // Migrate any remaining legacy admins even without ADMIN_EMAILS.
+  const users = await store.listAllUsers('', 10000).catch(() => []);
+  for (const u of users) if (u.role === 'admin') await ensureAdminRole(u).catch(() => {});
+}
+const staffUser = (req) => (isAdminEmail(req.dbUser?.email)
+  ? { ...req.dbUser, role: 'super_admin' } : req.dbUser);
+function requireSuperAdmin(req, _res, next) {
+  if (isSuperAdmin(staffUser(req))) return next();
+  return next(fail(403, 'Super admin access required', 'super_admin_required'));
+}
+const requirePermission = (key) => (req, _res, next) => {
+  if (hasPermission(staffUser(req), key)) return next();
+  return next(fail(403, `You do not have permission: ${key}`, 'permission_denied'));
+};
+function requireAdmin(req, _res, next) { // any staff member
+  if (isStaff(staffUser(req))) return next();
+  return next(fail(403, 'Admin access required'));
+}
+async function logAdmin(req, action, targetType, targetId, details = null) {
+  try {
+    await store.createAdminAudit({
+      adminId: req.user?.id || null, action, targetType, targetId, details,
+    });
+  } catch (e) { console.error('[admin-audit]', e.message); }
+}
 // `ver` = users.token_version at sign time. Bumping token_version
 // (logout-all / password change / reset) invalidates every older token.
 const sign = (u) => jwt.sign(
@@ -66,10 +148,18 @@ async function auth(req, _res, next) {
   try {
     const payload = jwt.verify(token, JWT_SECRET);
     if (payload.type === 'guest') return next(fail(401, 'Guest token cannot be used here'));
-    const user = await store.findUserById(payload.sub);
+    let user = await store.findUserById(payload.sub);
     if (!user) return next(fail(401, 'Invalid or expired token'));
     if ((Number(payload.ver) || 0) !== (Number(user.tokenVersion) || 0)) {
       return next(fail(401, 'Session has been signed out — please log in again'));
+    }
+    if (user.banned) return next(fail(403, 'This account has been suspended', 'account_banned'));
+    user = await ensureAdminRole(user);
+    if (isStaff(user)) {
+      const last = user.lastActiveAt ? new Date(user.lastActiveAt).getTime() : 0;
+      if (Date.now() - last > 5 * 60 * 1000) {
+        user = (await store.updateUser(user.id, { lastActiveAt: new Date() }).catch(() => null)) || user;
+      }
     }
     req.user = payload; req.user.id = payload.sub; req.dbUser = user; next();
   } catch (e) { next(e.status ? e : fail(401, 'Invalid or expired token')); }
@@ -90,7 +180,8 @@ async function optionalAuth(req, _res, next) {
       const payload = jwt.verify(token, JWT_SECRET);
       if (payload.type !== 'guest') {
         const user = await store.findUserById(payload.sub);
-        if (user && (Number(payload.ver) || 0) === (Number(user.tokenVersion) || 0)) {
+        if (user && !user.banned
+          && (Number(payload.ver) || 0) === (Number(user.tokenVersion) || 0)) {
           req.user = payload; req.user.id = payload.sub; req.dbUser = user;
         }
       }
@@ -217,6 +308,9 @@ function decorateChannel(channel, member, userId) {
   const isOwner = channel.ownerId === userId || role === 'owner';
   return {
     ...channel,
+    featured: !!channel.featured,
+    hiddenFromStore: !!channel.hiddenFromStore,
+    hidden_from_store: !!channel.hiddenFromStore,
     logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '',
     role, myRole: role, accessRole: role,
     source, memberSource: source,
@@ -328,6 +422,8 @@ function publicShow(show) {
     sourceUrl, source_url: sourceUrl,
     posterUrl, poster_url: posterUrl,
     mediaType, media_type: mediaType,
+    autoFollowId: show.autoFollowId || null, auto_follow_id: show.autoFollowId || null,
+    autoAddedAt: show.autoAddedAt || null, auto_added_at: show.autoAddedAt || null,
     seasonNumber, season_number: seasonNumber,
     episodeNumber, episode_number: episodeNumber,
     channel_id: show.channelId,
@@ -677,7 +773,7 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
   } else if (cmd.type === 'channelUp' || cmd.type === 'channelDown') {
     if (!actorId) throw fail(400, 'Pair this TV with your phone first, then add a channel in Admin');
     const channels = await store.listChannelsForUser(actorId);
-    if (!channels.length) throw fail(400, 'No channels yet — create one in /admin');
+    if (!channels.length) throw fail(400, 'No channels yet — create one in Studio');
     const idx = channels.findIndex((c) => c.id === current.channelId);
     const next = channels[(idx + (cmd.type === 'channelUp' ? 1 : -1) + channels.length) % channels.length];
     const channel = await switchTo(next.id);
@@ -759,11 +855,13 @@ app.get('/api/ping', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => res.json({
+  ytSyncMinutes: syncIntervalMinutes(),
   ok: true, mode: store.mode,
   sourceTypes: SOURCE_TYPES,
   youtubeSearch: !!process.env.YOUTUBE_API_KEY,
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
+  pushConfigured: pushSender.configured(),
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -771,12 +869,19 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
   if (!email || !password || password.length < 6) throw fail(400, 'Email and a password of 6+ characters are required');
   const normalizedEmail = String(email).trim().toLowerCase();
   if (await store.findUserByEmail(normalizedEmail)) throw fail(409, 'That email is already registered');
+  // v6.1: a pending employee invite for this email makes the new
+  // account an employee with the invited permission toggles.
+  const invite = isAdminEmail(normalizedEmail)
+    ? null : await store.findEmployeeInviteByEmail(normalizedEmail).catch(() => null);
   const created = await store.createUser({
     email: normalizedEmail, name: name || '',
     passwordHash: await bcrypt.hash(password, 10),
-    role: req.body.role === 'admin' ? 'admin' : 'user', // demo convenience; lock this down in production
+    role: isAdminEmail(normalizedEmail) ? 'super_admin' : (invite ? 'employee' : 'user'),
+    staffPermissions: invite ? normalizePermissions(invite.permissions) : null,
+    staffPreset: invite ? (invite.preset || null) : null,
     emailVerified: false,
   });
+  if (invite) await store.deleteEmployeeInvite(invite.id).catch(() => {});
   const { user, emailSent } = await issueVerification(created);
   res.status(201).json({
     token: sign(user), user: publicUser(user),
@@ -786,8 +891,10 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
 
 app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
   const { email, password } = req.body || {};
-  const user = email && await store.findUserByEmail(String(email).trim().toLowerCase());
-  if (!user || !(await bcrypt.compare(password || '', user.passwordHash))) throw fail(401, 'Wrong email or password');
+  const found = email && await store.findUserByEmail(String(email).trim().toLowerCase());
+  if (!found || !(await bcrypt.compare(password || '', found.passwordHash))) throw fail(401, 'Wrong email or password');
+  if (found.banned) throw fail(403, 'This account has been suspended', 'account_banned');
+  const user = await ensureAdminRole(found);
   res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified });
 }));
 
@@ -857,6 +964,12 @@ app.patch('/api/profile', auth, wrap(async (req, res) => {
   }
   const avatar = req.body?.avatar_url !== undefined ? req.body.avatar_url : req.body?.avatarUrl;
   if (avatar !== undefined && avatar !== null) patch.avatarUrl = validateImageField(avatar, 'Avatar');
+  const captions = req.body?.captionsEnabled !== undefined
+    ? req.body.captionsEnabled : req.body?.captions_enabled;
+  if (captions !== undefined) {
+    if (typeof captions !== 'boolean') throw fail(400, 'captionsEnabled must be true or false');
+    patch.captionsEnabled = captions;
+  }
   const user = await store.updateUser(req.user.id, patch);
   res.json({ user: publicUser(user) });
 }));
@@ -1166,7 +1279,7 @@ app.post('/api/channels/:id/share', auth, wrap(async (req, res) => {
     channel = await store.updateChannel(channel.id, { shareCode: code(8) });
     await emitChannelUpdated(channel);
   }
-  res.json({ shareCode: channel.shareCode, joinPath: `/admin?join=${channel.shareCode}` });
+  res.json({ shareCode: channel.shareCode, joinPath: `/studio?join=${channel.shareCode}` });
 }));
 
 app.get('/api/channels/:id/members', auth, wrap(async (req, res) => {
@@ -1332,6 +1445,159 @@ app.delete('/api/shows/:id', auth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+
+/* ---------- YouTube auto-sync follows ---------- */
+// Follow a YouTube channel; new uploads are added as shows automatically.
+// Checked every YT_SYNC_MINUTES (default 15, min 5) — so a new upload
+// appears within about one interval, not the same second. See ytSync.js.
+function publicFollow(f) {
+  if (!f) return f;
+  const status = !f.enabled ? 'paused' : (f.lastError ? 'error' : 'active');
+  return {
+    ...f, status,
+    youtube_channel_id: f.youtubeChannelId, youtube_title: f.youtubeTitle,
+    youtube_thumbnail: f.youtubeThumbnail, channel_id: f.channelId,
+    include_latest: f.includeLatest, skip_shorts: f.skipShorts,
+    skip_live: f.skipLive, skip_premieres: f.skipPremieres,
+    max_shows: f.maxShows, last_checked_at: f.lastCheckedAt,
+    last_added_at: f.lastAddedAt, last_added_title: f.lastAddedTitle,
+    last_error: f.lastError,
+    seenVideoIds: undefined, heldVideos: undefined,
+  };
+}
+async function emitFollowUpdated(follow, extra = {}) {
+  const channelId = follow?.channelId || extra.channelId;
+  if (!channelId) return;
+  const payload = { follow: follow ? publicFollow(follow) : null, channelId, ...extra };
+  io.to(`channel:${channelId}`).emit('youtube-follow:updated', payload);
+  try {
+    const members = await store.listMembers(channelId);
+    for (const m of members) io.to(`user:${m.userId}`).emit('youtube-follow:updated', payload);
+  } catch { /* ignore */ }
+}
+const ytSync = createSyncEngine({
+  store,
+  fetchUploads: (follow) => fetchLatestUploads(follow),
+  onAdded: async ({ follow, channel, added, pruned, shows, initial }) => {
+    await emitShowUpdated(channel.id, { shows, added, autoSync: true });
+    await emitFollowUpdated(follow);
+    if (!initial && added.length && follow.notifications) {
+      const titles = added.map((x) => x.title);
+      const message = added.length === 1
+        ? `New upload added to ${channel.name}: ${titles[0]}`
+        : `${added.length} new uploads added to ${channel.name}: ${titles[0]} +${added.length - 1} more`;
+      const payload = {
+        channelId: channel.id, channelName: channel.name,
+        followId: follow.id, youtubeTitle: follow.youtubeTitle,
+        added: publicShows(added), title: 'New upload', message,
+      };
+      try {
+        const members = await store.listMembers(channel.id);
+        for (const m of members) io.to(`user:${m.userId}`).emit('notification:youtube-sync', payload);
+      } catch { /* ignore */ }
+      // TV toast on any TV currently playing this channel.
+      try {
+        const playbacks = await store.listAllPlayback();
+        for (const pb of playbacks) {
+          if (pb.channelId === channel.id) io.to(`tv:${pb.tvId}`).emit('notification:youtube-sync', payload);
+        }
+      } catch { /* ignore */ }
+      // v6 push: channel owner + members who opted in to new uploads.
+      try {
+        const members = await store.listMembers(channel.id);
+        await sendPushToUsers(members.map((m) => m.userId), {
+          title: 'New upload',
+          body: message,
+          url: `/c/${channel.shareCode}`,
+        }, 'newUploads');
+      } catch { /* ignore */ }
+    }
+    if (pruned.length) console.log(`[yt-sync] pruned ${pruned.length} old auto-added show(s) from ${channel.name}`);
+  },
+});
+async function getFollowOr404(channelId, followId) {
+  const follow = await store.getYoutubeFollow(followId);
+  if (!follow || follow.channelId !== channelId) throw fail(404, 'Auto-sync follow not found');
+  return follow;
+}
+
+app.get('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const follows = await store.listYoutubeFollowsForChannel(req.params.id);
+  res.json({ follows: follows.map(publicFollow), syncMinutes: syncIntervalMinutes() });
+}));
+
+app.post('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  requireVerified(req); // same gate as sharing/publishing
+  const channel = await store.getChannel(req.params.id);
+  if (!channel) throw fail(404, 'Channel not found');
+  const youtubeChannelId = String(
+    req.body?.youtube_channel_id || req.body?.youtubeChannelId || req.body?.channelId || '',
+  ).trim();
+  if (!/^UC[\w-]{22}$/.test(youtubeChannelId)) {
+    throw fail(400, 'youtube_channel_id must be a YouTube channel id (UC...) — pick the channel from Studio search');
+  }
+  const settings = normalizeFollowSettings(req.body || {});
+  const existing = await store.listYoutubeFollowsForChannel(req.params.id);
+  const duplicate = existing.find((f) => f.youtubeChannelId === youtubeChannelId);
+  if (duplicate) {
+    const e = fail(409, `“${duplicate.youtubeTitle || 'That YouTube channel'}” is already auto-syncing into this channel`);
+    e.follow = publicFollow(duplicate);
+    throw e;
+  }
+  let follow = await store.createYoutubeFollow({
+    channelId: req.params.id, ownerId: req.user.id, youtubeChannelId,
+    youtubeTitle: String(req.body?.youtube_title || req.body?.youtubeTitle || req.body?.title || '').slice(0, 200),
+    youtubeThumbnail: validateImageField(
+      req.body?.youtube_thumbnail || req.body?.youtubeThumbnail || req.body?.thumbnail || '', 'Thumbnail'),
+    ...settings,
+  });
+  // Initial import + baseline: add the latest N (per settings), remember
+  // everything else fetched as seen so old videos never flood in later.
+  const result = await ytSync.syncFollow(follow, { includeLatest: settings.includeLatest });
+  follow = result.follow;
+  await emitFollowUpdated(follow);
+  res.status(201).json({
+    follow: publicFollow(follow),
+    added: publicShows(result.added), addedCount: result.added.length,
+    syncMinutes: syncIntervalMinutes(),
+    ...(result.error ? { warning: `Follow saved, but the first check failed: ${result.error}. It will retry automatically.` } : {}),
+  });
+}));
+
+app.patch('/api/channels/:id/youtube-follows/:followId', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const follow = await getFollowOr404(req.params.id, req.params.followId);
+  const settings = normalizeFollowSettings(req.body || {}, follow);
+  const updated = await store.updateYoutubeFollow(follow.id, settings);
+  await emitFollowUpdated(updated);
+  res.json({ follow: publicFollow(updated) });
+}));
+
+app.post('/api/channels/:id/youtube-follows/:followId/sync', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const follow = await getFollowOr404(req.params.id, req.params.followId);
+  const result = await ytSync.syncFollow(follow, { manual: true });
+  await emitFollowUpdated(result.follow);
+  res.json({
+    follow: publicFollow(result.follow),
+    added: publicShows(result.added), addedCount: result.added.length,
+    prunedCount: result.pruned.length,
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.skipped ? { skipped: result.skipped } : {}),
+  });
+}));
+
+// Removing a follow stops future syncs; shows already added stay.
+app.delete('/api/channels/:id/youtube-follows/:followId', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const follow = await getFollowOr404(req.params.id, req.params.followId);
+  await store.deleteYoutubeFollow(follow.id);
+  await emitFollowUpdated(null, { channelId: req.params.id, deletedId: follow.id });
+  res.json({ ok: true });
+}));
+
 /* ---------- channel store (public channels) ---------- */
 app.get('/api/store', auth, wrap(async (req, res) => {
   const [channels, mine] = await Promise.all([
@@ -1359,6 +1625,11 @@ app.post('/api/store/:id/add', auth, wrap(async (req, res) => {
   if (channel.ownerId === req.user.id) throw fail(400, 'That channel is already yours');
   const existing = await store.getMember(channel.id, req.user.id);
   const member = await store.addMember(channel.id, req.user.id, 'viewer', 'store');
+  if (!existing) {
+    store.createAnalyticsEvent({
+      userId: req.user.id, channelId: channel.id, type: 'store_add', seconds: 0,
+    }).catch(() => {});
+  }
   await emitChannelUpdated(channel);
   io.to(`user:${req.user.id}`).emit('channel:updated', {
     channel: { ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '' },
@@ -1741,6 +2012,555 @@ app.get('/api/youtube/resolve-channel', auth, wrap(async (req, res) => {
   res.json({ channel });
 }));
 
+
+/* ================= v6: push, share pages, admin, analytics ================= */
+
+/* ---------- web push + notification preferences ---------- */
+app.get('/api/push/config', (_req, res) => {
+  res.json({ configured: pushSender.configured(), publicKey: pushSender.publicKey() });
+});
+
+function validatePushSubscription(sub) {
+  const endpoint = String(sub?.endpoint || '').trim();
+  if (!/^https:\/\//i.test(endpoint) || endpoint.length > 2048) {
+    throw fail(400, 'subscription.endpoint must be an https URL');
+  }
+  const keys = sub?.keys || {};
+  if (typeof keys.p256dh !== 'string' || !keys.p256dh
+    || typeof keys.auth !== 'string' || !keys.auth) {
+    throw fail(400, 'subscription.keys.p256dh and subscription.keys.auth are required');
+  }
+  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+}
+
+app.post('/api/push/subscribe', auth, wrap(async (req, res) => {
+  const subscription = validatePushSubscription(req.body?.subscription || req.body);
+  const saved = await store.upsertPushSubscription(req.user.id, subscription);
+  res.status(201).json({ ok: true, configured: pushSender.configured(), subscription: { id: saved.id, endpoint: saved.endpoint } });
+}));
+
+app.delete('/api/push/subscribe', auth, wrap(async (req, res) => {
+  const endpoint = String(req.body?.endpoint || req.query?.endpoint || '').trim();
+  if (!endpoint) throw fail(400, 'endpoint is required');
+  const removed = await store.deletePushSubscription(req.user.id, endpoint);
+  res.json({ ok: true, removed });
+}));
+
+app.get('/api/me/notification-prefs', auth, wrap(async (req, res) => {
+  const prefs = normalizeNotificationPrefs(req.dbUser.notificationPrefs);
+  res.json({ prefs, ...prefs });
+}));
+
+app.put('/api/me/notification-prefs', auth, wrap(async (req, res) => {
+  const input = req.body?.prefs || req.body || {};
+  for (const key of ['newUploads', 'reminders', 'announcements']) {
+    if (input[key] !== undefined && typeof input[key] !== 'boolean') {
+      throw fail(400, `${key} must be true or false`);
+    }
+  }
+  const prefs = normalizeNotificationPrefs(input, req.dbUser.notificationPrefs);
+  await store.updateUser(req.user.id, { notificationPrefs: prefs });
+  res.json({ ok: true, prefs, ...prefs });
+}));
+
+/* ---------- public share pages (OG meta + preview data) ---------- */
+// The share code is the secret: /api/share/:code works for any channel
+// (public or private). A channel id only works when the channel is public.
+async function resolveShareChannel(codeOrId) {
+  const raw = String(codeOrId || '').trim();
+  if (!raw) return null;
+  const byCode = await store.findChannelByShareCode(raw.toUpperCase());
+  if (byCode) return byCode;
+  const byId = await store.getChannel(raw).catch(() => null);
+  return byId && byId.isPublic ? byId : null;
+}
+
+async function sharePayload(channel) {
+  const [owner, shows, members] = await Promise.all([
+    store.findUserById(channel.ownerId).catch(() => null),
+    store.listShows(channel.id),
+    store.listMembers(channel.id).catch(() => []),
+  ]);
+  const schedule = computeSchedule(shows);
+  const nowShow = schedule.now?.show || null;
+  const ownerName = owner?.name || owner?.email?.split('@')[0] || '';
+  const subscribers = members.filter((m) => m.role !== 'owner').length;
+  return {
+    channel: {
+      id: channel.id,
+      name: channel.name,
+      description: channel.description || '',
+      channelNumber: channel.channelNumber ?? null,
+      logoUrl: channel.logoUrl || '',
+      logo_url: channel.logoUrl || '',
+      isPublic: !!channel.isPublic,
+      featured: !!channel.featured,
+      shareCode: channel.shareCode,
+      ownerName,
+      subscriberCount: subscribers,
+      memberCount: members.length,
+      showCount: shows.length,
+    },
+    ownerName,
+    subscriberCount: subscribers,
+    nowPlaying: nowShow ? {
+      showId: nowShow.id,
+      title: nowShow.title,
+      thumbnail: showThumbnail(nowShow),
+      startsAt: schedule.now.startsAt,
+      endsAt: schedule.now.endsAt,
+    } : null,
+    next: schedule.next ? {
+      showId: schedule.next.show.id,
+      title: schedule.next.show.title,
+      startsAt: schedule.next.startsAt,
+    } : null,
+    shows: shows.slice(0, 12).map((show) => ({
+      id: show.id,
+      title: show.title,
+      thumbnail: showThumbnail(show),
+      posterUrl: show.posterUrl || '',
+      mediaType: show.mediaType || 'show',
+      durationSec: show.durationSec ?? null,
+    })),
+  };
+}
+
+const publicApiUrl = (req) => String(
+  process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`,
+).replace(/\/+$/, '');
+
+app.get('/api/share/:code/data', wrap(async (req, res) => {
+  const channel = await resolveShareChannel(req.params.code);
+  if (!channel) throw fail(404, 'Channel not found');
+  res.json(await sharePayload(channel));
+}));
+
+app.get('/api/share/:code/og.svg', wrap(async (req, res) => {
+  const channel = await resolveShareChannel(req.params.code);
+  if (!channel) throw fail(404, 'Channel not found');
+  const data = await sharePayload(channel);
+  res.set('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.set('Cache-Control', 'public, max-age=300');
+  res.send(buildOgSvg({
+    channel,
+    ownerName: data.ownerName,
+    nowPlayingTitle: data.nowPlaying?.title || '',
+  }));
+}));
+
+app.get('/api/share/:code', wrap(async (req, res) => {
+  const channel = await resolveShareChannel(req.params.code);
+  if (!channel) throw fail(404, 'Channel not found');
+  const data = await sharePayload(channel);
+  const number = channel.channelNumber != null ? `CH ${channel.channelNumber} · ` : '';
+  const description = channel.description
+    || (data.nowPlaying
+      ? `Now playing: ${data.nowPlaying.title} — watch ${channel.name} on SetupBox`
+      : `Watch ${channel.name} on SetupBox, like a real TV channel`);
+  res.set('Content-Type', 'text/html; charset=utf-8');
+  res.send(buildShareMetaHtml({
+    title: `${number}${channel.name} on SetupBox`,
+    description,
+    imageUrl: `${publicApiUrl(req)}/api/share/${encodeURIComponent(channel.shareCode)}/og.svg`,
+    redirectUrl: `${appUrl()}/c/${encodeURIComponent(channel.shareCode)}`,
+  }));
+}));
+
+/* ---------- analytics ingest + channel stats ---------- */
+const analyticsBuckets = new Map();
+function analyticsRateLimit(req, _res, next) {
+  const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${req.user?.id || 'anon'}`;
+  const now = Date.now();
+  const hits = (analyticsBuckets.get(key) || []).filter((t) => now - t < 60000);
+  if (hits.length >= 300) return next(fail(429, 'Too many analytics events — slow down'));
+  hits.push(now);
+  analyticsBuckets.set(key, hits);
+  return next();
+}
+
+app.post('/api/analytics/events', optionalAuth, analyticsRateLimit, wrap(async (req, res) => {
+  const body = req.body || {};
+  const type = String(body.type || '');
+  if (!EVENT_TYPES.includes(type)) {
+    throw fail(400, `type must be one of: ${EVENT_TYPES.join(', ')}`);
+  }
+  let seconds = 0;
+  if (body.seconds !== undefined && body.seconds !== null) {
+    seconds = Number(body.seconds);
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds > 120) {
+      throw fail(400, 'seconds must be a number between 0 and 120');
+    }
+    seconds = Math.round(seconds);
+  }
+  const channelId = body.channelId || body.channel_id || null;
+  const showId = body.showId || body.show_id || null;
+  if (channelId && !(await store.getChannel(channelId).catch(() => null))) {
+    throw fail(400, 'channelId not found');
+  }
+  if (showId) {
+    const show = await store.getShow(showId).catch(() => null);
+    if (!show) throw fail(400, 'showId not found');
+    if (channelId && show.channelId !== channelId) {
+      throw fail(400, 'showId does not belong to channelId');
+    }
+  }
+  const event = await store.createAnalyticsEvent({
+    userId: req.user?.id || null,
+    channelId: channelId || null,
+    showId: showId || null,
+    type,
+    seconds,
+  });
+  res.status(201).json({ ok: true, event: { id: event.id, type: event.type } });
+}));
+
+app.get('/api/channels/:id/stats', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const channel = await store.getChannel(req.params.id);
+  if (!channel) throw fail(404, 'Channel not found');
+  const days = clampDays(req.query.days, 30);
+  const since = new Date(Date.now() - days * 86400000);
+  const [events, shows, members] = await Promise.all([
+    store.listAnalyticsEvents({ since, channelId: channel.id }),
+    store.listShows(channel.id),
+    store.listMembers(channel.id).catch(() => []),
+  ]);
+  const subscribers = members.filter((m) => m.role !== 'owner').length;
+  res.json({
+    channelId: channel.id,
+    ...channelStats({ events, shows, subscribers, days }),
+  });
+}));
+
+/* ---------- admin + employees (v6.1) ---------- */
+const adminUser = (u) => publicUser(u);
+
+/** What the signed-in staff member may see/do — UI renders from this. */
+app.get('/api/admin/me', auth, requireAdmin, wrap(async (req, res) => {
+  const me = staffUser(req);
+  res.json({
+    user: adminUser(me),
+    role: isSuperAdmin(me) ? 'super_admin' : 'employee',
+    isSuperAdmin: isSuperAdmin(me),
+    permissions: effectivePermissions(me),
+    permissionDefs: PERMISSION_DEFS,
+    presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, {
+      label: v.label, hint: v.hint, permissions: v.permissions,
+    }])),
+  });
+}));
+
+app.get('/api/admin/overview', auth, requirePermission('overview.view'), wrap(async (_req, res) => {
+  const [totals, users, channels] = await Promise.all([
+    store.adminCounts(), store.listAllUsers('', 10), store.listAllChannels(),
+  ]);
+  res.json({
+    totals,
+    recentUsers: users.slice(0, 10).map((u) => adminUser(u)),
+    recentChannels: channels.slice(0, 10).map((c) => decorateChannel(c, null, null)),
+  });
+}));
+
+app.get('/api/admin/users', auth, requirePermission('users.view'), wrap(async (req, res) => {
+  const users = await store.listAllUsers(req.query.q || '');
+  res.json({ users: users.map((u) => adminUser(u)) });
+}));
+
+app.patch('/api/admin/users/:id', auth, requireAdmin, wrap(async (req, res) => {
+  const me = staffUser(req);
+  const target = await store.findUserById(req.params.id);
+  if (!target) throw fail(404, 'User not found');
+  const patch = {};
+  const body = req.body || {};
+  const guardSuperTarget = () => {
+    if (isSuperAdmin(target) && !isSuperAdmin(me)) {
+      throw fail(403, 'Employees cannot modify a super admin', 'permission_denied');
+    }
+  };
+  const emailVerified = body.emailVerified !== undefined ? body.emailVerified : body.email_verified;
+  if (emailVerified !== undefined) {
+    if (!hasPermission(me, 'users.verify')) throw fail(403, 'You do not have permission: users.verify', 'permission_denied');
+    guardSuperTarget();
+    if (typeof emailVerified !== 'boolean') throw fail(400, 'emailVerified must be true or false');
+    patch.emailVerified = emailVerified;
+  }
+  if (body.banned !== undefined) {
+    if (!hasPermission(me, 'users.ban')) throw fail(403, 'You do not have permission: users.ban', 'permission_denied');
+    guardSuperTarget();
+    if (typeof body.banned !== 'boolean') throw fail(400, 'banned must be true or false');
+    if (body.banned && target.id === req.user.id) throw fail(400, 'You cannot ban yourself');
+    patch.banned = body.banned;
+    if (body.banned && !target.banned) {
+      patch.tokenVersion = (Number(target.tokenVersion) || 0) + 1;
+    }
+  }
+  if (body.role !== undefined) {
+    // Role changes are super-admin only (employees are managed via
+    // /api/admin/employees so permissions are always set with them).
+    if (!isSuperAdmin(me)) throw fail(403, 'Only a super admin can change roles', 'super_admin_required');
+    const role = body.role === 'admin' ? 'super_admin' : body.role;
+    if (!['super_admin', 'employee', 'user'].includes(role)) {
+      throw fail(400, 'role must be super_admin, employee or user');
+    }
+    if (role !== 'super_admin' && target.id === req.user.id) {
+      throw fail(400, 'You cannot demote yourself');
+    }
+    if (role !== 'super_admin' && isAdminEmail(target.email)) {
+      throw fail(400, 'This account is a super admin via ADMIN_EMAILS — remove it there first');
+    }
+    patch.role = role;
+    if (role === 'user') { patch.staffPermissions = null; patch.staffPreset = null; patch.staffSuspended = false; }
+    if (role === 'employee' && target.role !== 'employee') {
+      patch.staffPermissions = normalizePermissions(body.permissions || PRESETS.support.permissions);
+      patch.staffPreset = body.preset || 'support';
+      patch.staffSuspended = false;
+    }
+  }
+  if (!Object.keys(patch).length) throw fail(400, 'Nothing to update');
+  const user = await store.updateUser(target.id, patch);
+  await logAdmin(req, 'user.update', 'user', target.id, patch);
+  res.json({ user: adminUser(user) });
+}));
+
+app.delete('/api/admin/users/:id', auth, requirePermission('users.delete'), wrap(async (req, res) => {
+  if (req.params.id === req.user.id) throw fail(400, 'You cannot delete yourself');
+  const target = await store.findUserById(req.params.id);
+  if (!target) throw fail(404, 'User not found');
+  if (isSuperAdmin(target) && !isSuperAdmin(staffUser(req))) {
+    throw fail(403, 'Employees cannot delete a super admin', 'permission_denied');
+  }
+  if (isSuperAdmin(target)) throw fail(400, 'Demote this super admin before deleting the account');
+  await logAdmin(req, 'user.delete', 'user', target.id, { email: target.email });
+  await store.deleteUser(target.id);
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/channels', auth, requirePermission('channels.view'), wrap(async (req, res) => {
+  const channels = await store.listAllChannels(req.query.q || '');
+  res.json({ channels: channels.map((c) => decorateChannel(c, null, null)) });
+}));
+
+app.patch('/api/admin/channels/:id', auth, requirePermission('channels.feature'), wrap(async (req, res) => {
+  const target = await store.getChannel(req.params.id);
+  if (!target) throw fail(404, 'Channel not found');
+  const patch = {};
+  const body = req.body || {};
+  if (body.featured !== undefined) {
+    if (typeof body.featured !== 'boolean') throw fail(400, 'featured must be true or false');
+    patch.featured = body.featured;
+  }
+  const hidden = body.hiddenFromStore !== undefined ? body.hiddenFromStore : body.hidden_from_store;
+  if (hidden !== undefined) {
+    if (typeof hidden !== 'boolean') throw fail(400, 'hiddenFromStore must be true or false');
+    patch.hiddenFromStore = hidden;
+  }
+  if (!Object.keys(patch).length) throw fail(400, 'Nothing to update');
+  const channel = await store.updateChannel(target.id, patch);
+  await logAdmin(req, 'channel.update', 'channel', target.id, patch);
+  await emitChannelUpdated(channel);
+  res.json({ channel: decorateChannel(channel, null, null) });
+}));
+
+app.delete('/api/admin/channels/:id', auth, requirePermission('channels.delete'), wrap(async (req, res) => {
+  const target = await store.getChannel(req.params.id);
+  if (!target) throw fail(404, 'Channel not found');
+  const members = await store.listMembers(target.id).catch(() => []);
+  await logAdmin(req, 'channel.delete', 'channel', target.id, { name: target.name });
+  await store.deleteChannel(target.id);
+  io.to(`channel:${target.id}`).emit('channel:updated', { channel: null, deletedId: target.id });
+  for (const m of members) {
+    io.to(`user:${m.userId}`).emit('channel:updated', { channel: null, deletedId: target.id });
+  }
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/announcements', auth, requirePermission('announcements.send'), wrap(async (req, res) => {
+  const title = String(req.body?.title || '').trim().slice(0, 200);
+  const body = String(req.body?.body || '').trim().slice(0, 1000);
+  const url = String(req.body?.url || '/').trim().slice(0, 500) || '/';
+  if (!title) throw fail(400, 'title is required');
+  const announcement = await store.createAnnouncement({
+    title, body, url, createdBy: req.user.id,
+  });
+  await logAdmin(req, 'announcement.create', 'announcement', announcement.id, { title });
+  io.emit('notification:announcement', { announcement });
+  const users = await store.listAllUsers('', 10000);
+  const push = await sendPushToUsers(users.map((u) => u.id), { title, body, url }, 'announcements');
+  res.status(201).json({ announcement, push });
+}));
+
+app.get('/api/admin/audit', auth, requirePermission('audit.view'), wrap(async (req, res) => {
+  const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 100));
+  const [audit, users] = await Promise.all([
+    store.listAdminAudit(limit), store.listAllUsers('', 10000),
+  ]);
+  const byId = new Map(users.map((u) => [u.id, u]));
+  res.json({
+    audit: audit.map((a) => ({
+      ...a,
+      actorEmail: byId.get(a.adminId)?.email || null,
+      actorName: byId.get(a.adminId)?.name || null,
+    })),
+  });
+}));
+
+app.get('/api/admin/analytics', auth, requirePermission('analytics.view'), wrap(async (req, res) => {
+  const days = clampDays(req.query.days, 30);
+  const since = new Date(Date.now() - Math.max(days, 30) * 86400000);
+  const [events, users, channels, shows] = await Promise.all([
+    store.listAnalyticsEvents({ since }),
+    store.listAllUsers(),
+    store.listAllChannels(),
+    store.listAllShows(),
+  ]);
+  res.json(aggregateAnalytics({ events, users, channels, shows, days }));
+}));
+
+/* ---------- employees (super admin only) ---------- */
+const employeeView = (u) => ({
+  ...adminUser(u),
+  permissions: normalizePermissions(u.staffPermissions),
+});
+const resolvePermissionsInput = (body) => {
+  if (body.permissions !== undefined) return normalizePermissions(body.permissions);
+  if (body.preset && PRESETS[body.preset]) return [...PRESETS[body.preset].permissions];
+  return [...PRESETS.support.permissions];
+};
+
+app.get('/api/admin/employees', auth, requireSuperAdmin, wrap(async (_req, res) => {
+  const [users, invites] = await Promise.all([
+    store.listAllUsers('', 10000), store.listEmployeeInvites(),
+  ]);
+  res.json({
+    employees: users.filter((u) => isEmployee(u)).map(employeeView),
+    superAdmins: users.filter((u) => isSuperAdmin(u) || isAdminEmail(u.email)).map(adminUser),
+    invites: invites.filter((i) => i.status === 'pending'),
+    permissionDefs: PERMISSION_DEFS,
+    presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, {
+      label: v.label, hint: v.hint, permissions: v.permissions,
+    }])),
+  });
+}));
+
+app.post('/api/admin/employees', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'A valid email is required');
+  if (isAdminEmail(email)) throw fail(400, 'That email is already a super admin (ADMIN_EMAILS)');
+  const permissions = resolvePermissionsInput(req.body || {});
+  const preset = req.body?.preset && PRESETS[req.body.preset] ? req.body.preset : null;
+  const existing = await store.findUserByEmail(email);
+  if (existing) {
+    if (isSuperAdmin(existing)) throw fail(400, 'That account is a super admin');
+    const user = await store.updateUser(existing.id, {
+      role: 'employee', staffPermissions: permissions,
+      staffPreset: preset, staffSuspended: false,
+    });
+    await store.deleteEmployeeInviteByEmail(email).catch(() => {});
+    await logAdmin(req, 'employee.create', 'user', existing.id, { email, preset, permissions });
+    return res.status(201).json({ employee: employeeView(user), invited: false });
+  }
+  const invite = await store.upsertEmployeeInvite({
+    email, permissions, preset, invitedBy: req.user.id,
+  });
+  await logAdmin(req, 'employee.invite', 'employee_invite', invite.id, { email, preset, permissions });
+  const emailSent = await sendLinkEmail(
+    email, 'You have been invited to the SetupBox team',
+    `${appUrl()}/login`,
+    'You have been added as a SetupBox employee. Register with this email address and your staff access will be switched on automatically.',
+  ).catch(() => false);
+  return res.status(201).json({ invite, invited: true, emailSent });
+}));
+
+app.patch('/api/admin/employees/:id', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const target = await store.findUserById(req.params.id);
+  if (!target || !isEmployee(target)) throw fail(404, 'Employee not found');
+  const body = req.body || {};
+  const patch = {};
+  if (body.permissions !== undefined || body.preset !== undefined) {
+    patch.staffPermissions = resolvePermissionsInput(body);
+    patch.staffPreset = body.preset && PRESETS[body.preset] ? body.preset : null;
+  }
+  if (body.suspended !== undefined) {
+    if (typeof body.suspended !== 'boolean') throw fail(400, 'suspended must be true or false');
+    patch.staffSuspended = body.suspended;
+  }
+  if (!Object.keys(patch).length) throw fail(400, 'Nothing to update');
+  const user = await store.updateUser(target.id, patch);
+  await logAdmin(req, 'employee.update', 'user', target.id, {
+    email: target.email, ...patch,
+  });
+  res.json({ employee: employeeView(user) });
+}));
+
+app.delete('/api/admin/employees/:id', auth, requireSuperAdmin, wrap(async (req, res) => {
+  // :id may be an employee user id or a pending invite id.
+  const target = await store.findUserById(req.params.id);
+  if (target && isEmployee(target)) {
+    const user = await store.updateUser(target.id, {
+      role: 'user', staffPermissions: null, staffPreset: null, staffSuspended: false,
+    });
+    await logAdmin(req, 'employee.remove', 'user', target.id, { email: target.email });
+    return res.json({ ok: true, user: adminUser(user) });
+  }
+  const removed = await store.deleteEmployeeInvite(req.params.id);
+  if (!removed) throw fail(404, 'Employee or invite not found');
+  await logAdmin(req, 'employee.invite.remove', 'employee_invite', req.params.id, {});
+  return res.json({ ok: true });
+}));
+
+/* ---------- CSV export (data.export) ---------- */
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+app.get('/api/admin/export/:kind', auth, requirePermission('data.export'), wrap(async (req, res) => {
+  const kind = req.params.kind;
+  let rows;
+  if (kind === 'users') {
+    const users = await store.listAllUsers('', 10000);
+    rows = [['id', 'email', 'name', 'role', 'verified', 'banned', 'joined'],
+      ...users.map((u) => [u.id, u.email, u.name, u.role, !!u.emailVerified, !!u.banned, u.createdAt])];
+  } else if (kind === 'channels') {
+    const channels = await store.listAllChannels();
+    rows = [['id', 'number', 'name', 'owner_email', 'public', 'featured', 'shows', 'members', 'created'],
+      ...channels.map((c) => [c.id, c.channelNumber, c.name, c.ownerEmail, !!c.isPublic,
+        !!c.featured, c.showCount, c.memberCount, c.createdAt])];
+  } else if (kind === 'analytics') {
+    const days = clampDays(req.query.days, 30);
+    const since = new Date(Date.now() - Math.max(days, 30) * 86400000);
+    const [events, users, channels, shows] = await Promise.all([
+      store.listAnalyticsEvents({ since }), store.listAllUsers(),
+      store.listAllChannels(), store.listAllShows(),
+    ]);
+    const agg = aggregateAnalytics({ events, users, channels, shows, days });
+    rows = [['day', 'plays', 'watch_seconds', 'new_users'],
+      ...(agg.playsPerDay || []).map((r, i) => [r.day, r.plays, r.watchSeconds,
+        agg.newUsersPerDay?.[i]?.count ?? ''])];
+  } else {
+    throw fail(404, 'Export kind must be users, channels or analytics');
+  }
+  await logAdmin(req, 'data.export', 'export', kind, {});
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="setupbox-${kind}.csv"`);
+  res.send(rows.map((r) => r.map(csvCell).join(',')).join('\n'));
+}));
+
+/* ---------- Android App Links ---------- */
+// Lets the Android app claim https links to this backend. Configure
+// ANDROID_PACKAGE_NAME + ANDROID_SHA256_FINGERPRINT (colon-separated hex
+// from your signing key); unset returns an empty list.
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  const packageName = String(process.env.ANDROID_PACKAGE_NAME || '').trim();
+  const fingerprint = String(process.env.ANDROID_SHA256_FINGERPRINT || '').trim();
+  if (!packageName || !fingerprint) return res.json([]);
+  return res.json([{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: {
+      namespace: 'android_app',
+      package_name: packageName,
+      sha256_cert_fingerprints: [fingerprint],
+    },
+  }]);
+});
+
 app.use((err, _req, res, _next) => {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ error: 'That image is too large — logos, avatars and posters must be 500KB or smaller' });
@@ -1761,7 +2581,8 @@ io.use(async (socket, next) => {
         // Same token_version check as HTTP auth, so logout-all /
         // password change also drops live sockets to anonymous (TV-local).
         const user = await store.findUserById(p.sub);
-        if (user && (Number(p.ver) || 0) === (Number(user.tokenVersion) || 0)) socket.userId = p.sub;
+        if (user && !user.banned
+          && (Number(p.ver) || 0) === (Number(user.tokenVersion) || 0)) socket.userId = p.sub;
       }
     } catch { /* TV may be anonymous */ }
   }
@@ -1881,6 +2702,11 @@ async function backgroundTick() {
             message: `${show?.title || 'Your show'} starts soon${channel ? ` on ${channel.name}` : ''}`,
             startsAt: result.startsAt,
           });
+          await sendPushToUsers([reminder.userId], {
+            title: show?.title || 'Show starting soon',
+            body: `${show?.title || 'Your show'} starts soon${channel ? ` on ${channel.name}` : ''}`,
+            url: channel ? `/c/${channel.shareCode}` : '/',
+          }, 'reminders');
           await store.updateReminder(reminder.id, { notifiedAt: new Date() });
         }
       } catch (e) { console.error('reminder tick', e.message); }
@@ -1900,7 +2726,7 @@ const hhmm = (offsetMinutes) => {
 async function seedDemo() {
   if (store.mode !== 'memory' || await store.findUserByEmail('demo@example.com')) return;
   const user = await store.createUser({
-    email: 'demo@example.com', name: 'Demo', role: 'admin', emailVerified: true,
+    email: 'demo@example.com', name: 'Demo', role: 'super_admin', emailVerified: true,
     passwordHash: await bcrypt.hash('demo1234', 10),
     theme: { mode: 'dark', accent: 'violet' },
   });
@@ -1908,7 +2734,7 @@ async function seedDemo() {
   // programme on now, one next, and more coming up.
   const demoChannels = [
     {
-      name: 'Demo Channel', description: 'Edit or delete me in /admin',
+      name: 'Demo Channel', description: 'Edit or delete me in Studio',
       channelNumber: 101, isPublic: true, sampleMovie: true,
       logoUrl: 'https://picsum.photos/seed/setupbox101/200/200',
       shows: [
@@ -1970,9 +2796,16 @@ async function seedDemo() {
 
 store.init()
   .then(seedDemo)
+  .then(promoteAdminEmails)
   .then(() => server.listen(PORT, () => {
     console.log(`Set-top-box server on http://localhost:${PORT}  (data: ${store.mode})`);
     if (store.mode === 'memory') console.log('No DATABASE_URL set — demo/in-memory mode, data resets on restart.');
     setInterval(backgroundTick, 20000).unref();
+    // YouTube auto-sync: first check shortly after boot, then every
+    // YT_SYNC_MINUTES (default 15). unref so it never holds the process.
+    const ytSyncMs = syncIntervalMinutes() * 60 * 1000;
+    setTimeout(() => ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)), 20000).unref();
+    setInterval(() => ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)), ytSyncMs).unref();
+    console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min.`);
   }))
   .catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });

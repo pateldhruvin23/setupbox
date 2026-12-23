@@ -52,6 +52,18 @@ const PLAYBACK_DEFAULTS = {
   seekTo: null, restartAt: null, restartOverrideShowId: null, restartOverrideAt: null,
 };
 
+const DEFAULT_NOTIFICATION_PREFS = { newUploads: true, reminders: true, announcements: true };
+const normalizePrefs = (input) => {
+  const out = { ...DEFAULT_NOTIFICATION_PREFS };
+  const src = parseJson(input);
+  if (src && typeof src === 'object') {
+    for (const k of Object.keys(DEFAULT_NOTIFICATION_PREFS)) {
+      if (src[k] !== undefined) out[k] = !!src[k];
+    }
+  }
+  return out;
+};
+
 const parseJson = (t) => {
   if (!t) return null;
   if (typeof t === 'object') return t;
@@ -62,7 +74,9 @@ const parseJson = (t) => {
 function memoryStore() {
   const users = new Map(), channels = new Map(), shows = new Map(),
     tvs = new Map(), members = new Map(), playback = new Map(), remotePerms = new Set(),
-    guests = new Map(), reminders = new Map();
+    guests = new Map(), reminders = new Map(), ytFollows = new Map(),
+    pushSubs = new Map(), analyticsEvents = new Map(), adminAudit = new Map(),
+    announcements = new Map(), employeeInvites = new Map();
   const mkey = (c, u) => `${c}:${u}`;
   const assignDefined = (row, patch) => {
     for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) row[k] = v;
@@ -75,8 +89,15 @@ function memoryStore() {
       const row = {
         id: id(), theme: null, createdAt: new Date(), avatarUrl: '', emailVerified: false,
         tokenVersion: 0, verificationTokenHash: null, verificationExpiresAt: null,
-        resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null, ...u,
+        resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null,
+        banned: false, captionsEnabled: false, notificationPrefs: null,
+        staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null, ...u,
       };
+      row.banned = !!row.banned;
+      row.captionsEnabled = !!row.captionsEnabled;
+      row.notificationPrefs = normalizePrefs(row.notificationPrefs);
+      row.staffPermissions = parseJson(row.staffPermissions);
+      row.staffSuspended = !!row.staffSuspended;
       row.theme = parseTheme(row.theme);
       row.screensaverSettings = parseJson(row.screensaverSettings);
       row.avatarUrl = row.avatarUrl || '';
@@ -92,13 +113,23 @@ function memoryStore() {
     async findUserByResetHash(hash) {
       return [...users.values()].find((u) => u.resetTokenHash && u.resetTokenHash === hash) || null;
     },
-    async updateUser(uid, patch) { const u = users.get(uid); if (!u) return null; return assignDefined(u, patch); },
+    async updateUser(uid, patch) {
+      const u = users.get(uid); if (!u) return null;
+      const p = { ...(patch || {}) };
+      if (p.notificationPrefs !== undefined) p.notificationPrefs = normalizePrefs(p.notificationPrefs);
+      if (p.banned !== undefined) p.banned = !!p.banned;
+      if (p.captionsEnabled !== undefined) p.captionsEnabled = !!p.captionsEnabled;
+      if (p.staffPermissions !== undefined) p.staffPermissions = parseJson(p.staffPermissions);
+      if (p.staffSuspended !== undefined) p.staffSuspended = !!p.staffSuspended;
+      return assignDefined(u, p);
+    },
     async updateUserTheme(uid, theme) { const u = users.get(uid); if (!u) return null; u.theme = theme; return u; },
     async deleteUser(uid) {
       if (!users.has(uid)) return false;
       // Owned channels (and their shows/members/reminders) go with the user.
       for (const c of [...channels.values()].filter((x) => x.ownerId === uid)) {
         channels.delete(c.id);
+        for (const [k, f] of ytFollows) if (f.channelId === c.id) ytFollows.delete(k);
         for (const [k, s] of shows) if (s.channelId === c.id) shows.delete(k);
         for (const [k, m] of members) if (m.channelId === c.id) members.delete(k);
         for (const [k, r] of reminders) if (r.channelId === c.id) reminders.delete(k);
@@ -110,9 +141,12 @@ function memoryStore() {
         for (const [k, g] of guests) if (g.tvId === t.id) guests.delete(k);
         for (const k of [...remotePerms]) if (k.startsWith(`${t.id}:`)) remotePerms.delete(k);
       }
+      for (const [k, f] of ytFollows) if (f.ownerId === uid) ytFollows.delete(k);
       for (const [k, m] of members) if (m.userId === uid) members.delete(k);
       for (const [k, r] of reminders) if (r.userId === uid) reminders.delete(k);
       for (const k of [...remotePerms]) if (k.endsWith(`:${uid}`)) remotePerms.delete(k);
+      for (const [k, sub] of pushSubs) if (sub.userId === uid) pushSubs.delete(k);
+      for (const e of analyticsEvents.values()) if (e.userId === uid) e.userId = null;
       users.delete(uid);
       return true;
     },
@@ -126,6 +160,7 @@ function memoryStore() {
       };
       if (row.channelNumber == null) row.channelNumber = nextChannelNumber(owned);
       row.logoUrl = row.logoUrl || ''; row.isPublic = !!row.isPublic;
+      row.featured = !!row.featured; row.hiddenFromStore = !!row.hiddenFromStore;
       channels.set(row.id, row);
       members.set(mkey(row.id, row.ownerId), { channelId: row.id, userId: row.ownerId, role: 'owner', source: 'owner' });
       return row;
@@ -144,9 +179,9 @@ function memoryStore() {
     async listPublicChannels(q = '') {
       const needle = String(q || '').trim().toLowerCase();
       return [...channels.values()]
-        .filter((c) => c.isPublic)
+        .filter((c) => c.isPublic && !c.hiddenFromStore)
         .filter((c) => !needle || c.name.toLowerCase().includes(needle) || (c.description || '').toLowerCase().includes(needle))
-        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .sort((a, b) => (!!b.featured - !!a.featured) || new Date(a.createdAt) - new Date(b.createdAt))
         .map((c) => ({
           ...c,
           showCount: [...shows.values()].filter((s) => s.channelId === c.id).length,
@@ -156,9 +191,11 @@ function memoryStore() {
     async updateChannel(cid, patch) { const c = channels.get(cid); if (!c) return null; return assignDefined(c, patch); },
     async deleteChannel(cid) {
       channels.delete(cid);
+      for (const [k, f] of ytFollows) if (f.channelId === cid) ytFollows.delete(k);
       for (const [k, s] of shows) if (s.channelId === cid) shows.delete(k);
       for (const [k, m] of members) if (m.channelId === cid) members.delete(k);
       for (const [k, r] of reminders) if (r.channelId === cid) reminders.delete(k);
+      for (const [k, e] of analyticsEvents) if (e.channelId === cid) analyticsEvents.delete(k);
     },
     async addMember(channelId, userId, role, source = 'share') {
       const existing = members.get(mkey(channelId, userId));
@@ -186,7 +223,7 @@ function memoryStore() {
         id: id(), createdAt: new Date(), sortOrder: 0, startTime: null, scheduleTime: null,
         durationSec: null, youtubeVideoId: '', youtubeUrl: '',
         sourceType: 'youtube', sourceUrl: '', posterUrl: '', mediaType: 'show',
-        seasonNumber: null, episodeNumber: null, ...s,
+        seasonNumber: null, episodeNumber: null, autoFollowId: null, autoAddedAt: null, ...s,
       };
       row.youtubeVideoId = row.youtubeVideoId || '';
       row.youtubeUrl = row.youtubeUrl || '';
@@ -196,6 +233,8 @@ function memoryStore() {
       row.mediaType = row.mediaType || 'show';
       row.seasonNumber = row.seasonNumber ?? null;
       row.episodeNumber = row.episodeNumber ?? null;
+      row.autoFollowId = row.autoFollowId || null;
+      row.autoAddedAt = row.autoAddedAt || null;
       shows.set(row.id, row); return row;
     },
     async getShow(sid) { return shows.get(sid) || null; },
@@ -212,6 +251,33 @@ function memoryStore() {
       orderedIds.forEach((sid, i) => { const s = shows.get(sid); if (s && s.channelId === channelId) s.sortOrder = i; });
       return this.listShows(channelId);
     },
+
+    async createYoutubeFollow(f) {
+      const row = {
+        id: id(), createdAt: new Date(), enabled: true, position: 'end',
+        includeLatest: 5, skipShorts: true, skipLive: true, skipPremieres: false,
+        maxShows: null, notifications: true, youtubeTitle: '', youtubeThumbnail: '',
+        uploadsPlaylistId: null, seenVideoIds: [], heldVideos: [],
+        lastCheckedAt: null, lastAddedAt: null, lastAddedTitle: null,
+        lastAddedVideoId: null, lastVideoPublishedAt: null, lastError: null, ...f,
+      };
+      row.enabled = !!row.enabled; row.skipShorts = !!row.skipShorts;
+      row.skipLive = !!row.skipLive; row.skipPremieres = !!row.skipPremieres;
+      row.notifications = !!row.notifications;
+      row.seenVideoIds = Array.isArray(row.seenVideoIds) ? row.seenVideoIds : [];
+      row.heldVideos = Array.isArray(row.heldVideos) ? row.heldVideos : [];
+      ytFollows.set(row.id, row); return row;
+    },
+    async getYoutubeFollow(fid) { return ytFollows.get(fid) || null; },
+    async listYoutubeFollowsForChannel(channelId) {
+      return [...ytFollows.values()].filter((f) => f.channelId === channelId)
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    },
+    async listAllYoutubeFollows() { return [...ytFollows.values()]; },
+    async updateYoutubeFollow(fid, patch) {
+      const f = ytFollows.get(fid); if (!f) return null; return assignDefined(f, patch);
+    },
+    async deleteYoutubeFollow(fid) { return ytFollows.delete(fid); },
 
     async createTv(t) { const row = { id: id(), pairingCode: code(6), ownerId: null, remoteLocked: false, createdAt: new Date(), ...t }; row.remoteLocked = !!row.remoteLocked; tvs.set(row.id, row); return row; },
     async getTv(tid) { return tvs.get(tid) || null; },
@@ -265,6 +331,151 @@ function memoryStore() {
     async listAllReminders() { return [...reminders.values()]; },
     async updateReminder(rid, patch) { const r = reminders.get(rid); if (!r) return null; return assignDefined(r, patch); },
     async deleteReminder(rid) { return reminders.delete(rid); },
+
+    /* ----- v6: admin lists, push, analytics, audit, announcements ----- */
+    async listAllUsers(q = '', limit = 500) {
+      const needle = String(q || '').trim().toLowerCase();
+      return [...users.values()]
+        .filter((u) => !needle || u.email.toLowerCase().includes(needle)
+          || (u.name || '').toLowerCase().includes(needle))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, Math.max(1, Math.min(10000, limit)));
+    },
+    async adminCounts() {
+      return {
+        users: users.size, channels: channels.size, shows: shows.size,
+        tvs: tvs.size,
+        storeChannels: [...channels.values()].filter((c) => c.isPublic && !c.hiddenFromStore).length,
+        follows: ytFollows.size, pushSubs: pushSubs.size,
+      };
+    },
+    async listAllChannels(q = '') {
+      const needle = String(q || '').trim().toLowerCase();
+      return [...channels.values()]
+        .filter((c) => !needle || c.name.toLowerCase().includes(needle)
+          || (c.description || '').toLowerCase().includes(needle))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((c) => ({
+          ...c,
+          featured: !!c.featured, hiddenFromStore: !!c.hiddenFromStore,
+          showCount: [...shows.values()].filter((x) => x.channelId === c.id).length,
+          memberCount: [...members.values()].filter((m) => m.channelId === c.id).length,
+          ownerName: users.get(c.ownerId)?.name || users.get(c.ownerId)?.email?.split('@')[0] || '',
+          ownerEmail: users.get(c.ownerId)?.email || '',
+        }));
+    },
+    async listAllShows() { return [...shows.values()]; },
+
+    async upsertPushSubscription(userId, subscription) {
+      const existing = [...pushSubs.values()].find((x) => x.endpoint === subscription.endpoint);
+      if (existing) {
+        existing.userId = userId;
+        existing.keys = subscription.keys || {};
+        return existing;
+      }
+      const row = {
+        id: id(), userId, endpoint: subscription.endpoint,
+        keys: subscription.keys || {}, createdAt: new Date(),
+      };
+      pushSubs.set(row.id, row); return row;
+    },
+    async deletePushSubscription(userId, endpoint) {
+      let removed = false;
+      for (const [k, sub] of pushSubs) {
+        if (sub.userId === userId && sub.endpoint === endpoint) { pushSubs.delete(k); removed = true; }
+      }
+      return removed;
+    },
+    async deletePushSubscriptionByEndpoint(endpoint) {
+      let removed = false;
+      for (const [k, sub] of pushSubs) {
+        if (sub.endpoint === endpoint) { pushSubs.delete(k); removed = true; }
+      }
+      return removed;
+    },
+    async listPushSubscriptionsForUsers(userIds) {
+      const set = new Set(userIds || []);
+      return [...pushSubs.values()].filter((x) => set.has(x.userId));
+    },
+    async listAllPushSubscriptions() { return [...pushSubs.values()]; },
+
+    async createAnalyticsEvent(e) {
+      const row = {
+        id: id(), userId: e.userId || null, channelId: e.channelId || null,
+        showId: e.showId || null, type: e.type, seconds: Number(e.seconds) || 0,
+        createdAt: e.createdAt ? new Date(e.createdAt) : new Date(),
+      };
+      analyticsEvents.set(row.id, row); return row;
+    },
+    async listAnalyticsEvents({ since = null, channelId = null, limit = 50000 } = {}) {
+      const sinceMs = since ? new Date(since).getTime() : null;
+      return [...analyticsEvents.values()]
+        .filter((e) => (sinceMs === null || new Date(e.createdAt).getTime() >= sinceMs)
+          && (!channelId || e.channelId === channelId))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, Math.max(1, Math.min(50000, limit)));
+    },
+
+    async createAdminAudit(a) {
+      const row = {
+        id: id(), adminId: a.adminId || null, action: a.action,
+        targetType: a.targetType || null, targetId: a.targetId || null,
+        details: a.details || null, createdAt: new Date(),
+      };
+      adminAudit.set(row.id, row); return row;
+    },
+    async listAdminAudit(limit = 100) {
+      return [...adminAudit.values()]
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, Math.max(1, Math.min(500, limit)));
+    },
+
+    async createAnnouncement(a) {
+      const row = {
+        id: id(), title: a.title, body: a.body || '', url: a.url || '/',
+        createdBy: a.createdBy || null, createdAt: new Date(),
+      };
+      announcements.set(row.id, row); return row;
+    },
+    async listAnnouncements(limit = 20) {
+      return [...announcements.values()]
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, Math.max(1, Math.min(100, limit)));
+    },
+
+    /* ----- v6.1: employee invites ----- */
+    async upsertEmployeeInvite(inv) {
+      const email = String(inv.email || '').trim().toLowerCase();
+      const existing = [...employeeInvites.values()].find((x) => x.email === email);
+      if (existing) {
+        existing.permissions = parseJson(inv.permissions) || [];
+        existing.preset = inv.preset || null;
+        existing.invitedBy = inv.invitedBy || existing.invitedBy;
+        existing.status = 'pending';
+        return existing;
+      }
+      const row = {
+        id: id(), email, permissions: parseJson(inv.permissions) || [],
+        preset: inv.preset || null, invitedBy: inv.invitedBy || null,
+        status: 'pending', createdAt: new Date(),
+      };
+      employeeInvites.set(row.id, row); return row;
+    },
+    async listEmployeeInvites() {
+      return [...employeeInvites.values()]
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    },
+    async findEmployeeInviteByEmail(email) {
+      const e = String(email || '').trim().toLowerCase();
+      return [...employeeInvites.values()].find((x) => x.email === e && x.status === 'pending') || null;
+    },
+    async deleteEmployeeInvite(inviteId) { return employeeInvites.delete(inviteId); },
+    async deleteEmployeeInviteByEmail(email) {
+      const e = String(email || '').trim().toLowerCase();
+      let removed = false;
+      for (const [k, v] of employeeInvites) if (v.email === e) { employeeInvites.delete(k); removed = true; }
+      return removed;
+    },
   };
 }
 
@@ -331,6 +542,106 @@ CREATE TABLE IF NOT EXISTS reminders (
   notified_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, show_id)
+);
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS auto_follow_id TEXT;
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS auto_added_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS youtube_follows (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  youtube_channel_id TEXT NOT NULL,
+  youtube_title TEXT NOT NULL DEFAULT '',
+  youtube_thumbnail TEXT NOT NULL DEFAULT '',
+  uploads_playlist_id TEXT,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  position TEXT NOT NULL DEFAULT 'end' CHECK (position IN ('beginning','end')),
+  include_latest INTEGER NOT NULL DEFAULT 5,
+  skip_shorts BOOLEAN NOT NULL DEFAULT true,
+  skip_live BOOLEAN NOT NULL DEFAULT true,
+  skip_premieres BOOLEAN NOT NULL DEFAULT false,
+  max_shows INTEGER CHECK (max_shows IS NULL OR max_shows > 0),
+  notifications BOOLEAN NOT NULL DEFAULT true,
+  seen_video_ids TEXT NOT NULL DEFAULT '[]',
+  held_videos TEXT NOT NULL DEFAULT '[]',
+  last_checked_at TIMESTAMPTZ,
+  last_added_at TIMESTAMPTZ,
+  last_added_title TEXT,
+  last_added_video_id TEXT,
+  last_video_published_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (channel_id, youtube_channel_id)
+);
+CREATE INDEX IF NOT EXISTS youtube_follows_channel_idx ON youtube_follows(channel_id);
+CREATE INDEX IF NOT EXISTS shows_auto_follow_idx ON shows(auto_follow_id) WHERE auto_follow_id IS NOT NULL;
+-- v6: push subscriptions, captions + notification prefs, banned users,
+-- featured/hidden store channels, analytics, admin audit, announcements.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS captions_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_prefs TEXT;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS hidden_from_store BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT UNIQUE NOT NULL,
+  keys TEXT NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id);
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  channel_id TEXT REFERENCES channels(id) ON DELETE CASCADE,
+  show_id TEXT REFERENCES shows(id) ON DELETE SET NULL,
+  type TEXT NOT NULL CHECK (type IN ('play','heartbeat','store_add','share','channel_view')),
+  seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS analytics_events_created_idx ON analytics_events(created_at);
+CREATE INDEX IF NOT EXISTS analytics_events_channel_idx ON analytics_events(channel_id, created_at);
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id TEXT PRIMARY KEY,
+  admin_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  action TEXT NOT NULL,
+  target_type TEXT,
+  target_id TEXT,
+  details TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit(created_at DESC);
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '/',
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- v6.1: employees + per-feature permissions. Legacy 'admin' rows become
+-- 'super_admin'; the role CHECK is widened for employee/super_admin.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_permissions TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_preset TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_suspended BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_role_check') THEN
+    ALTER TABLE users DROP CONSTRAINT users_role_check;
+  END IF;
+  ALTER TABLE users ADD CONSTRAINT users_role_check
+    CHECK (role IN ('super_admin','admin','employee','user'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+UPDATE users SET role = 'super_admin' WHERE role = 'admin';
+CREATE TABLE IF NOT EXISTS employee_invites (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  permissions TEXT NOT NULL DEFAULT '[]',
+  preset TEXT,
+  invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );`;
 
 function pgStore(connectionString) {
@@ -348,15 +659,24 @@ function pgStore(connectionString) {
     resetTokenHash: r.reset_token_hash || null,
     resetExpiresAt: r.reset_expires_at || null,
     screensaverSettings: parseJson(r.screensaver_settings),
+    banned: !!r.banned, captionsEnabled: !!r.captions_enabled,
+    notificationPrefs: normalizePrefs(r.notification_prefs),
+    staffPermissions: parseJson(r.staff_permissions),
+    staffPreset: r.staff_preset || null,
+    staffSuspended: !!r.staff_suspended,
+    lastActiveAt: r.last_active_at || null,
   });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
     channelNumber: r.channel_number ?? null, logoUrl: r.logo_url || '', isPublic: !!r.is_public,
+    featured: !!r.featured, hiddenFromStore: !!r.hidden_from_store,
     createdAt: r.created_at,
     ...(r.my_role ? { myRole: r.my_role } : {}),
     ...(r.my_source ? { source: r.my_source, memberSource: r.my_source } : {}),
     ...(r.show_count !== undefined ? { showCount: Number(r.show_count) } : {}),
     ...(r.owner_name !== undefined ? { ownerName: r.owner_name || '' } : {}),
+    ...(r.owner_email !== undefined ? { ownerEmail: r.owner_email || '' } : {}),
+    ...(r.member_count !== undefined ? { memberCount: Number(r.member_count) } : {}),
   });
   const show = (r) => r && ({
     id: r.id, channelId: r.channel_id, title: r.title,
@@ -364,6 +684,7 @@ function pgStore(connectionString) {
     sourceType: r.source_type || 'youtube', sourceUrl: r.source_url || '',
     posterUrl: r.poster_url || '', mediaType: r.media_type || 'show',
     seasonNumber: r.season_number ?? null, episodeNumber: r.episode_number ?? null,
+    autoFollowId: r.auto_follow_id || null, autoAddedAt: r.auto_added_at || null,
     startTime: r.start_time, scheduleTime: r.schedule_time || null,
     durationSec: r.duration_sec, sortOrder: r.sort_order, createdAt: r.created_at,
   });
@@ -380,6 +701,44 @@ function pgStore(connectionString) {
   });
   const guest = (r) => r && ({ id: r.id, tvId: r.tv_id, guestCode: r.guest_code, pinHash: r.pin_hash, name: r.name || '', expiresAt: r.expires_at, revoked: !!r.revoked, createdAt: r.created_at });
   const reminder = (r) => r && ({ id: r.id, userId: r.user_id, channelId: r.channel_id, showId: r.show_id, minutesBefore: r.minutes_before, notifiedAt: r.notified_at, createdAt: r.created_at });
+  const ytFollow = (r) => r && ({
+    id: r.id, channelId: r.channel_id, ownerId: r.owner_id,
+    youtubeChannelId: r.youtube_channel_id, youtubeTitle: r.youtube_title || '',
+    youtubeThumbnail: r.youtube_thumbnail || '', uploadsPlaylistId: r.uploads_playlist_id || null,
+    enabled: !!r.enabled, position: r.position || 'end',
+    includeLatest: r.include_latest ?? 5, skipShorts: !!r.skip_shorts,
+    skipLive: !!r.skip_live, skipPremieres: !!r.skip_premieres,
+    maxShows: r.max_shows ?? null, notifications: !!r.notifications,
+    seenVideoIds: parseJson(r.seen_video_ids) || [], heldVideos: parseJson(r.held_videos) || [],
+    lastCheckedAt: r.last_checked_at || null, lastAddedAt: r.last_added_at || null,
+    lastAddedTitle: r.last_added_title || null, lastAddedVideoId: r.last_added_video_id || null,
+    lastVideoPublishedAt: r.last_video_published_at || null, lastError: r.last_error || null,
+    createdAt: r.created_at,
+  });
+
+  const pushSub = (r) => r && ({
+    id: r.id, userId: r.user_id, endpoint: r.endpoint,
+    keys: parseJson(r.keys) || {}, createdAt: r.created_at,
+  });
+  const analyticsEvent = (r) => r && ({
+    id: r.id, userId: r.user_id || null, channelId: r.channel_id || null,
+    showId: r.show_id || null, type: r.type, seconds: Number(r.seconds) || 0,
+    createdAt: r.created_at,
+  });
+  const auditRow = (r) => r && ({
+    id: r.id, adminId: r.admin_id || null, action: r.action,
+    targetType: r.target_type || null, targetId: r.target_id || null,
+    details: parseJson(r.details) ?? r.details ?? null, createdAt: r.created_at,
+  });
+  const announcement = (r) => r && ({
+    id: r.id, title: r.title, body: r.body || '', url: r.url || '/',
+    createdBy: r.created_by || null, createdAt: r.created_at,
+  });
+  const employeeInvite = (r) => r && ({
+    id: r.id, email: r.email, permissions: parseJson(r.permissions) || [],
+    preset: r.preset || null, invitedBy: r.invited_by || null,
+    status: r.status || 'pending', createdAt: r.created_at,
+  });
 
   const store = {
     mode: 'postgres',
@@ -389,13 +748,17 @@ function pgStore(connectionString) {
       await pool.query(MIGRATION_SQL);
     },
     async createUser(u) {
-      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
         [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
           u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
           Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
           u.resetTokenHash || null, u.resetExpiresAt || null,
-          u.screensaverSettings ? JSON.stringify(u.screensaverSettings) : null]));
+          u.screensaverSettings ? JSON.stringify(u.screensaverSettings) : null,
+          !!u.banned, !!u.captionsEnabled,
+          u.notificationPrefs ? JSON.stringify(normalizePrefs(u.notificationPrefs)) : null,
+          u.staffPermissions ? JSON.stringify(u.staffPermissions) : null,
+          u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
@@ -411,13 +774,19 @@ function pgStore(connectionString) {
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
       return user(await one(`UPDATE users SET email=$2, name=$3, password_hash=$4, role=$5, theme=$6,
           avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
-          verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14
+          verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14,
+          banned=$15, captions_enabled=$16, notification_prefs=$17,
+          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21
         WHERE id=$1 RETURNING *`,
         [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
           n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
           Number(n.tokenVersion) || 0, n.verificationTokenHash || null, n.verificationExpiresAt || null,
           n.resetTokenHash || null, n.resetExpiresAt || null,
-          n.screensaverSettings ? JSON.stringify(n.screensaverSettings) : null]));
+          n.screensaverSettings ? JSON.stringify(n.screensaverSettings) : null,
+          !!n.banned, !!n.captionsEnabled,
+          n.notificationPrefs ? JSON.stringify(normalizePrefs(n.notificationPrefs)) : null,
+          n.staffPermissions ? JSON.stringify(n.staffPermissions) : null,
+          n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null]));
     },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',
@@ -439,8 +808,9 @@ function pgStore(connectionString) {
         number = nextChannelNumber(owned);
       }
       const row = channel(await one(
-        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-        [id(), c.ownerId, c.name, c.description || '', code(8), number, c.logoUrl || '', !!c.isPublic]));
+        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public,featured,hidden_from_store) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+        [id(), c.ownerId, c.name, c.description || '', code(8), number, c.logoUrl || '', !!c.isPublic,
+          !!c.featured, !!c.hiddenFromStore]));
       await q("INSERT INTO channel_members(channel_id,user_id,role,source) VALUES($1,$2,'owner','owner')", [row.id, c.ownerId]);
       return row;
     },
@@ -458,17 +828,20 @@ function pgStore(connectionString) {
       return (await q(`SELECT c.*, u.name AS owner_name,
           (SELECT COUNT(*) FROM shows s WHERE s.channel_id=c.id) AS show_count
         FROM channels c JOIN users u ON u.id=c.owner_id
-        WHERE c.is_public AND ($1='' OR c.name ILIKE $2 OR c.description ILIKE $2)
-        ORDER BY c.created_at`, [needle, like])).map(channel);
+        WHERE c.is_public AND NOT c.hidden_from_store
+          AND ($1='' OR c.name ILIKE $2 OR c.description ILIKE $2)
+        ORDER BY c.featured DESC, c.created_at`, [needle, like])).map(channel);
     },
     async updateChannel(cid, patch) {
       const cur = await store.getChannel(cid); if (!cur) return null;
       const n = { ...cur };
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
       return channel(await one(
-        `UPDATE channels SET name=$2, description=$3, share_code=$4, channel_number=$5, logo_url=$6, is_public=$7
+        `UPDATE channels SET name=$2, description=$3, share_code=$4, channel_number=$5, logo_url=$6, is_public=$7,
+           featured=$8, hidden_from_store=$9
          WHERE id=$1 RETURNING *`,
-        [cid, n.name, n.description || '', n.shareCode, n.channelNumber ?? null, n.logoUrl || '', !!n.isPublic]));
+        [cid, n.name, n.description || '', n.shareCode, n.channelNumber ?? null, n.logoUrl || '', !!n.isPublic,
+          !!n.featured, !!n.hiddenFromStore]));
     },
     async deleteChannel(cid) { await q('DELETE FROM channels WHERE id=$1', [cid]); },
     async addMember(channelId, userId, role, source = 'share') {
@@ -499,12 +872,13 @@ function pgStore(connectionString) {
     async createShow(s) {
       return show(await one(`INSERT INTO shows(id,channel_id,title,youtube_video_id,youtube_url,
           source_type,source_url,poster_url,media_type,season_number,episode_number,
-          start_time,schedule_time,duration_sec,sort_order)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+          start_time,schedule_time,duration_sec,sort_order,auto_follow_id,auto_added_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
         [id(), s.channelId, s.title, s.youtubeVideoId || '', s.youtubeUrl || '',
           s.sourceType || 'youtube', s.sourceUrl || '', s.posterUrl || '',
           s.mediaType || 'show', s.seasonNumber ?? null, s.episodeNumber ?? null,
-          s.startTime || null, s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0]));
+          s.startTime || null, s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0,
+          s.autoFollowId || null, s.autoAddedAt || null]));
     },
     async getShow(sid) { return show(await one('SELECT * FROM shows WHERE id=$1', [sid])); },
     async listShows(channelId) { return (await q('SELECT * FROM shows WHERE channel_id=$1 ORDER BY sort_order, created_at', [channelId])).map(show); },
@@ -514,12 +888,14 @@ function pgStore(connectionString) {
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
       return show(await one(`UPDATE shows SET title=$2,youtube_video_id=$3,youtube_url=$4,
           source_type=$5,source_url=$6,poster_url=$7,media_type=$8,season_number=$9,episode_number=$10,
-          start_time=$11,schedule_time=$12,duration_sec=$13,sort_order=$14
+          start_time=$11,schedule_time=$12,duration_sec=$13,sort_order=$14,
+          auto_follow_id=$15,auto_added_at=$16
         WHERE id=$1 RETURNING *`,
         [sid, n.title, n.youtubeVideoId || '', n.youtubeUrl || '',
           n.sourceType || 'youtube', n.sourceUrl || '', n.posterUrl || '',
           n.mediaType || 'show', n.seasonNumber ?? null, n.episodeNumber ?? null,
-          n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0]));
+          n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0,
+          n.autoFollowId || null, n.autoAddedAt || null]));
     },
     async deleteShow(sid) { await q('DELETE FROM shows WHERE id=$1', [sid]); },
     async reorderShows(channelId, orderedIds) {
@@ -527,6 +903,54 @@ function pgStore(connectionString) {
         await q('UPDATE shows SET sort_order=$3 WHERE id=$1 AND channel_id=$2', [orderedIds[i], channelId, i]);
       }
       return store.listShows(channelId);
+    },
+
+    async createYoutubeFollow(f) {
+      return ytFollow(await one(`INSERT INTO youtube_follows(id,channel_id,owner_id,
+          youtube_channel_id,youtube_title,youtube_thumbnail,uploads_playlist_id,enabled,
+          position,include_latest,skip_shorts,skip_live,skip_premieres,max_shows,notifications,
+          seen_video_ids,held_videos,last_checked_at,last_added_at,last_added_title,
+          last_added_video_id,last_video_published_at,last_error)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+        RETURNING *`,
+        [id(), f.channelId, f.ownerId, f.youtubeChannelId, f.youtubeTitle || '',
+          f.youtubeThumbnail || '', f.uploadsPlaylistId || null, f.enabled !== false,
+          f.position || 'end', f.includeLatest ?? 5, f.skipShorts !== false,
+          f.skipLive !== false, !!f.skipPremieres, f.maxShows ?? null,
+          f.notifications !== false, JSON.stringify(f.seenVideoIds || []),
+          JSON.stringify(f.heldVideos || []), f.lastCheckedAt || null, f.lastAddedAt || null,
+          f.lastAddedTitle || null, f.lastAddedVideoId || null,
+          f.lastVideoPublishedAt || null, f.lastError || null]));
+    },
+    async getYoutubeFollow(fid) {
+      return ytFollow(await one('SELECT * FROM youtube_follows WHERE id=$1', [fid]));
+    },
+    async listYoutubeFollowsForChannel(channelId) {
+      return (await q('SELECT * FROM youtube_follows WHERE channel_id=$1 ORDER BY created_at', [channelId])).map(ytFollow);
+    },
+    async listAllYoutubeFollows() {
+      return (await q('SELECT * FROM youtube_follows ORDER BY created_at')).map(ytFollow);
+    },
+    async updateYoutubeFollow(fid, patch) {
+      const cur = await store.getYoutubeFollow(fid); if (!cur) return null;
+      const n = { ...cur };
+      for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
+      return ytFollow(await one(`UPDATE youtube_follows SET youtube_title=$2,youtube_thumbnail=$3,
+          uploads_playlist_id=$4,enabled=$5,position=$6,include_latest=$7,skip_shorts=$8,
+          skip_live=$9,skip_premieres=$10,max_shows=$11,notifications=$12,seen_video_ids=$13,
+          held_videos=$14,last_checked_at=$15,last_added_at=$16,last_added_title=$17,
+          last_added_video_id=$18,last_video_published_at=$19,last_error=$20
+        WHERE id=$1 RETURNING *`,
+        [fid, n.youtubeTitle || '', n.youtubeThumbnail || '', n.uploadsPlaylistId || null,
+          !!n.enabled, n.position || 'end', n.includeLatest ?? 5, !!n.skipShorts,
+          !!n.skipLive, !!n.skipPremieres, n.maxShows ?? null, !!n.notifications,
+          JSON.stringify(n.seenVideoIds || []), JSON.stringify(n.heldVideos || []),
+          n.lastCheckedAt || null, n.lastAddedAt || null, n.lastAddedTitle || null,
+          n.lastAddedVideoId || null, n.lastVideoPublishedAt || null, n.lastError || null]));
+    },
+    async deleteYoutubeFollow(fid) {
+      const rows = await q('DELETE FROM youtube_follows WHERE id=$1 RETURNING id', [fid]);
+      return rows.length > 0;
     },
 
     async createTv(t) {
@@ -613,6 +1037,133 @@ function pgStore(connectionString) {
       const rows = await q('DELETE FROM reminders WHERE id=$1 RETURNING id', [rid]);
       return rows.length > 0;
     },
+
+    /* ----- v6: admin lists, push, analytics, audit, announcements ----- */
+    async listAllUsers(query = '', limit = 500) {
+      const needle = String(query || '').trim();
+      const like = `%${needle.replace(/[%_\\]/g, '\\$&')}%`;
+      return (await q(`SELECT * FROM users
+        WHERE $1='' OR email ILIKE $2 OR name ILIKE $2
+        ORDER BY created_at DESC LIMIT $3`,
+        [needle, like, Math.max(1, Math.min(10000, limit))])).map(user);
+    },
+    async adminCounts() {
+      const r = await one(`SELECT
+        (SELECT COUNT(*) FROM users) AS users,
+        (SELECT COUNT(*) FROM channels) AS channels,
+        (SELECT COUNT(*) FROM shows) AS shows,
+        (SELECT COUNT(*) FROM tvs) AS tvs,
+        (SELECT COUNT(*) FROM channels WHERE is_public AND NOT hidden_from_store) AS store_channels,
+        (SELECT COUNT(*) FROM youtube_follows) AS follows,
+        (SELECT COUNT(*) FROM push_subscriptions) AS push_subs`);
+      return {
+        users: Number(r.users), channels: Number(r.channels), shows: Number(r.shows),
+        tvs: Number(r.tvs), storeChannels: Number(r.store_channels),
+        follows: Number(r.follows), pushSubs: Number(r.push_subs),
+      };
+    },
+    async listAllChannels(query = '') {
+      const needle = String(query || '').trim();
+      const like = `%${needle.replace(/[%_\\]/g, '\\$&')}%`;
+      return (await q(`SELECT c.*, u.name AS owner_name, u.email AS owner_email,
+          (SELECT COUNT(*) FROM shows s WHERE s.channel_id=c.id) AS show_count,
+          (SELECT COUNT(*) FROM channel_members m WHERE m.channel_id=c.id) AS member_count
+        FROM channels c JOIN users u ON u.id=c.owner_id
+        WHERE $1='' OR c.name ILIKE $2 OR c.description ILIKE $2
+        ORDER BY c.created_at DESC LIMIT 500`, [needle, like])).map(channel);
+    },
+    async listAllShows() {
+      return (await q('SELECT * FROM shows ORDER BY created_at LIMIT 5000')).map(show);
+    },
+
+    async upsertPushSubscription(userId, subscription) {
+      return pushSub(await one(`INSERT INTO push_subscriptions(id,user_id,endpoint,keys)
+        VALUES($1,$2,$3,$4)
+        ON CONFLICT (endpoint) DO UPDATE SET user_id=$2, keys=$4
+        RETURNING *`,
+        [id(), userId, subscription.endpoint, JSON.stringify(subscription.keys || {})]));
+    },
+    async deletePushSubscription(userId, endpoint) {
+      const rows = await q('DELETE FROM push_subscriptions WHERE user_id=$1 AND endpoint=$2 RETURNING id',
+        [userId, endpoint]);
+      return rows.length > 0;
+    },
+    async deletePushSubscriptionByEndpoint(endpoint) {
+      const rows = await q('DELETE FROM push_subscriptions WHERE endpoint=$1 RETURNING id', [endpoint]);
+      return rows.length > 0;
+    },
+    async listPushSubscriptionsForUsers(userIds) {
+      if (!userIds?.length) return [];
+      return (await q('SELECT * FROM push_subscriptions WHERE user_id = ANY($1)', [userIds])).map(pushSub);
+    },
+    async listAllPushSubscriptions() {
+      return (await q('SELECT * FROM push_subscriptions')).map(pushSub);
+    },
+
+    async createAnalyticsEvent(e) {
+      return analyticsEvent(await one(`INSERT INTO analytics_events(id,user_id,channel_id,show_id,type,seconds,created_at)
+        VALUES($1,$2,$3,$4,$5,$6,COALESCE($7, now())) RETURNING *`,
+        [id(), e.userId || null, e.channelId || null, e.showId || null, e.type,
+          Number(e.seconds) || 0, e.createdAt || null]));
+    },
+    async listAnalyticsEvents({ since = null, channelId = null, limit = 50000 } = {}) {
+      const capped = Math.max(1, Math.min(50000, limit));
+      return (await q(`SELECT * FROM analytics_events
+        WHERE ($1::timestamptz IS NULL OR created_at >= $1)
+          AND ($2::text IS NULL OR channel_id = $2)
+        ORDER BY created_at DESC LIMIT $3`, [since, channelId, capped])).map(analyticsEvent);
+    },
+
+    async createAdminAudit(a) {
+      return auditRow(await one(`INSERT INTO admin_audit(id,admin_id,action,target_type,target_id,details)
+        VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [id(), a.adminId || null, a.action, a.targetType || null, a.targetId || null,
+          a.details == null ? null : JSON.stringify(a.details)]));
+    },
+    async listAdminAudit(limit = 100) {
+      return (await q('SELECT * FROM admin_audit ORDER BY created_at DESC LIMIT $1',
+        [Math.max(1, Math.min(500, limit))])).map(auditRow);
+    },
+
+    async createAnnouncement(a) {
+      return announcement(await one(`INSERT INTO announcements(id,title,body,url,created_by)
+        VALUES($1,$2,$3,$4,$5) RETURNING *`,
+        [id(), a.title, a.body || '', a.url || '/', a.createdBy || null]));
+    },
+    async listAnnouncements(limit = 20) {
+      return (await q('SELECT * FROM announcements ORDER BY created_at DESC LIMIT $1',
+        [Math.max(1, Math.min(100, limit))])).map(announcement);
+    },
+
+    /* ----- v6.1: employee invites ----- */
+    async upsertEmployeeInvite(inv) {
+      const email = String(inv.email || '').trim().toLowerCase();
+      return employeeInvite(await one(
+        `INSERT INTO employee_invites(id,email,permissions,preset,invited_by,status)
+         VALUES($1,$2,$3,$4,$5,'pending')
+         ON CONFLICT (email) DO UPDATE SET permissions=EXCLUDED.permissions,
+           preset=EXCLUDED.preset, invited_by=EXCLUDED.invited_by, status='pending'
+         RETURNING *`,
+        [id(), email, JSON.stringify(parseJson(inv.permissions) || []),
+          inv.preset || null, inv.invitedBy || null]));
+    },
+    async listEmployeeInvites() {
+      return (await q('SELECT * FROM employee_invites ORDER BY created_at DESC')).map(employeeInvite);
+    },
+    async findEmployeeInviteByEmail(email) {
+      return employeeInvite(await one(
+        "SELECT * FROM employee_invites WHERE email=$1 AND status='pending'",
+        [String(email || '').trim().toLowerCase()]));
+    },
+    async deleteEmployeeInvite(inviteId) {
+      const rows = await q('DELETE FROM employee_invites WHERE id=$1 RETURNING id', [inviteId]);
+      return rows.length > 0;
+    },
+    async deleteEmployeeInviteByEmail(email) {
+      const rows = await q('DELETE FROM employee_invites WHERE email=$1 RETURNING id',
+        [String(email || '').trim().toLowerCase()]);
+      return rows.length > 0;
+    },
   };
   return store;
 }
@@ -621,4 +1172,4 @@ function createStore() {
   return process.env.DATABASE_URL ? pgStore(process.env.DATABASE_URL) : memoryStore();
 }
 
-module.exports = { createStore, code };
+module.exports = { createStore, code, memoryStore, normalizePrefs, DEFAULT_NOTIFICATION_PREFS };

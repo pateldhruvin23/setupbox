@@ -1,0 +1,25 @@
+# Signing material — NEVER commit these. Losing/leaking the keystore
+# can lock you out of updating the Play Store app.
+*.keystore
+*.jks
+*.p12
+*.pem
+
+# Build outputs (regenerate with `bubblewrap build`)
+*.aab
+*.apk
+app/
+build/
+.gradle/
+
+# Passwords / local secrets, in any form
+*password*
+*secret*
+.env
+.env.*
+signing.properties
+keystore.properties
+
+# Bubblewrap / Gradle local state
+manifest-checksum.txt
+local.properties

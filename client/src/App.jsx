@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
+import MobileTv from './MobileTv.jsx';
+import MiniPlayer from './MiniPlayer.jsx';
+import ShareMenu from './ShareMenu.jsx';
+import SharePage from './SharePage.jsx';
+import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
+import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
+import {
+  useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
+  trackEvent, usePlaybackAnalytics,
+} from './v6.js';
+import {
+  loadPrefs, toggleFavourite, removeProgress, haptic,
+} from './mobilePrefs.js';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -39,6 +52,8 @@ const I = {
   store: 'M3 9l1.5-5h15L21 9|M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0|M5 12.5V20h14v-7.5|M9.5 20v-5h5v5',
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z|M12 2v2|M12 20v2|M4.9 4.9l1.4 1.4|M17.7 17.7l1.4 1.4|M2 12h2|M20 12h2|M4.9 19.1l1.4-1.4|M17.7 6.3l1.4-1.4',
   moon: 'M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z',
+  heart: 'M12 20s-7-4.3-9.3-8.6C1 8 3 4.5 6.6 4.5c2 0 3.4 1.1 4.4 2.6l1 1.5 1-1.5c1-1.5 2.4-2.6 4.4-2.6C21 4.5 23 8 21.3 11.4 19 15.7 12 20 12 20z',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6',
   qr: 'M4 4h6v6H4z|M14 4h6v6h-6z|M4 14h6v6H4z|M14 14h3v3h-3z|M20 14h.01|M14 20h.01|M20 20h.01',
   download: 'M12 3v12|M7 10l5 5 5-5|M4 21h16',
   calendar: 'M4 6h16v14H4z|M4 10h16|M8 3v4|M16 3v4',
@@ -53,6 +68,8 @@ const I = {
   check: 'M4 12.5l5 5L20 6.5',
   grip: 'M9 5h.01|M15 5h.01|M9 12h.01|M15 12h.01|M9 19h.01|M15 19h.01',
   mail: 'M3 6h18v12H3z|M3 7l9 6 9-6',
+  shield: 'M12 3l8 3v6c0 4.5-3.2 7.6-8 9-4.8-1.4-8-4.5-8-9V6z|M9 12l2 2 4-4',
+  cc: 'M3 5h18v14H3z|M10.5 10.2a2.4 2.4 0 1 0 0 3.6|M17.5 10.2a2.4 2.4 0 1 0 0 3.6',
 };
 
 /* ------------------------------------------------------------------ */
@@ -85,8 +102,10 @@ const useUser = () => {
   return [user, setUser];
 };
 
-/* Phone = narrow + coarse pointer. TV screen is television-only there. */
-const PHONE_MQ = '(max-width: 768px) and (pointer: coarse)';
+/* Phone = coarse pointer + small screen, portrait OR landscape
+   (landscape phones are ~844x390, so width alone would miss them). */
+const PHONE_MQ = '(pointer: coarse) and (max-width: 768px), '
+  + '(pointer: coarse) and (max-height: 500px) and (max-width: 1024px)';
 function useIsPhone() {
   const [phone, setPhone] = useState(() => window.matchMedia?.(PHONE_MQ).matches || false);
   useEffect(() => {
@@ -313,21 +332,26 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
       loadReminders();
     };
     socket.on('notification:reminder', onReminder);
-    return () => socket.off('notification:reminder', onReminder);
+    socket.on('notification:youtube-sync', onReminder);
+    return () => {
+      socket.off('notification:reminder', onReminder);
+      socket.off('notification:youtube-sync', onReminder);
+    };
   }, [user, loadReminders]);
 
-  if (pathname === '/tv' && !isPhone) return null; // TV screen is pure player; phone block keeps chrome
+  if (pathname === '/tv' || pathname === '/admin') return null; // player + white admin have own chrome
   const link = (to, label, icon) => (
     <Link key={to} to={to} className={pathname === to ? 'active' : ''}>
       {icon && <Icon d={icon} size={16} />}{label}
     </Link>
   );
   const links = [
-    ...(!isPhone ? [['/tv', 'TV', I.tv]] : []),
+    ['/tv', 'TV', I.tv],
     ['/remote', 'Remote', I.remote],
     ['/guide', 'Guide', I.guide],
     ['/store', 'Store', I.store],
-    ['/admin', 'Studio', I.sliders],
+    ['/studio', 'Studio', I.sliders],
+    ...(['super_admin','admin','employee'].includes(user?.role) ? [['/admin', 'Admin', I.shield]] : []),
   ];
   const logout = () => { setToken(''); setUser(null); resetSocket(); setMenuOpen(false); navigate('/'); };
   const themeCtl = (
@@ -433,6 +457,124 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   );
 }
 
+/* Mobile home rows: continue watching, favourites, recent channels.
+   Stored on this device; tapping opens the phone player. */
+function HomeRows({ user }) {
+  const [prefs, setPrefs] = useState(() => loadPrefs());
+  const [channels, setChannels] = useState([]);
+  const navigate = useNavigate();
+  useEffect(() => {
+    const onPrefs = () => setPrefs(loadPrefs());
+    window.addEventListener('stb-mobile-prefs', onPrefs);
+    if (user) api('/api/epg').then((d) => setChannels(d.channels || [])).catch(() => {});
+    return () => window.removeEventListener('stb-mobile-prefs', onPrefs);
+  }, [user]);
+  if (!user) return null;
+  const openShow = (channelId, showId) => {
+    haptic(14);
+    try { localStorage.setItem('stb_phone_tv', JSON.stringify({ channelId, showId })); } catch { /* ignore */ }
+    navigate('/tv');
+  };
+  const favs = prefs.favourites.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
+  const recents = prefs.recentChannels.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
+  const watching = prefs.continueWatching;
+  if (!watching.length && !favs.length && !recents.length) return null;
+  const channelChip = (c) => (
+    <button key={c.id} type="button" className="home-chan-chip" onClick={() => openShow(c.id, c.shows?.[0]?.id)}>
+      <Logo channel={c} size={44} />
+      <span>{c.channelNumber ?? ''} {c.name}
+        <small>{entryShow(c.schedule?.now)?.title || c.shows?.[0]?.title || ''}</small>
+      </span>
+      {prefs.favourites.includes(c.id) && <Icon d={I.heart} size={15} />}
+    </button>
+  );
+  return (
+    <section className="home-rows">
+      {watching.length > 0 && (
+        <>
+          <div className="section-head"><p className="eyebrow">Pick up where you left off</p>
+            <h2>Continue watching</h2></div>
+          <div className="continue-row">
+            {watching.map((w) => (
+              <div key={w.showId} className="continue-card">
+                <button type="button" className="continue-main"
+                  onClick={() => openShow(w.channelId, w.showId)}>
+                  {w.poster
+                    ? <img src={w.poster} alt="" loading="lazy"
+                        onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+                    : <span className="continue-noimg"><Icon d={I.play} size={26} /></span>}
+                  <span className="continue-play"><Icon d={I.play} size={18} /></span>
+                  <strong>{w.title}</strong>
+                  <small>{w.channelName} · {Math.max(1, Math.round((w.dur - w.pos) / 60))} min left</small>
+                  <span className="continue-progress">
+                    <i style={{ width: `${w.dur ? Math.min(100, Math.round((w.pos / w.dur) * 100)) : 0}%` }} />
+                  </span>
+                </button>
+                <button type="button" className="continue-remove" aria-label={`Remove ${w.title} from continue watching`}
+                  onClick={() => { removeProgress(w.showId); setPrefs(loadPrefs()); }}>
+                  <Icon d={I.x} size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {favs.length > 0 && (
+        <>
+          <div className="section-head"><p className="eyebrow">Your favourites</p>
+            <h2>Favourite channels</h2></div>
+          <div className="home-chan-row">{favs.map(channelChip)}</div>
+        </>
+      )}
+      {recents.length > 0 && (
+        <>
+          <div className="section-head"><p className="eyebrow">Quick switch</p>
+            <h2>Recent channels</h2></div>
+          <div className="home-chan-row">{recents.map(channelChip)}</div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/* Featured channels (admin-picked) — home row, only when some exist. */
+function FeaturedRow({ user }) {
+  const [featured, setFeatured] = useState([]);
+  useEffect(() => {
+    if (!user) { setFeatured([]); return; }
+    let cancelled = false;
+    api('/api/store').then((d) => {
+      if (!cancelled) {
+        setFeatured((d.channels || []).filter((c) => c.featured && !c.hiddenFromStore));
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id]); // eslint-disable-line
+  if (!featured.length) return null;
+  return (
+    <section className="home-rows featured-row">
+      <div className="section-head">
+        <p className="eyebrow"><Icon d={I.spark} size={14} /> Hand-picked</p>
+        <h2>Featured channels</h2>
+      </div>
+      <div className="featured-scroll">
+        {featured.map((c) => (
+          <article key={c.id} className="featured-card">
+            <Logo channel={c} size={52} />
+            <span className="featured-badge">Featured</span>
+            <strong>{c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}</strong>
+            <small>{c.description || `by ${c.ownerName || 'a SetupBox user'}`}</small>
+            <span className="featured-card-actions">
+              <Link className="btn btn-primary btn-sm" to="/store">View in Store</Link>
+              <ShareMenu channel={c} iconOnly className="btn btn-glass btn-sm share-icon-btn" />
+            </span>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Home({ installPrompt, onInstall, isPhone, user }) {
   const [posters, setPosters] = useState(DEMO_POSTERS);
   const heroPostersRef = useRef(null);
@@ -481,7 +623,10 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
         </p>
         <div className="hero-cta">
           {isPhone ? (
-            <Link className="btn btn-primary btn-lg" to="/remote"><Icon d={I.remote} /> Open remote</Link>
+            <>
+              <Link className="btn btn-primary btn-lg" to="/tv"><Icon d={I.tv} /> Watch TV</Link>
+              <Link className="btn btn-glass btn-lg" to="/remote"><Icon d={I.remote} /> Open remote</Link>
+            </>
           ) : (
             <>
               <Link className="btn btn-primary btn-lg" to="/tv"><Icon d={I.tv} /> Open on TV</Link>
@@ -509,19 +654,21 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
         </div>
       </section>
 
+      <HomeRows user={user} />
+      <FeaturedRow user={user} />
       <div className="section-head">
         <p className="eyebrow"><Icon d={I.spark} size={14} /> One box, every screen</p>
         <h2>Everything a set-top box should do</h2>
       </div>
       <div className="cards stagger">
-        {!isPhone && (
         <Link className="card" to="/tv">
           <span className="card-icon"><Icon d={I.tv} size={24} /></span>
-          <h2>TV player</h2>
-          <p>A clean, locked full-screen player. On the TV you can only change channel and volume — everything else happens from the phone.</p>
+          <h2>{isPhone ? 'Watch on this phone' : 'TV player'}</h2>
+          <p>{isPhone
+            ? 'Your channels in landscape, right here in the app — seek, volume, brightness, guide and quality, without touching the real TV.'
+            : 'A clean, locked full-screen player. On the TV you can only change channel and volume — everything else happens from the phone.'}</p>
           <span className="card-link">Open player →</span>
         </Link>
-        )}
         <Link className="card" to="/remote">
           <span className="card-icon"><Icon d={I.remote} size={24} /></span>
           <h2>Phone remote</h2>
@@ -540,7 +687,7 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
           <p>Browse public channels other people have made and add them to your line-up in one tap — they stay view-only, always up to date.</p>
           <span className="card-link">Browse store →</span>
         </Link>
-        <Link className="card" to="/admin">
+        <Link className="card" to="/studio">
           <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
           <h2>Channel studio</h2>
           <p>Create channels with logos and numbers, schedule shows through the day, import playlists, and share with a code.</p>
@@ -564,6 +711,9 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
 }
 
 function Login({ setUser }) {
+  const [params] = useSearchParams();
+  const nextRaw = params.get('next') || '';
+  const next = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : '/remote';
   const [form, setForm] = useState({ email: '', password: '', name: '' });
   const [isRegister, setIsRegister] = useState(false);
   const [error, setError] = useState('');
@@ -577,7 +727,7 @@ function Login({ setUser }) {
       setToken(d.token); setUser(d.user); resetSocket();
       if (isRegister && d.verificationRequired) {
         setRegistered({ email: form.email, emailSent: d.emailSent !== false });
-      } else navigate('/remote');
+      } else navigate(next);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
@@ -603,7 +753,7 @@ function Login({ setUser }) {
                 verification email from your Profile.
               </p>
             )}
-            <Link className="btn btn-primary btn-lg full" to="/remote">Continue to remote</Link>
+            <Link className="btn btn-primary btn-lg full" to={next}>Continue</Link>
             <Link className="link" to="/profile">Go to Profile to resend verification</Link>
           </>
         ) : (
@@ -632,7 +782,7 @@ function Login({ setUser }) {
 /* ------------------------------------------------------------------ */
 /* EPG rows — shared by /guide, the remote guide panel and guests      */
 /* ------------------------------------------------------------------ */
-function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes }) {
+function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes, favourites, onToggleFavourite, showShare }) {
   if (!channels.length) return <p className="muted">No channels yet.</p>;
   return (
     <div className="epg stagger">
@@ -652,8 +802,20 @@ function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes }) {
               <span className="guide-name">{c.name}
                 <small>{c.description || c.myRole || ''}</small>
                 {isViewOnly(c) && <span className="viewonly-badge">Public · View only</span>}
+                {c.featured && <span className="featured-badge">Featured</span>}
               </span>
               {active && <span className="live-pill">ON AIR</span>}
+              {showShare && (
+                <ShareMenu channel={c} iconOnly className="fav-btn share-row-btn" />
+              )}
+              {onToggleFavourite && (
+                <button type="button" className={`fav-btn ${favourites?.includes(c.id) ? 'on' : ''}`}
+                  aria-label={`${favourites?.includes(c.id) ? 'Remove' : 'Add'} ${c.name} ${favourites?.includes(c.id) ? 'from' : 'to'} favourites`}
+                  aria-pressed={!!favourites?.includes(c.id)}
+                  onClick={(e) => { e.stopPropagation(); onToggleFavourite(c.id); }}>
+                  <Icon d={I.heart} size={17} />
+                </button>
+              )}
             </div>
             <div className="epg-now">
               {nowE ? <>
@@ -737,7 +899,8 @@ function Guide({ user }) {
   const [activeId, setActiveId] = useState('');
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all'); // all | mine | store
+  const [filter, setFilter] = useState('all'); // all | mine | store | favourites
+  const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
   const clock = useClock();
   const tvId = localStorage.getItem('stb_remote_tv') || '';
 
@@ -777,6 +940,7 @@ function Guide({ user }) {
     );
   }
   const select = (c) => {
+    trackEvent('channel_view', { channelId: c.id, showId: entryShow(c.schedule?.now)?.id });
     setError(null); setNotice('');
     if (!tvId) { setError(new Error('Pair a TV first — open the Remote and enter the code shown on the TV, then tap a channel here to switch it.')); return; }
     getSocket().emit('remote:command', { tvId, command: { type: 'selectChannel', channelId: c.id } }, (ack) => {
@@ -787,7 +951,9 @@ function Guide({ user }) {
   const q = query.trim().toLowerCase();
   const visible = [...channels]
     .sort((a, b) => (a.channelNumber ?? 9999) - (b.channelNumber ?? 9999) || a.name.localeCompare(b.name))
-    .filter((c) => filter === 'all' || (filter === 'store' ? isViewOnly(c) : !isViewOnly(c)))
+    .filter((c) => filter === 'all'
+      || (filter === 'favourites' ? favourites.includes(c.id)
+        : filter === 'store' ? isViewOnly(c) : !isViewOnly(c)))
     .filter((c) => !q || c.name.toLowerCase().includes(q)
       || String(c.channelNumber ?? '').includes(q)
       || (entryShow(c.schedule?.now)?.title || '').toLowerCase().includes(q));
@@ -815,7 +981,7 @@ function Guide({ user }) {
           {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><Icon d={I.x} size={14} /></button>}
         </label>
         <div className="seg" role="group" aria-label="Filter channels">
-          {[['all', 'All'], ['mine', 'My channels'], ['store', 'From Store']].map(([v, label]) => (
+          {[['all', 'All'], ['favourites', '♥ Favourites'], ['mine', 'My channels'], ['store', 'From Store']].map(([v, label]) => (
             <button key={v} className={filter === v ? 'on' : ''} aria-pressed={filter === v}
               onClick={() => setFilter(v)}>{label}</button>
           ))}
@@ -835,7 +1001,9 @@ function Guide({ user }) {
           </div>
           {visible.length === 0
             ? <p className="muted guide-empty">No channels match{q ? ` “${query}”` : ' this filter'}.</p>
-            : <EpgRows channels={visible} activeChannelId={activeId} onSelect={select} minutes={minutes}
+            : <EpgRows channels={visible} activeChannelId={activeId} onSelect={select} minutes={minutes} showShare
+                favourites={favourites}
+                onToggleFavourite={(id) => { setFavourites(toggleFavourite(id).favourites); haptic(14); }}
                 onRemind={(sh, c) => createReminder(sh, c, minutes, setNotice, (m) => setError(m ? new Error(m) : null))} />}
         </div>
       )}
@@ -868,6 +1036,7 @@ function Store({ user }) {
     setBusyId(c.id); setError(null); setNotice('');
     try {
       await api(`/api/store/${c.id}/add`, { method: 'POST', body: {} });
+      trackEvent('store_add', { channelId: c.id });
       setChannels((cs) => cs.map((x) => (x.id === c.id ? { ...x, subscribed: true, viewOnly: true } : x)));
       setNotice(`“${c.name}” added to your channels (view only). Find it in your guide, remote and Studio.`);
     } catch (err) { setError(asErr(err)); } finally { setBusyId(''); }
@@ -888,7 +1057,7 @@ function Store({ user }) {
           <h1>Public channels</h1>
           <p className="muted">Channels other people have made public. Adding one puts it in your line-up as view-only — it stays up to date with the owner’s shows, and you can remove it any time.</p>
         </div>
-        <Link className="btn btn-glass" to="/admin">Open Studio</Link>
+        <Link className="btn btn-glass" to="/studio">Open Studio</Link>
       </div>
       <div className="row store-search">
         <label className="guide-search store-search-field">
@@ -902,9 +1071,38 @@ function Store({ user }) {
       <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/guide">Open guide</Link></p>}
       {loading && channels.length === 0 && <SkeletonRows count={3} className="skeleton-grid" />}
+      {channels.some((c) => c.featured && !c.hiddenFromStore) && (
+        <section className="featured-row store-featured">
+          <div className="section-head">
+            <p className="eyebrow"><Icon d={I.spark} size={14} /> Hand-picked</p>
+            <h2>Featured</h2>
+          </div>
+          <div className="featured-scroll">
+            {channels.filter((c) => c.featured && !c.hiddenFromStore).map((c) => (
+              <article key={`f-${c.id}`} className="featured-card">
+                <Logo channel={c} size={52} />
+                <span className="featured-badge">Featured</span>
+                <strong>{c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}</strong>
+                <small>{c.description || `by ${c.ownerName || 'a SetupBox user'} · ${c.showCount ?? 0} shows`}</small>
+                <span className="featured-card-actions">
+                  {c.isMine || c.isOwner
+                    ? <button className="btn btn-ghost btn-sm" disabled>Your channel</button>
+                    : !user
+                      ? <Link className="btn btn-primary btn-sm" to="/login?next=%2Fstore">Login to add</Link>
+                      : c.subscribed
+                        ? <span className="added-pill"><Icon d={I.check} size={14} /> Added</span>
+                        : <button className="btn btn-primary btn-sm" disabled={busyId === c.id}
+                            onClick={() => add(c)}>{busyId === c.id ? 'Adding…' : 'Add to my channels'}</button>}
+                  <ShareMenu channel={c} iconOnly className="btn btn-glass btn-sm share-icon-btn" />
+                </span>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {!loading && channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
       <div className="store-grid stagger">
-        {channels.map((c) => {
+        {channels.filter((c) => !c.hiddenFromStore).map((c) => {
           const mine = c.isMine || c.isOwner;
           const added = c.subscribed || (isViewOnly(c) && !mine && c.access);
           return (
@@ -915,6 +1113,7 @@ function Store({ user }) {
                   <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
                   <p className="muted small">by {c.ownerName || 'a SetupBox user'} · {c.showCount ?? 0} shows</p>
                   <span className="viewonly-badge">Public · View only</span>
+                  {c.featured && <span className="featured-badge">Featured</span>}
                 </div>
               </div>
               <p className="muted">{c.description || 'No description.'}</p>
@@ -934,6 +1133,7 @@ function Store({ user }) {
                   {busyId === c.id ? 'Adding…' : 'Add to my channels'}
                 </button>
               )}
+              <ShareMenu channel={c} className="btn btn-glass full" label="Share channel" />
             </article>
           );
         })}
@@ -979,7 +1179,7 @@ function ScreensaverExtras({ weather, clock, pairingCode, settings }) {
   );
 }
 
-function TvScreen() {
+function TvScreen({ user }) {
   const [state, setState] = useState(null); // nowPlaying payload
   const [controlsOn, setControlsOn] = useState(true);
   const [osdOn, setOsdOn] = useState(false);
@@ -1021,12 +1221,29 @@ function TvScreen() {
   const fsPendingRef = useRef(false);
   stateRef.current = state;
   soundRef.current = soundOn;
+  /* Captions: OFF unless the owner opted in (account pref, owner field
+     in the TV payload, or this TV device's saved pref). */
+  const [captionsPref] = useCaptions(user);
+  const ownerCaptions = state?.captionsEnabled ?? state?.owner?.captionsEnabled
+    ?? state?.ownerCaptionsEnabled;
+  const captionsOn = typeof ownerCaptions === 'boolean' ? ownerCaptions : captionsPref;
+  const captionsRef = useRef(false);
+  captionsRef.current = captionsOn;
+  useEffect(() => {
+    applyCaptionsSoon(playerRef.current, captionsOn);
+    applyCaptionsToVideo(videoRef.current, captionsOn);
+  }, [captionsOn]);
 
   const playback = state?.playback;
   const show = state?.shows?.find((s) => s.id === playback?.showId)
     || entryShow(state?.schedule?.now) || state?.shows?.[0];
   const sourceType = show ? showSourceType(show) : 'youtube';
   const isYouTube = sourceType === 'youtube';
+  usePlaybackAnalytics({
+    channelId: playback?.channelId || state?.channel?.id,
+    showId: show?.id,
+    playing: !!playback?.playing,
+  });
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -1130,15 +1347,18 @@ function TvScreen() {
       const onClaimed = () => api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
       const onSaverSettings = (cfg) => setSaverCfg(normSaver(cfg?.screensaver || cfg));
       const onSaverShow = () => setSaverOn(true); // Studio "Show on TV now" test
+      const onYtSync = (n) => { if (n?.message) showToast(n.message); };
       socket.on('playback:change', onPlayback);
       socket.on('tv:claimed', onClaimed);
       socket.on('screensaver:settings', onSaverSettings);
       socket.on('screensaver:show', onSaverShow);
+      socket.on('notification:youtube-sync', onYtSync);
       cleanup = () => {
         socket.off('playback:change', onPlayback);
         socket.off('tv:claimed', onClaimed);
         socket.off('screensaver:settings', onSaverSettings);
         socket.off('screensaver:show', onSaverShow);
+        socket.off('notification:youtube-sync', onYtSync);
       };
     })();
     wake();
@@ -1216,6 +1436,7 @@ function TvScreen() {
       try { playerRef.current?.pauseVideo?.(); } catch { /* ignore */ }
       const video = videoRef.current;
       if (!video || type === 'embed') return; // embeds are display-only (shielded)
+      applyCaptionsToVideo(video, captionsRef.current);
       const url = showSourceUrl(cur);
       video.volume = (pb?.volume ?? 50) / 100;
       video.muted = !!(pb?.muted || !soundRef.current);
@@ -1284,6 +1505,7 @@ function TvScreen() {
       try { player.setPlaybackQualityRange?.(quality, quality); } catch { /* older embeds */ }
       player.setVolume(pb?.volume ?? 50);
       if (pb?.muted || !soundRef.current) player.mute(); else player.unMute();
+      applyCaptionsSoon(player, captionsRef.current);
     } catch { /* player not ready yet; onReady reapplies */ }
   }, [showToast]);
 
@@ -1298,12 +1520,18 @@ function TvScreen() {
         videoId: show.youtubeVideoId,
         playerVars: {
           autoplay: 1, controls: 0, modestbranding: 1, rel: 0, disablekb: 1,
-          fs: 0, iv_load_policy: 3, playsinline: 1, mute: 1,
+          fs: 0, iv_load_policy: 3, cc_load_policy: 0, playsinline: 1, mute: 1,
           origin: window.location.origin,
         },
         events: {
-          onReady: () => { playerReadyRef.current = true; currentVideoRef.current = show.youtubeVideoId; applyToPlayer(); },
+          onReady: (e) => {
+            playerReadyRef.current = true;
+            currentVideoRef.current = show.youtubeVideoId;
+            applyCaptionsSoon(e.target, captionsRef.current);
+            applyToPlayer();
+          },
           onStateChange: (e) => {
+            applyCaptionsSoon(e.target, captionsRef.current);
             // Auto-next: ask the server for the next show; if that fails,
             // loop the current one like a broadcast channel.
             if (e.data === window.YT.PlayerState.ENDED && stateRef.current?.playback?.playing) {
@@ -1456,6 +1684,8 @@ function TvScreen() {
       {!isYouTube && sourceType !== 'embed' && (
         <video ref={videoRef} className="tv-video" playsInline autoPlay muted
           poster={showPoster(show) || undefined}
+          onLoadedMetadata={(e) => applyCaptionsToVideo(e.currentTarget, captionsRef.current)}
+          onPlay={(e) => applyCaptionsToVideo(e.currentTarget, captionsRef.current)}
           onEnded={() => {
             if (!stateRef.current?.playback?.playing) return;
             getSocket().emit('remote:command',
@@ -1651,30 +1881,11 @@ function TvScreen() {
 /* ------------------------------------------------------------------ */
 /* Phone remote — looks and feels like a real physical remote.         */
 /* Also hosts guest mode, QR pairing, voice, owner lock/guest tools.   */
-/* /tv on a phone: friendly block, no player, no override. */
-function Tv({ isPhone }) {
-  if (isPhone) {
-    return (
-      <main className="page narrow center page-in">
-        <div className="auth-wrap">
-          <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
-          <div className="auth-card tv-block">
-            <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
-            <h1>TV screen is for your television</h1>
-            <p className="muted">
-              Open SetupBox on your TV and choose the TV screen there — then
-              control it from this phone with the remote.
-            </p>
-            <Link className="btn btn-primary btn-lg full" to="/remote">
-              <Icon d={I.remote} size={18} /> Open Remote
-            </Link>
-            <Link className="link" to="/guide">Open the TV guide instead</Link>
-          </div>
-        </div>
-      </main>
-    );
-  }
-  return <TvScreen />;
+/* /tv: television = locked player; phone = personal landscape player
+   (MobileTv) that never hijacks the paired TV's playback. */
+function Tv({ isPhone, user }) {
+  if (isPhone) return <MobileTv user={user} />;
+  return <TvScreen user={user} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1702,6 +1913,8 @@ function Remote({ user, theme, onTheme }) {
   const [createdGuest, setCreatedGuest] = useState(null);
   const [heard, setHeard] = useState('');
   const [voiceMsg, setVoiceMsg] = useState('');
+  const [sleepMinutes, setSleepMinutes] = useState(0);
+  const [sleepLeft, setSleepLeft] = useState(0);
   const [typed, setTyped] = useState('');
   const [listening, setListening] = useState(false);
   const [numpadOpen, setNumpadOpen] = useState(false); // collapsed: main controls fit one phone screen
@@ -1750,6 +1963,25 @@ function Remote({ user, theme, onTheme }) {
       else onDone?.(true);
     });
   }, [tvId]);
+
+  /* Sleep timer: pause the TV after N minutes (phone must stay open). */
+  useEffect(() => {
+    if (!sleepMinutes) { setSleepLeft(0); return undefined; }
+    const endsAt = Date.now() + sleepMinutes * 60000;
+    setSleepLeft(sleepMinutes * 60);
+    const timer = setInterval(() => {
+      const left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+      setSleepLeft(left);
+      if (left <= 0) {
+        clearInterval(timer);
+        if (pb?.playing) command({ type: 'togglePlay' });
+        setSleepMinutes(0);
+        setNotice('Sleep timer: TV paused. Good night.');
+        haptic(40);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sleepMinutes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const claimPair = useCallback(async (code) => {
     const d = await api('/api/tvs/claim', { method: 'POST', body: { pairingCode: code } });
@@ -2048,9 +2280,21 @@ function Remote({ user, theme, onTheme }) {
             <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
             <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
             <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
-            <button className="rbtn" onClick={() => navigate(user ? '/admin' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
+            <button className="rbtn" onClick={() => navigate(user ? '/studio' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
               <Icon d={user ? I.sliders : I.store} size={19} /><small>{user ? 'STUDIO' : 'STORE'}</small>
             </button>
+          </div>
+          <div className="sleep-row">
+            <span><Icon d={I.moon} size={16} /> Sleep timer{sleepLeft ? ` · ${Math.ceil(sleepLeft / 60)} min left` : ''}</span>
+            <span className="sleep-chips">
+              {[0, 15, 30, 45, 60].map((m) => (
+                <button key={m} type="button" className={sleepMinutes === m ? 'on' : ''}
+                  aria-pressed={sleepMinutes === m}
+                  onClick={() => { setSleepMinutes(m); haptic(14); }}>
+                  {m === 0 ? 'Off' : `${m}m`}
+                </button>
+              ))}
+            </span>
           </div>
           <div className="voice-ctl">
             <button className={`rbtn voice-btn ${listening ? 'listening' : ''}`} onClick={startListening}
@@ -2603,6 +2847,225 @@ const fmtClockDuration = (sec) => {
 const looksLikeChannelRef = (q) => /^@[\w.-]+$/.test(q.trim())
   || /youtube\.com\/(@|channel\/|c\/|user\/)/i.test(q);
 
+
+/* Auto-sync: follow a YouTube channel, new uploads land in a SetupBox
+   channel by themselves. Server checks every ~15 minutes, so a new
+   upload appears within about 15 minutes of going live on YouTube. */
+const fmtWhen = (iso) => {
+  if (!iso) return 'not yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'not yet';
+  const mins = Math.round((Date.now() - d.getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)} hr ago`;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    + ` ${fmtTime(iso)}`;
+};
+const followStatusLabel = (f) => (f.status === 'paused' ? 'Paused'
+  : f.status === 'error' ? 'Check failed — will retry' : 'Auto-syncing');
+
+function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCancel }) {
+  const [form, setForm] = useState({
+    position: 'end', includeLatest: 5, skipShorts: true, skipLive: true,
+    skipPremieres: false, maxShows: '', notifications: true,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const toggle = (key, label, hint) => (
+    <label className="toggle-row">
+      <input type="checkbox" checked={!!form[key]}
+        onChange={(e) => set({ [key]: e.target.checked })} />
+      <span>{label}<small>{hint}</small></span>
+    </label>
+  );
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!target) {
+      setError(new Error('Create a channel of your own first — Store channels are view-only.'));
+      return;
+    }
+    setBusy(true); setError(null);
+    try {
+      const d = await api(`/api/channels/${target.id}/youtube-follows`, {
+        method: 'POST',
+        body: {
+          youtube_channel_id: ytChannelId(ytChannel),
+          youtube_title: ytChannel.title || '',
+          youtube_thumbnail: ytChannel.thumbnail || '',
+          position: form.position,
+          includeLatest: Number(form.includeLatest),
+          skipShorts: form.skipShorts, skipLive: form.skipLive,
+          skipPremieres: form.skipPremieres,
+          maxShows: form.maxShows === '' ? null : Number(form.maxShows),
+          notifications: form.notifications,
+        },
+      });
+      onDone?.(d, target);
+    } catch (err) { setError(asErr(err)); } finally { setBusy(false); }
+  };
+  return (
+    <form className="form inset auto-sync-form page-in" onSubmit={submit}>
+      <div className="yt-channel-head">
+        {ytChannel.thumbnail
+          ? <img className="yt-avatar" src={ytChannel.thumbnail} alt="" />
+          : <span className="yt-avatar yt-avatar-fallback">{(ytChannel.title || '?').slice(0, 1)}</span>}
+        <div>
+          <h3>Auto-sync new uploads</h3>
+          <p className="muted small">
+            Every new video on <strong>{ytChannel.title}</strong> is added to your
+            channel automatically. SetupBox checks about every 15 minutes, so a
+            new upload appears within ~15 minutes of going live on YouTube.
+          </p>
+        </div>
+      </div>
+      <GatedNotice error={error} />
+      <div className="form-grid">
+        <label>Add to channel
+          <select aria-label="Auto-sync target channel" value={target?.id || ''}
+            disabled={!editable.length} onChange={(e) => setTargetId(e.target.value)}>
+            {editable.length === 0 && <option value="">No editable channel</option>}
+            {editable.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>New uploads go
+          <select aria-label="Auto-sync position" value={form.position}
+            onChange={(e) => set({ position: e.target.value })}>
+            <option value="end">At the end of the channel</option>
+            <option value="beginning">At the beginning (newest first)</option>
+          </select>
+        </label>
+        <label>Also add existing videos now
+          <select aria-label="Include latest existing videos" value={form.includeLatest}
+            onChange={(e) => set({ includeLatest: e.target.value })}>
+            <option value="0">None — only future uploads</option>
+            <option value="5">Latest 5</option>
+            <option value="10">Latest 10</option>
+            <option value="25">Latest 25</option>
+          </select>
+        </label>
+        <label>Keep at most
+          <select aria-label="Maximum shows to keep" value={form.maxShows}
+            onChange={(e) => set({ maxShows: e.target.value })}>
+            <option value="">No limit</option>
+            <option value="50">50 shows (oldest auto-added removed)</option>
+            <option value="100">100 shows (oldest auto-added removed)</option>
+          </select>
+        </label>
+      </div>
+      <div className="auto-sync-toggles">
+        {toggle('skipShorts', 'Skip Shorts', 'Videos up to 60 seconds (or tagged #shorts) are not added.')}
+        {toggle('skipLive', 'Skip live streams', 'Added later as a normal video once the stream ends.')}
+        {toggle('skipPremieres', 'Skip premieres', 'Premiere videos are not added at all.')}
+        {toggle('notifications', 'Notify me', 'Toast on TV/phone when a new upload is added.')}
+      </div>
+      <div className="row auto-sync-actions">
+        <button className="btn btn-primary" disabled={busy || !target}>
+          {busy ? 'Setting up…' : 'Start auto-sync'}
+        </button>
+        <button type="button" className="btn btn-glass" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function ChannelAutoSync({ channel, onChanged }) {
+  const [follows, setFollows] = useState(null);
+  const [syncMinutes, setSyncMinutes] = useState(15);
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState('');
+  const channelId = channel?.id;
+  const load = useCallback(async () => {
+    if (!channelId) return;
+    const d = await api(`/api/channels/${channelId}/youtube-follows`);
+    setFollows(d.follows || []);
+    if (d.syncMinutes) setSyncMinutes(d.syncMinutes);
+  }, [channelId]);
+  useEffect(() => { setFollows(null); load().catch((e) => setError(asErr(e))); }, [load]);
+  useEffect(() => {
+    if (!channelId) return undefined;
+    const socket = getSocket();
+    const reload = (payload) => { if (!payload?.channelId || payload.channelId === channelId) load().catch(() => {}); };
+    socket.on('youtube-follow:updated', reload);
+    return () => socket.off('youtube-follow:updated', reload);
+  }, [channelId, load]);
+  const act = async (follow, fn, doneMsg) => {
+    setBusyId(follow.id); setError(null); setNotice('');
+    try {
+      const d = await fn();
+      await load();
+      if (doneMsg) setNotice(typeof doneMsg === 'function' ? doneMsg(d) : doneMsg);
+      onChanged?.();
+    } catch (e) { setError(asErr(e)); } finally { setBusyId(''); }
+  };
+  return (
+    <div className="auto-sync-section">
+      <h3>Auto-sync from YouTube {follows?.length > 0 && <span className="count-pill">{follows.length}</span>}</h3>
+      <p className="muted small">
+        Followed YouTube channels add their new uploads here automatically —
+        checked about every {syncMinutes} minutes. Add one from
+        “Add from YouTube” below (Channels tab → Auto-sync).
+      </p>
+      <GatedNotice error={error} />
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      {follows === null && <SkeletonRows count={1} />}
+      {follows?.length === 0 && <p className="muted small">No YouTube channel is auto-syncing into this channel yet.</p>}
+      <div className="show-list stagger">
+        {(follows || []).map((f) => (
+          <div key={f.id} className="show-row auto-sync-row">
+            {f.youtubeThumbnail || f.youtube_thumbnail
+              ? <img className="yt-avatar auto-sync-avatar" src={f.youtubeThumbnail || f.youtube_thumbnail} alt="" loading="lazy" />
+              : <span className="yt-avatar auto-sync-avatar yt-avatar-fallback">{(f.youtubeTitle || '?').slice(0, 1)}</span>}
+            <span className="guide-name">{f.youtubeTitle || f.youtube_title || 'YouTube channel'}
+              <span className={`se-badge auto-sync-status ${f.status}`}>{followStatusLabel(f)}</span>
+              <small>
+                Last checked {fmtWhen(f.lastCheckedAt || f.last_checked_at)}
+                {(f.lastAddedAt || f.last_added_at)
+                  ? ` · last added ${fmtWhen(f.lastAddedAt || f.last_added_at)}${f.lastAddedTitle ? `: ${f.lastAddedTitle}` : ''}`
+                  : ' · nothing added yet'}
+                {` · new uploads at the ${f.position === 'beginning' ? 'beginning' : 'end'}`}
+                {f.maxShows ? ` · keep max ${f.maxShows}` : ''}
+              </small>
+              {f.status === 'error' && (f.lastError || f.last_error)
+                && <small className="error">{f.lastError || f.last_error}</small>}
+            </span>
+            <span className="auto-sync-btns">
+              <button className="btn btn-glass btn-sm" disabled={busyId === f.id}
+                onClick={() => act(f,
+                  () => api(`/api/channels/${channelId}/youtube-follows/${f.id}/sync`, { method: 'POST', body: {} }),
+                  (d) => (d.error ? `Check failed: ${d.error}`
+                    : d.addedCount ? `Added ${d.addedCount} new upload${d.addedCount === 1 ? '' : 's'}.`
+                      : 'Checked — no new uploads.'))}>
+                {busyId === f.id ? 'Checking…' : 'Sync now'}
+              </button>
+              <button className="btn btn-glass btn-sm" disabled={busyId === f.id}
+                onClick={() => act(f,
+                  () => api(`/api/channels/${channelId}/youtube-follows/${f.id}`,
+                    { method: 'PATCH', body: { enabled: !f.enabled } }),
+                  f.enabled ? 'Auto-sync paused.' : 'Auto-sync resumed.')}>
+                {f.enabled ? 'Pause' : 'Resume'}
+              </button>
+              <button className="btn btn-danger-ghost btn-sm" disabled={busyId === f.id}
+                onClick={() => {
+                  if (!window.confirm(`Stop auto-syncing “${f.youtubeTitle}”? Shows already added will stay.`)) return;
+                  act(f,
+                    () => api(`/api/channels/${channelId}/youtube-follows/${f.id}`, { method: 'DELETE' }),
+                    'Auto-sync removed. Shows already added stay in the channel.');
+                }}>Remove</button>
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function YouTubeSearch({ channels, selected, onAdded }) {
   const [tab, setTab] = useState('video'); // video | channel
   const [query, setQuery] = useState('');
@@ -2617,6 +3080,7 @@ function YouTubeSearch({ channels, selected, onAdded }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
+  const [autoSyncChannel, setAutoSyncChannel] = useState(null);
 
   const editable = (channels || []).filter((c) => !isViewOnly(c)
     && (c.isOwner || ['owner', 'editor'].includes(c.myRole)));
@@ -2799,6 +3263,19 @@ function YouTubeSearch({ channels, selected, onAdded }) {
         </p>
       )}
 
+      {autoSyncChannel && (
+        <AutoSyncForm ytChannel={autoSyncChannel} editable={editable} target={target}
+          setTargetId={setTargetId}
+          onCancel={() => setAutoSyncChannel(null)}
+          onDone={(d, tgt) => {
+            setAutoSyncChannel(null);
+            setNotice(`Auto-sync on: new uploads from “${autoSyncChannel.title}” will be added to “${tgt.name}” automatically (checked about every ${d.syncMinutes || 15} minutes)`
+              + (d.addedCount ? ` · ${d.addedCount} latest video${d.addedCount === 1 ? '' : 's'} added now.` : '.')
+              + (d.warning ? ` ${d.warning}` : ''));
+            onAdded?.(tgt.id);
+          }} />
+      )}
+
       {browse ? (
         <div className="yt-browse page-in">
           <button className="btn btn-glass btn-sm" onClick={() => { setBrowse(null); setChecked(new Set()); }}>
@@ -2817,6 +3294,10 @@ function YouTubeSearch({ channels, selected, onAdded }) {
                   && ` · ${fmtCount(browse.channel.video_count ?? browse.channel.videoCount)} videos`}
               </p>
               {browse.channel.description && <p className="muted small yt-channel-desc">{browse.channel.description}</p>}
+              <button className="btn btn-primary btn-sm auto-sync-cta"
+                onClick={() => { setAutoSyncChannel(browse.channel); setNotice(''); }}>
+                <Icon d={I.restart} size={15} /> Auto-sync new uploads
+              </button>
             </div>
           </div>
           <form className="row yt-searchbar" onSubmit={(e) => { e.preventDefault(); openChannel(browse.channel, browseQuery.trim()); }}>
@@ -2874,7 +3355,8 @@ function YouTubeSearch({ channels, selected, onAdded }) {
           {tab === 'channel' && ytChannels?.length > 0 && (
             <div className="yt-channel-list stagger">
               {ytChannels.map((c) => (
-                <button key={ytChannelId(c)} className="yt-channel-row" onClick={() => openChannel(c)}>
+                <div key={ytChannelId(c)} className="yt-channel-row">
+                <button className="yt-channel-main" onClick={() => openChannel(c)}>
                   {c.thumbnail
                     ? <img className="yt-avatar" src={c.thumbnail} alt="" loading="lazy" />
                     : <span className="yt-avatar yt-avatar-fallback">{(c.title || '?').slice(0, 1)}</span>}
@@ -2889,6 +3371,11 @@ function YouTubeSearch({ channels, selected, onAdded }) {
                   </span>
                   <span className="card-link">Browse →</span>
                 </button>
+                <button className="btn btn-glass btn-sm auto-sync-row-btn"
+                  onClick={() => { setAutoSyncChannel(c); setNotice(''); }}>
+                  <Icon d={I.restart} size={14} /> Auto-sync
+                </button>
+                </div>
               ))}
             </div>
           )}
@@ -3069,7 +3556,7 @@ function CustomSourceForm({ channels, selected, onAdded }) {
   );
 }
 
-function Admin({ user }) {
+function Studio({ user }) {
   const [channels, setChannels] = useState([]);
   const [selected, setSelected] = useState(null);
   const [channelForm, setChannelForm] = useState(emptyChannelForm());
@@ -3203,6 +3690,7 @@ function Admin({ user }) {
                   <Logo channel={c} size={38} />
                   <span className="guide-name">{c.name}
                     <small>{c.description || 'No description'} · {c.myRole}{c.isPublic ? ' · public' : ''}</small>
+                    {c.featured && <span className="featured-badge">Featured</span>}
                   </span>
                 </button>
                 {c.myRole === 'owner' && (
@@ -3295,17 +3783,18 @@ function Admin({ user }) {
               </p>
             )}
             {!selectedViewOnly && (
-            <div className="share-box">
+            <div className="share-box share-box--v6">
               <div>
                 <span className="share-label"><Icon d={I.share} size={15} /> Share code</span>
                 <strong className="code">{selected.channel.shareCode}</strong>
-                <p className="muted">Friends login → Studio → “Join a shared channel” → enter this code. Your edits appear live on their screen.</p>
+                <p className="muted">Send the share link anywhere — friends preview the channel and add it in one tap. Or they login → Studio → “Join a shared channel” → enter this code. Your edits appear live on their screen.</p>
               </div>
               <div className="share-actions">
                 <button className="btn btn-glass btn-sm" onClick={act(async () => {
                   await navigator.clipboard?.writeText(selected.channel.shareCode);
                   setNotice('Share code copied.');
                 })}>Copy code</button>
+                <ShareMenu channel={selected.channel} className="btn btn-primary btn-sm" label="Share channel" />
                 {canEdit && (
                   <button className="btn btn-ghost btn-sm" onClick={act(async () => {
                     await api(`/api/channels/${selected.channel.id}/share`, { method: 'POST', body: { regenerate: true } });
@@ -3316,6 +3805,7 @@ function Admin({ user }) {
             </div>
 
             )}
+            {myRole === 'owner' && <ChannelStats channelId={selected.channel.id} />}
             {canEdit && (
               <form className="form inset" onSubmit={act(async () => {
                 const d = await api(`/api/channels/${selected.channel.id}`,
@@ -3346,6 +3836,11 @@ function Admin({ user }) {
               </form>
             )}
 
+            {canEdit && (
+              <ChannelAutoSync channel={selected.channel}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
             <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order — drag, or use ↑ ↓, to reorder any time.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
@@ -3371,6 +3866,7 @@ function Admin({ user }) {
                       onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
                     <span className="guide-name">{s.title}
                       {mediaBadge(s) && <span className="se-badge">{mediaBadge(s)}</span>}
+                      {(s.autoFollowId || s.auto_follow_id) && <span className="se-badge auto-badge">Auto-sync</span>}
                       <small>
                         {s.scheduleTime ? `Daily at ${s.scheduleTime}` : 'No set time'}
                         {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}
@@ -3513,6 +4009,7 @@ function StrengthMeter({ value }) {
 
 function Profile({ user, setUser, theme, onTheme }) {
   const navigate = useNavigate();
+  const [captionsOn, setCaptionsOn] = useCaptions(user);
   const [name, setName] = useState('');
   const [avatar, setAvatar] = useState('');
   const [error, setError] = useState(null);
@@ -3615,6 +4112,27 @@ function Profile({ user, setUser, theme, onTheme }) {
           </div>
         )}
       </section>
+
+      <section className="panel" aria-label="Playback">
+        <h2>Playback</h2>
+        <label className="pref-row">
+          <span><span className="pref-label"><Icon d={I.cc} size={17} /> Captions</span>
+            <small>Off by default on every screen — TV, phone and mini player.
+              Turn on to show captions/subtitles where the video provides them.</small>
+          </span>
+          <span className="switch">
+            <input type="checkbox" checked={captionsOn} aria-label="Captions"
+              onChange={(e) => {
+                setCaptionsOn(e.target.checked);
+                if (user) setUser({ ...user, captionsEnabled: e.target.checked });
+                setNotice(e.target.checked ? 'Captions on.' : 'Captions off.');
+              }} />
+            <i aria-hidden="true" />
+          </span>
+        </label>
+      </section>
+
+      <NotificationSettings />
 
       <section className="panel">
         <h2>Change email</h2>
@@ -3862,7 +4380,7 @@ function UnverifiedBanner({ user }) {
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem('stb_verify_dismissed') === '1');
   const [notice, setNotice] = useState('');
   const verified = user?.email_verified ?? user?.emailVerified;
-  if (!user || verified || dismissed || pathname === '/tv' || pathname === '/profile') return null;
+  if (!user || verified || dismissed || pathname === '/tv' || pathname === '/profile' || pathname === '/admin') return null;
   const resend = async () => {
     try {
       const d = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
@@ -3893,7 +4411,7 @@ function InstallBanner({ isPhone, installPrompt, onInstall }) {
   const [iosSheet, setIosSheet] = useState(false);
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const recentlyDismissed = dismissedAt && Date.now() - dismissedAt < 14 * 24 * 3600000;
-  if (!isPhone || isStandalone() || recentlyDismissed || pathname === '/tv') return null;
+  if (!isPhone || isStandalone() || recentlyDismissed || pathname === '/tv' || pathname === '/admin') return null;
   if (!installPrompt && !isIos) return null; // nothing actionable to offer
   const dismiss = () => {
     localStorage.setItem('stb_install_dismissed', String(Date.now()));
@@ -3939,6 +4457,31 @@ function ScrollToTop() {
   return null;
 }
 
+/* App-style bottom navigation on phones (hidden in the TV player). */
+function MobileBottomNav({ isPhone, user }) {
+  const { pathname } = useLocation();
+  if (!isPhone || pathname === '/tv' || pathname === '/admin') return null;
+  const items = [
+    ['/', 'Home', I.home],
+    ['/guide', 'Guide', I.guide],
+    ['/tv', 'TV', I.tv],
+    ['/remote', 'Remote', I.remote],
+    [user ? '/studio' : '/login', user ? 'Studio' : 'Login', user ? I.sliders : I.user],
+  ];
+  return (
+    <nav className="bottom-nav" aria-label="Main">
+      {items.map(([to, label, icon]) => (
+        <NavLink key={to} to={to} end={to === '/'}
+          className={({ isActive }) => `bottom-nav-item ${isActive ? 'on' : ''}`}
+          onClick={() => haptic(10)}>
+          <Icon d={icon} size={21} />
+          <span>{label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useUser();
   const [theme, setTheme] = useState(loadTheme);
@@ -3981,6 +4524,7 @@ export default function App() {
       <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
       <UnverifiedBanner user={user} />
+      <PushPromptBanner user={user} />
       <Routes>
         <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} user={user} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
@@ -3988,14 +4532,18 @@ export default function App() {
         <Route path="/verify-email" element={<VerifyEmail user={user} setUser={setUser} />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/tv" element={<Tv isPhone={isPhone} />} />
+        <Route path="/tv" element={<Tv isPhone={isPhone} user={user} />} />
         <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
         <Route path="/guide" element={<Guide user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
-        <Route path="/admin" element={<Admin user={user} />} />
+        <Route path="/studio" element={<Studio user={user} />} />
+        <Route path="/admin" element={<AdminPanel user={user} />} />
+        <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
+      <MiniPlayer user={user} />
+      <MobileBottomNav isPhone={isPhone} user={user} />
     </>
   );
 }

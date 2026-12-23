@@ -15,7 +15,7 @@ and feels like the real thing.
 |---|---|---|
 | TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or tap ⌂ Home. No play/pause, no seeking, no video-site buttons. |
 | Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, multi-digit number pad (type 102 for channel 102). Everything is controlled from here. |
-| Studio | `/admin` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
+| Studio | `/studio` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
 | EPG guide | `/guide` | TV-guide grid: what's on now/next on every channel, with progress bars and reminder bells. |
 | Channel store | `/store` | Browse public channels and add them view-only to your account. |
 
@@ -26,6 +26,147 @@ channel appear live on everyone else's screen.
 **TV keys:** ↑/↓ channel · ←/→ volume · Backspace / B previous channel · Esc exits fullscreen · **F / Enter fullscreen**.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
+
+## v6.1 — white professional admin + employees with permission toggles
+
+- **Admin is now white-only and looks completely different from the app:**
+  clean white/light-grey SaaS dashboard (slate text, one indigo accent, crisp
+  tables and stat cards) — no teal cinema theme, gradients or glass. Your
+  app theme (dark/light/accent) never leaks into `/admin`, and leaving admin
+  restores the app exactly as it was. Mobile admin uses white top tabs.
+- **Employees:** super admins (your `ADMIN_EMAILS` accounts + existing
+  admins, auto-migrated) can make other people employees from
+  **Admin → Employees** (by email, with a preset) or **Admin → Users →
+  Make employee**. If the email has no account yet it becomes a pending
+  invite (emailed via Brevo when configured) — when that person registers
+  with the same email, staff access switches on automatically.
+- **Per-feature toggle switches** for every employee, grouped: view
+  overview, view analytics, view users, verify users, ban/unban, delete
+  users, view channels, feature/hide channels, delete channels, send
+  announcements, view audit log, export data (CSV). Presets to start from:
+  **Support, Moderator, Analyst, Manager** — then customise the toggles.
+  Managing employees stays super-admin only and cannot be granted.
+- **Enforced on both sides:** employees only see the sidebar sections and
+  buttons their toggles allow, and the server returns 403 for anything
+  else. Toggle changes apply **immediately** — no re-login. Employees
+  cannot promote themselves or edit super admins. Suspend or remove an
+  employee any time; every staff action and permission change is in the
+  audit log.
+
+No manual SQL — the server auto-migrates (staff columns + employee invites).
+
+## v6 — push notifications, captions off, share cards, admin + analytics, Android app kit
+
+- **Real push notifications** (app closed) for new auto-sync uploads, show
+  reminders and admin announcements — needs VAPID keys on Render, see
+  "Web Push (VAPID)" near the end. Preferences in Profile → Notifications.
+  iPhone: install to Home Screen first (iOS requirement).
+- **YouTube captions stopped** everywhere by default (TV, mobile, mini);
+  turn on in Profile → Playback or the mobile player menu if wanted.
+- **Share links with preview cards** — share any channel to WhatsApp/Telegram/X
+  with a rich preview; public page at `/c/<code>`.
+- **Admin panel at `/admin`** (Studio moved to `/studio`): users, channels,
+  featured/hidden, announcements, audit. Make yourself admin with
+  `ADMIN_EMAILS` on Render (see end of README).
+- **Analytics** in Admin (active users, watch time, plays/new users charts,
+  top channels/shows) + per-channel stats in Studio.
+- **Android app (Play Store ready)** — installable PWA + TWA kit in
+  `android/`; see "Android app / PWA install (v6)" near the end. The signed
+  .aab needs your own keystore + Play developer account ($25).
+
+No manual SQL — the server auto-migrates. New optional Render env vars:
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `ADMIN_EMAILS`,
+`PUBLIC_API_URL`, `ANDROID_PACKAGE_NAME`, `ANDROID_SHA256_FINGERPRINT`.
+
+## v5.3 — YouTube auto-sync + mobile TV + mobile extras
+
+### Auto-sync YouTube channels (new uploads add themselves)
+
+Yes — follow a YouTube channel and every new upload is added to your
+SetupBox channel automatically:
+
+- **Studio → Add from YouTube → Channels tab → Auto-sync** (or
+  "Auto-sync new uploads" while browsing a channel). Choose the target
+  SetupBox channel (owned/editable only — Store view-only channels
+  cannot be managed), where new uploads go (beginning/end), how many
+  existing videos to include now (0/5/10/25), skip Shorts / live
+  streams / premieres, a max-shows cap (none/50/100 — prunes the
+  oldest auto-added shows only; manual shows and the show currently
+  playing on a TV are never pruned), and notifications on/off.
+- Each SetupBox channel in Studio has an **Auto-sync** section listing
+  followed YouTube channels with status, last checked, last added,
+  **Sync now**, **Pause/Resume** and **Remove follow**. Removing a
+  follow does not delete shows already added.
+- **Timing, honestly:** it is not literally the same second. The
+  server checks every **15 minutes** (`YT_SYNC_MINUTES` env on Render
+  can change it, minimum 5), so a new upload appears within ~15
+  minutes of going live on YouTube. The v5.2 keep-alive helps: if the
+  free Render server is asleep, the check waits until it wakes.
+- With `YOUTUBE_API_KEY` set it uses the Data API uploads playlist
+  (~2 quota units per follow per check after the first), which gives
+  durations and reliable live/premiere filtering. Without a key — or
+  if the API fails — it falls back to YouTube's public RSS feed
+  (latest 15 videos, no quota); Shorts/live filtering is then
+  best-effort. A Short is detected as ≤60s or tagged #shorts (YouTube
+  has no explicit Shorts flag in the API).
+- Duplicates never re-add: seen video ids are remembered, so deleting
+  an auto-added show keeps it deleted. A skipped live stream is added
+  later as a normal video once it ends; a skipped premiere stays out.
+- New uploads broadcast live to channel members and show a TV/phone
+  toast ("New upload added to <channel>: <title>") if notifications
+  are on. Only channel owners/editors can manage follows, and
+  creating one needs a verified email. No manual SQL — the server
+  auto-migrates the new `youtube_follows` table on boot.
+
+### Mobile TV view (TV is back on phones)
+
+Opening **TV** on a phone now opens a proper personal player —
+landscape-first, with a rotate prompt in portrait ("Watch in
+landscape" tries fullscreen + orientation lock; iOS Safari may not
+allow locking, so rotate manually there — the layout works in any
+landscape viewport, safe-area aware).
+
+- Custom SetupBox controls: close/minimise, channel + show title,
+  guide/channel drawer, remote shortcut, PiP where supported,
+  favourite heart, centre prev/play/next, left brightness slider,
+  right volume slider, lock controls, seek bar with times,
+  fit/fill aspect, fullscreen toggle, and a more menu (quality,
+  speed 0.5–2×, watch from start, sleep timer, data saver, last
+  channel, stop). Controls auto-hide; tap to show.
+- **Inline only:** playback stays in our own view — `playsInline`,
+  no native controls, never the phone's native video viewer, no
+  YouTube branding/controls. Embed sources are best-effort (the
+  embedded site may limit seek/volume).
+- It is personal viewing ("Watching on this phone") and never
+  hijacks the paired TV; the Remote still controls the real TV.
+  Desktop/TV `/tv` is unchanged (locked: volume/channel/Home only).
+- Brightness is in-app only (a filter over the video) — a web page
+  cannot change your phone's system brightness.
+
+### Mobile extras
+
+- **Gestures** in the phone player: swipe up/down = channel +/− with
+  channel banner, double-tap sides = −10s/+10s with ripple,
+  double-tap centre or pinch = fit/fill, swipe on the left/right
+  edge = brightness/volume, long-press = 2× speed while held.
+- **Mini-player:** leaving mobile TV to browse keeps a floating,
+  draggable mini-player in our UI — tap to expand back, ✕ to stop.
+- **Continue watching + Recently watched** on mobile home, with
+  resume position (stored on this device). **Favourite channels**
+  (heart in player/guide/drawer, favourites row + guide filter) and
+  **recent channels** quick-switch (home row + Last channel).
+- **Sleep timer** in the phone player and on the Remote
+  (15/30/45/60 min, fades out then pauses; the phone/app must stay
+  open for it to fire).
+- **Data saver** toggle caps quality at 480p and is remembered;
+  default quality also adapts to `navigator.connection`
+  (slow/save-data networks start lower). Playback speed menu
+  0.5/0.75/1/1.25/1.5/2×.
+- **Haptics** on remote/player taps and **wake lock** while watching,
+  where the browser supports them (iOS Safari has no vibrate API;
+  wake lock needs iOS 16.4+).
+- **Bottom navigation** on mobile (Home, Guide, TV, Remote, Studio),
+  safe-area aware, hidden in the landscape player.
 
 ## v5.2 — keep-alive (stop Render free spinning down)
 
@@ -425,3 +566,107 @@ set-top-box/
   apply to new deployments), and set `CLIENT_ORIGIN` on Render.
 - **Voice / quality / notifications:** see the limitations noted under
   Advanced features above — they depend on browser/player support.
+
+## Android app / PWA install (v6)
+
+SetupBox installs as a proper Android app two ways:
+
+- **Install from Chrome (works now):** open
+  https://setupbox-eight.vercel.app in Chrome on Android →
+  **⋮ → Install app / Add to Home screen**. Full-screen standalone app,
+  maskable icon, and long-press shortcuts **Watch TV** (`/tv`),
+  **Remote** (`/remote`) and **Guide** (`/guide`) from the manifest
+  (`client/public/manifest.webmanifest`, icons in `client/public/` +
+  `client/public/icons/`, screenshots in `client/public/screenshots/`).
+- **Google Play Store (Trusted Web Activity):** the `android/` folder
+  contains the full kit — `twa-manifest.json` (Bubblewrap config,
+  package `app.setupbox.twa`, notifications delegated, Custom Tabs
+  fallback), `assetlinks.template.json`, and a step-by-step
+  **`android/README.md`** covering both routes: **PWABuilder.com**
+  (enter the site URL → Package for stores → Android → download the
+  AAB + assetlinks) and the **Bubblewrap CLI**
+  (`npm i -g @bubblewrap/cli`, `bubblewrap init --manifest=…`,
+  `bubblewrap build`), signing-keystore safety, Play App Signing, and
+  the Play Console upload (one-time US$25 developer account).
+
+Two things only you can do, so they are **not** in this zip: create/
+keep the signing keystore and upload the signed AAB from your own Play
+account. And before the final build, replace the placeholder `[]` in
+`client/public/.well-known/assetlinks.json` with the generated
+assetlinks (upload-key **and** Play App Signing SHA-256 fingerprints)
+and redeploy Vercel — verification must be served from the app domain
+`setupbox-eight.vercel.app/.well-known/assetlinks.json`; the backend's
+copy on Render (`ANDROID_PACKAGE_NAME` /
+`ANDROID_SHA256_FINGERPRINT` env) is a different domain and does not
+verify the TWA by itself. Until assetlinks is live the app opens with
+a browser bar (Custom Tab fallback), and push notifications in the
+TWA likewise need notification delegation + verified assetlinks +
+user permission. Full details and honest limits: `android/README.md`.
+
+## v6 backend: push, admin, share pages, analytics
+
+Backend-only notes for v6 (the client/Android pieces live elsewhere).
+Everything below is optional and degrades gracefully when unset; the
+database auto-migrates on boot as before (no manual SQL needed —
+`neon-update.sql` / `neon-database.sql` mirror the same statements).
+
+### Web Push (VAPID)
+
+1. Generate a key pair (prints env lines, writes nothing to disk):
+
+   ```bash
+   cd server && npm run vapid
+   ```
+
+2. Paste `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (keep secret) and
+   `VAPID_SUBJECT=mailto:you@example.com` into Render env vars (or
+   `server/.env` locally) and redeploy/restart.
+3. Check `GET /api/health` → `pushConfigured: true` and
+   `GET /api/push/config` → `{ configured: true, publicKey: "…" }`.
+
+Without VAPID keys push is simply off (`pushConfigured: false`);
+subscriptions are still stored, so turning keys on later just works.
+Push fires for new YouTube auto-sync uploads (channel owner + members),
+due reminders, and admin announcements — each honouring the per-user
+toggles at `GET/PUT /api/me/notification-prefs`
+(`{ newUploads, reminders, announcements }`, all default `true`).
+Dead subscriptions (404/410 from the push service) are deleted
+automatically.
+
+### Admin (`ADMIN_EMAILS`)
+
+Set `ADMIN_EMAILS=you@example.com` (comma-separate several) on Render.
+Those accounts are auto-promoted to `role: "admin"` on register, login,
+any authenticated request, and at boot — there is no self-serve admin
+signup any more. Admins can use `/api/admin/*`: overview totals,
+user search + verify/ban/role/delete (banning signs the user out
+everywhere and blocks login), channel featured/hide/delete,
+announcements (in-app socket toast + push to opted-in users),
+analytics, and the audit log (`GET /api/admin/audit`).
+
+### Share links
+
+- Share page (OG/Twitter meta, redirects humans into the app):
+  `https://<your-backend>/api/share/<SHARE_CODE>`
+  → redirects to `<APP_URL>/c/<SHARE_CODE>`.
+- Preview data JSON: `GET /api/share/<SHARE_CODE>/data`
+  (channel, owner, now playing, show previews, subscriber count).
+- Preview image: `GET /api/share/<SHARE_CODE>/og.svg` (1200×630).
+- A share code works for public **and** private channels (the code is
+  the secret); a channel **id** in place of the code only works when
+  the channel is public. Set `PUBLIC_API_URL` to the backend's public
+  base URL so OG image URLs are absolute behind proxies (defaults to
+  the request host).
+
+### Analytics + captions + Android links
+
+- Clients post `POST /api/analytics/events`
+  (`play|heartbeat|store_add|share|channel_view`, `seconds` ≤ 120);
+  store subscribes record `store_add` server-side. Owners/editors see
+  `GET /api/channels/:id/stats`; admins see `GET /api/admin/analytics`.
+- Captions preference: `captionsEnabled` on the user profile
+  (default `false`, set via `PATCH /api/profile`); the player enforces
+  it client-side.
+- Android App Links: set `ANDROID_PACKAGE_NAME` +
+  `ANDROID_SHA256_FINGERPRINT` and the backend serves
+  `/.well-known/assetlinks.json` (`[]` when unset).

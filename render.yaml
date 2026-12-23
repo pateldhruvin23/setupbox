@@ -26,6 +26,9 @@ services:
       # Optional, server-side only.
       - key: YOUTUBE_API_KEY
         sync: false
+      # YouTube auto-sync check interval in minutes (default 15, min 5).
+      - key: YT_SYNC_MINUTES
+        value: "15"
       # Public frontend URL for emailed verify/reset links,
       # e.g. https://setupbox.vercel.app (defaults to CLIENT_ORIGIN).
       - key: APP_URL
@@ -50,4 +53,25 @@ services:
         sync: false
       # From address, e.g. SetupBox <you@example.com>
       - key: SMTP_FROM
+        sync: false
+      # v6 Web Push (optional): generate with `npm run vapid` in server/,
+      # paste the two keys here. Without them push stays off gracefully.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      # mailto: or https: URL identifying you to push services.
+      - key: VAPID_SUBJECT
+        sync: false
+      # v6 admin: comma-separated emails auto-promoted to admin.
+      - key: ADMIN_EMAILS
+        sync: false
+      # v6 share pages: public base URL of THIS backend (for OG images),
+      # e.g. https://setupbox-api.onrender.com. Defaults to request host.
+      - key: PUBLIC_API_URL
+        sync: false
+      # v6 Android App Links (/.well-known/assetlinks.json).
+      - key: ANDROID_PACKAGE_NAME
+        sync: false
+      - key: ANDROID_SHA256_FINGERPRINT
         sync: false
