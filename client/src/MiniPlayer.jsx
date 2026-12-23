@@ -69,7 +69,7 @@ export default function MiniPlayer({ user }) {
     return () => window.removeEventListener('stb-mini-player', onMini);
   }, []);
 
-  const active = !!mini && pathname !== '/tv' && pathname !== '/admin' && !!user;
+  const active = !!mini && pathname !== '/tv' && pathname !== '/watch' && pathname !== '/admin' && !!user;
   const type = show ? sourceType(show) : 'youtube';
   usePlaybackAnalytics({
     channelId: channel?.id || mini?.channelId,
@@ -210,7 +210,7 @@ export default function MiniPlayer({ user }) {
       }));
     } catch { /* ignore */ }
     setMiniPlayer(null);
-    navigate('/tv');
+    navigate('/watch');
   };
   const close = (e) => {
     e.stopPropagation();

@@ -9,6 +9,12 @@ const jwt = require('jsonwebtoken');
 const { Server } = require('socket.io');
 const { createStore, code } = require('./store');
 const { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime } = require('./schedule');
+const {
+  CATEGORIES, CATCHUP_DAYS, normalizeCategory, normalizeProgramming,
+  settingsOf: programmingSettingsOf, generateDayProgrammes, startOfDay, addDays,
+} = require('./programming');
+const { guideProgrammes, channelMode } = require('./guide');
+const { parseVoiceIntent, VOICE_SUGGESTIONS } = require('./voice');
 const { youtubeId, parsePlaylistId, parseIsoDuration, parseChannelInput } = require('./youtube');
 const {
   SOURCE_TYPES, normalizeSourceType, normalizeMediaType,
@@ -312,6 +318,10 @@ function decorateChannel(channel, member, userId) {
   return {
     ...channel,
     featured: !!channel.featured,
+    category: channel.category || '',
+    programmingSettings: programmingSettingsOf(channel),
+    programming_settings: programmingSettingsOf(channel),
+    autoProgramming: programmingSettingsOf(channel).enabled,
     hiddenFromStore: !!channel.hiddenFromStore,
     hidden_from_store: !!channel.hiddenFromStore,
     logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '',
@@ -373,6 +383,14 @@ function validateChannelFields(body = {}) {
   if (logo !== undefined && logo !== null) patch.logoUrl = validateImageField(logo, 'Logo');
   if (body.isPublic !== undefined) patch.isPublic = !!body.isPublic;
   else if (body.is_public !== undefined) patch.isPublic = !!body.is_public;
+  if (body.category !== undefined && body.category !== null) {
+    patch.category = normalizeCategory(body.category);
+  }
+  const programming = body.programmingSettings !== undefined
+    ? body.programmingSettings : body.programming_settings;
+  if (programming !== undefined && programming !== null) {
+    patch.programmingSettings = programming; // normalised by caller (merges current)
+  }
   return patch;
 }
 
@@ -429,6 +447,8 @@ function publicShow(show) {
     autoAddedAt: show.autoAddedAt || null, auto_added_at: show.autoAddedAt || null,
     seasonNumber, season_number: seasonNumber,
     episodeNumber, episode_number: episodeNumber,
+    category: show.category || '',
+    description: show.description || '',
     channel_id: show.channelId,
     duration_sec: show.durationSec ?? null,
     schedule_time: show.scheduleTime ?? null,
@@ -483,6 +503,12 @@ function commonShowFields(body = {}) {
   if (duration !== undefined) fields.durationSec = validateDurationSec(duration);
   const startTime = pickField(body, ['startTime', 'start_time']);
   if (startTime !== undefined) fields.startTime = startTime || null;
+  if (body.category !== undefined && body.category !== null) {
+    fields.category = normalizeCategory(body.category);
+  }
+  if (body.description !== undefined && body.description !== null) {
+    fields.description = String(body.description).trim().slice(0, 1000);
+  }
   const sortOrder = pickField(body, ['sortOrder', 'sort_order']);
   if (sortOrder !== undefined) {
     fields.sortOrder = validateNumberField(sortOrder, 'Sort order', 100000) ?? 0;
@@ -582,6 +608,7 @@ function parseShowCreate(body = {}) {
   }
   return {
     posterUrl: '', mediaType: 'show', seasonNumber: null, episodeNumber: null,
+    category: '', description: '',
     scheduleTime: null, durationSec: null, startTime: null, ...fields,
   };
 }
@@ -656,7 +683,7 @@ async function nowPlaying(tvId) {
     channel = await store.getChannel(playback.channelId);
     if (channel) channel = { ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '' };
     shows = publicShows(await store.listShows(playback.channelId));
-    schedule = computeSchedule(shows);
+    schedule = computeSchedule(shows, new Date(), channel);
   }
   if (tv?.ownerId) {
     const owner = await store.findUserById(tv.ownerId);
@@ -739,7 +766,7 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     if (!channel) throw fail(404, 'Channel not found');
     if (current.channelId && current.channelId !== channelId) patch.previousChannelId = current.channelId;
     patch.channelId = channelId;
-    patch.showId = showId || computeSchedule(shows).now?.show?.id || shows[0]?.id || null;
+    patch.showId = showId || computeSchedule(shows, new Date(), channel).now?.show?.id || shows[0]?.id || null;
     patch.playing = true;
     patch.restartOverrideShowId = null; patch.restartOverrideAt = null;
     return channel;
@@ -865,6 +892,7 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true },
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -1071,15 +1099,215 @@ app.get('/api/channels', auth, wrap(async (req, res) => {
   res.json({ channels: channels.map((c) => decorateChannel(c, null, req.user.id)) });
 }));
 
-// EPG: every channel the user can see (owned, shared and subscribed),
-// with shows + today's schedule.
-app.get('/api/epg', auth, wrap(async (req, res) => {
-  const channels = await store.listChannelsForUser(req.user.id); // sorted by number
+/* ---------- v7 guide / catch-up / 24-7 programming ---------- */
+const publicProgramme = (programme) => ({
+  ...programme,
+  show: publicShow(programme.show),
+});
+function guideDayFromQuery(query = {}) {
+  const today = startOfDay(new Date());
+  let offset = 0;
+  if (query.dayOffset !== undefined && query.dayOffset !== '') {
+    offset = Number(query.dayOffset);
+    if (!Number.isInteger(offset)) throw fail(400, 'dayOffset must be a whole number');
+  } else if (query.date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(query.date));
+    if (!m) throw fail(400, 'date must be YYYY-MM-DD');
+    const picked = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    offset = Math.round((picked - today) / 86400000);
+  }
+  // Catch-up window: past 7 days, today, and tomorrow.
+  if (offset < -CATCHUP_DAYS || offset > 1) {
+    throw fail(400, `Guide covers the last ${CATCHUP_DAYS} days, today and tomorrow`);
+  }
+  return { offset, day: addDays(today, offset), today };
+}
+async function guidePayload(userId, query = {}) {
+  const { offset, day, today } = guideDayFromQuery(query);
+  const now = new Date();
+  const channels = await store.listChannelsForUser(userId); // sorted by number
   const withGuide = await Promise.all(channels.map(async (channel) => {
-    const shows = publicShows(await store.listShows(channel.id));
-    return { ...decorateChannel(channel, null, req.user.id), shows, schedule: computeSchedule(shows) };
+    const rawShows = await store.listShows(channel.id);
+    const shows = publicShows(rawShows);
+    const programmes = guideProgrammes(channel, rawShows, day, addDays(day, 1), now)
+      .map(publicProgramme);
+    return {
+      ...decorateChannel(channel, null, userId),
+      shows,
+      mode: channelMode(channel, rawShows),
+      schedule: computeSchedule(shows, now, channel),
+      programmes,
+    };
   }));
-  res.json({ generatedAt: new Date().toISOString(), channels: withGuide });
+  // Catch-up highlights: most recent available past programmes.
+  const highlights = [];
+  if (offset === 0) {
+    const seen = new Set();
+    const past = [];
+    for (const channel of channels) {
+      const rawShows = await store.listShows(channel.id);
+      const from = new Date(now.getTime() - CATCHUP_DAYS * 86400000);
+      for (const programme of guideProgrammes(channel, rawShows, from, now, now)) {
+        if (programme.catchUpAvailable && programme.status === 'past') {
+          past.push({ ...publicProgramme(programme), channelName: channel.name, channelNumber: channel.channelNumber ?? null });
+        }
+      }
+    }
+    past.sort((a, b) => new Date(b.startsAt) - new Date(a.startsAt));
+    for (const item of past) {
+      if (seen.has(item.showId)) continue;
+      seen.add(item.showId);
+      highlights.push(item);
+      if (highlights.length >= 12) break;
+    }
+  }
+  const days = [];
+  for (let o = -CATCHUP_DAYS; o <= 1; o += 1) {
+    const d = addDays(today, o);
+    days.push({
+      offset: o,
+      date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+      label: o === 0 ? 'Today' : o === 1 ? 'Tomorrow' : o === -1 ? 'Yesterday'
+        : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+      catchUp: o < 0,
+    });
+  }
+  return {
+    generatedAt: now.toISOString(),
+    serverNow: now.toISOString(),
+    dayOffset: offset,
+    date: days.find((d) => d.offset === offset)?.date,
+    days,
+    catchUpDays: CATCHUP_DAYS,
+    categories: CATEGORIES,
+    catchUpHighlights: highlights,
+    channels: withGuide,
+  };
+}
+
+// EPG: every channel the user can see (owned, shared and subscribed),
+// with shows, schedule summary and the selected day's programmes
+// (past 7 days = catch-up, today, tomorrow). ?dayOffset=-3 | ?date=YYYY-MM-DD
+app.get('/api/epg', auth, wrap(async (req, res) => {
+  res.json(await guidePayload(req.user.id, req.query));
+}));
+app.get('/api/guide', auth, wrap(async (req, res) => {
+  res.json(await guidePayload(req.user.id, req.query));
+}));
+
+// Voice assistant intent parsing (clients also parse locally for speed).
+app.post('/api/voice/parse', auth, wrap(async (req, res) => {
+  const text = String(req.body?.text || '').slice(0, 300);
+  res.json({ intent: parseVoiceIntent(text), suggestions: VOICE_SUGGESTIONS });
+}));
+
+// Catch-up: validate a programme is inside the 7-day window, then
+// either return it for personal playback or send it to a paired TV
+// (select + restart from the beginning; live viewers elsewhere are
+// untouched because this only changes that TV's playback row).
+app.post('/api/catchup/play', auth, wrap(async (req, res) => {
+  const { channelId, showId, startsAt, tvId } = req.body || {};
+  if (!channelId || !showId || !startsAt) {
+    throw fail(400, 'channelId, showId and startsAt are required');
+  }
+  await requireChannelRole(req.user.id, channelId, 'viewer');
+  const channel = await store.getChannel(channelId);
+  if (!channel) throw fail(404, 'Channel not found');
+  const shows = await store.listShows(channelId);
+  const start = new Date(startsAt);
+  if (Number.isNaN(start.getTime())) throw fail(400, 'startsAt must be an ISO date');
+  const now = new Date();
+  const from = new Date(start.getTime() - 12 * 3600 * 1000);
+  const to = new Date(start.getTime() + 36 * 3600 * 1000);
+  const programme = guideProgrammes(channel, shows, from, to, now)
+    .find((p) => p.showId === showId
+      && Math.abs(new Date(p.startsAt) - start) < 60000);
+  if (!programme) throw fail(404, 'That programme is not in the guide');
+  if (programme.status === 'upcoming') throw fail(400, 'That programme has not aired yet — set a reminder instead');
+  if (!programme.catchUpAvailable) {
+    throw fail(410, `Catch-up for this programme ended on ${new Date(programme.catchUpUntil).toLocaleDateString('en-GB')}`, 'catchup_expired');
+  }
+  const show = shows.find((x) => x.id === showId);
+  let playback = null;
+  if (tvId) {
+    await applyRemoteCommand(req.user.id, tvId, { type: 'selectShow', showId });
+    playback = await applyRemoteCommand(req.user.id, tvId, { type: 'restartShow' });
+  }
+  res.json({
+    ok: true,
+    channel: decorateChannel(channel, null, req.user.id),
+    show: publicShow(show),
+    programme: publicProgramme(programme),
+    catchUpUntil: programme.catchUpUntil,
+    sentToTv: !!tvId,
+    playback,
+  });
+}));
+
+/* 24/7 auto programming settings + preview (Studio). */
+async function programmingPreview(channel, settings, date) {
+  const shows = await store.listShows(channel.id);
+  const day = date ? startOfDay(new Date(date)) : startOfDay(new Date());
+  const programmes = generateDayProgrammes(
+    { ...channel, programmingSettings: settings }, shows, day, settings,
+  ).map((p) => publicProgramme({
+    ...p,
+    status: new Date(p.endsAt) <= new Date() ? 'past'
+      : new Date(p.startsAt) <= new Date() ? 'live' : 'upcoming',
+  }));
+  return { date: day.toISOString(), programmes, showCount: shows.length };
+}
+function validatePinsBelong(settings, shows) {
+  const ids = new Set(shows.map((s) => s.id));
+  const bad = settings.pins.find((pin) => !ids.has(pin.showId));
+  if (bad) throw fail(400, 'A pinned show does not belong to this channel');
+}
+app.get('/api/channels/:id/programming', auth, wrap(async (req, res) => {
+  const member = await requireChannelRole(req.user.id, req.params.id, 'viewer');
+  const channel = await store.getChannel(req.params.id);
+  if (!channel) throw fail(404, 'Channel not found');
+  const settings = programmingSettingsOf(channel);
+  const shows = await store.listShows(channel.id);
+  res.json({
+    settings,
+    mode: channelMode(channel, shows),
+    categories: CATEGORIES,
+    canEdit: ['owner', 'editor'].includes(member.role),
+    preview: await programmingPreview(channel, settings, req.query.date),
+  });
+}));
+app.post('/api/channels/:id/programming/preview', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const channel = await store.getChannel(req.params.id);
+  if (!channel) throw fail(404, 'Channel not found');
+  const settings = normalizeProgramming(req.body?.settings || req.body || {}, channel.programmingSettings);
+  const shows = await store.listShows(channel.id);
+  validatePinsBelong(settings, shows);
+  res.json({ settings, preview: await programmingPreview(channel, settings, req.body?.date) });
+}));
+app.patch('/api/channels/:id/programming', auth, wrap(async (req, res) => {
+  const member = await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const channel = await store.getChannel(req.params.id);
+  if (!channel) throw fail(404, 'Channel not found');
+  const settings = normalizeProgramming(req.body?.settings || req.body || {}, channel.programmingSettings);
+  const shows = await store.listShows(channel.id);
+  validatePinsBelong(settings, shows);
+  const category = req.body?.category !== undefined
+    ? normalizeCategory(req.body.category) : channel.category || '';
+  const updated = await store.updateChannel(channel.id, {
+    programmingSettings: settings, category,
+  });
+  await emitChannelUpdated(updated);
+  // TVs already on this channel follow the new programme immediately.
+  const playbacks = await store.listAllPlayback().catch(() => []);
+  for (const pb of playbacks) {
+    if (pb.channelId === channel.id) await emitPlayback(pb.tvId).catch(() => {});
+  }
+  res.json({
+    settings,
+    channel: decorateChannel(updated, member, req.user.id),
+    preview: await programmingPreview(updated, settings),
+  });
 }));
 
 // Fetch a playlist's videos (title/duration/thumbnail) via the YouTube
@@ -1229,6 +1457,9 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
   const channel = await store.createChannel({
     ownerId: req.user.id, name: req.body.name, description: req.body.description || '',
     channelNumber: fields.channelNumber, logoUrl: fields.logoUrl || '', isPublic: !!fields.isPublic,
+    category: fields.category || '',
+    programmingSettings: fields.programmingSettings !== undefined
+      ? normalizeProgramming(fields.programmingSettings) : null,
   });
   let followResult = null;
   if (resolvedYt) {
@@ -1279,6 +1510,11 @@ app.patch('/api/channels/:id', auth, wrap(async (req, res) => {
   const existing = await store.getChannel(req.params.id);
   if (!existing) throw fail(404, 'Channel not found');
   const patch = validateChannelFields(req.body || {});
+  if (patch.programmingSettings !== undefined) {
+    patch.programmingSettings = normalizeProgramming(
+      patch.programmingSettings, existing.programmingSettings,
+    );
+  }
   if (patch.isPublic && !existing.isPublic) requireVerified(req);
   if (patch.channelNumber !== undefined) {
     await assertChannelNumberFree(existing.ownerId, patch.channelNumber, existing.id);
@@ -1720,7 +1956,7 @@ async function enrichReminder(reminder) {
     createdAt: reminder.createdAt,
     showTitle: show?.title || '', channelName: channel?.name || '',
     show: show ? publicShow(show) : null,
-    nextStartsAt: shows.length ? nextStartForShow(shows, reminder.showId) : null,
+    nextStartsAt: shows.length ? nextStartForShow(shows, reminder.showId, new Date(), channel) : null,
   };
 }
 
@@ -2118,7 +2354,7 @@ async function sharePayload(channel) {
     store.listShows(channel.id),
     store.listMembers(channel.id).catch(() => []),
   ]);
-  const schedule = computeSchedule(shows);
+  const schedule = computeSchedule(shows, new Date(), channel);
   const nowShow = schedule.now?.show || null;
   const ownerName = owner?.name || owner?.email?.split('@')[0] || '';
   const subscribers = members.filter((m) => m.role !== 'owner').length;
@@ -2692,9 +2928,13 @@ async function backgroundTick() {
       const playback = playbackByTv.get(tv.id);
       if (!playback?.playing || !playback.channelId) continue;
       try {
-        const shows = await store.listShows(playback.channelId);
-        const schedule = computeSchedule(shows);
-        if (schedule.mode !== 'scheduled') continue; // never force rotation switches
+        const [channel, shows] = await Promise.all([
+          store.getChannel(playback.channelId), store.listShows(playback.channelId),
+        ]);
+        const schedule = computeSchedule(shows, new Date(), channel);
+        // Scheduled + 24/7 auto channels follow the programme clock;
+        // rotation channels are never force-switched.
+        if (schedule.mode !== 'scheduled' && schedule.mode !== 'auto') continue;
         const nowShow = schedule.now?.show;
         // restartShow override: while the scheduled "now" programme is
         // still the one that was on when the user restarted, leave the
@@ -2709,7 +2949,8 @@ async function backgroundTick() {
         if (nowShow && nowShow.id !== playback.showId) {
           await store.setPlayback(tv.id, {
             showId: nowShow.id, playing: true, updatedBy: null, seekTo: null, restartAt: null,
-            lastActorName: 'Schedule', lastAction: 'Scheduled show started',
+            lastActorName: 'Schedule',
+            lastAction: schedule.mode === 'auto' ? 'Next programme started' : 'Scheduled show started',
           });
           await emitPlayback(tv.id);
         }
@@ -2725,10 +2966,11 @@ async function backgroundTick() {
           showsByChannel.set(reminder.channelId, await store.listShows(reminder.channelId));
         }
         const shows = showsByChannel.get(reminder.channelId);
-        let result = reminderDue(reminder, shows);
+        const reminderChannel = await store.getChannel(reminder.channelId).catch(() => null);
+        let result = reminderDue(reminder, shows, new Date(), reminderChannel);
         if (result.shouldReset) { // notified yesterday; arm it again for today
           await store.updateReminder(reminder.id, { notifiedAt: null });
-          result = reminderDue({ ...reminder, notifiedAt: null }, shows);
+          result = reminderDue({ ...reminder, notifiedAt: null }, shows, new Date(), reminderChannel);
         }
         if (result.due) {
           const show = shows.find((s) => s.id === reminder.showId);
@@ -2772,7 +3014,7 @@ async function seedDemo() {
   const demoChannels = [
     {
       name: 'Demo Channel', description: 'Edit or delete me in Studio',
-      channelNumber: 101, isPublic: true, sampleMovie: true,
+      channelNumber: 101, isPublic: true, sampleMovie: true, category: 'General',
       logoUrl: 'https://picsum.photos/seed/setupbox101/200/200',
       shows: [
         ['Demo video — replace with your own YouTube link', 'aqz-KE-bpKQ', -10],
@@ -2781,18 +3023,21 @@ async function seedDemo() {
       ],
     },
     {
-      name: 'Music', description: 'Demo music channel',
-      channelNumber: 102, isPublic: false,
+      name: 'Music', description: '24/7 auto-programmed demo channel',
+      channelNumber: 102, isPublic: false, category: 'Music', autoProgramming: true,
       logoUrl: 'https://picsum.photos/seed/setupbox102/200/200',
       shows: [
         ['Lo-fi beats to relax to', 'jfKfPfyJRdk', -5],
         ['Classic music video', 'dQw4w9WgXcQ', 25],
         ['Demo video encore', 'aqz-KE-bpKQ', 55],
+        ['Morning melodies', 'M7lc1UVf-VE', 85],
+        ['Evening classics', 'LXb3EKWsInQ', 115],
+        ['Night chill mix', 'jfKfPfyJRdk', 145],
       ],
     },
     {
       name: 'Kids', description: 'Demo kids channel',
-      channelNumber: 103, isPublic: false,
+      channelNumber: 103, isPublic: false, category: 'Kids',
       logoUrl: 'https://picsum.photos/seed/setupbox103/200/200',
       shows: [
         ['Cartoon time', 'aqz-KE-bpKQ', -15],
@@ -2805,12 +3050,20 @@ async function seedDemo() {
     const channel = await store.createChannel({
       ownerId: user.id, name: spec.name, description: spec.description,
       channelNumber: spec.channelNumber, logoUrl: spec.logoUrl, isPublic: spec.isPublic,
+      category: spec.category || '',
+      programmingSettings: spec.autoProgramming
+        ? normalizeProgramming({ enabled: true, shuffle: true, noRepeatHours: 2 })
+        : null,
     });
     for (const [i, [title, videoId, offset]] of spec.shows.entries()) {
       await store.createShow({
         channelId: channel.id, title, youtubeVideoId: videoId,
         youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
-        scheduleTime: hhmm(offset), durationSec: 1800, sortOrder: i,
+        // Auto-programmed channels need no manual times.
+        scheduleTime: spec.autoProgramming ? null : hhmm(offset),
+        durationSec: 1800, sortOrder: i,
+        category: spec.category || '',
+        description: `${title} on ${spec.name}.`,
       });
     }
     if (spec.sampleMovie) {
@@ -2825,6 +3078,7 @@ async function seedDemo() {
         posterUrl: 'https://picsum.photos/seed/setupboxmovie/640/360',
         mediaType: 'movie', seasonNumber: null, episodeNumber: null,
         scheduleTime: hhmm(80), durationSec: 1800, sortOrder: spec.shows.length,
+        category: 'Movies', description: 'Sample custom-source movie.',
       });
     }
   }

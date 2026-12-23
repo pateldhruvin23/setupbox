@@ -3,6 +3,8 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSe
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
 import MobileTv from './MobileTv.jsx';
+import GuidePage from './Guide.jsx';
+import { VoiceAssistantPanel, VoiceAssistantFab } from './VoiceAssistant.jsx';
 import MiniPlayer from './MiniPlayer.jsx';
 import ShareMenu from './ShareMenu.jsx';
 import SharePage from './SharePage.jsx';
@@ -339,7 +341,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
     };
   }, [user, loadReminders]);
 
-  if (pathname === '/tv' || pathname === '/admin') return null; // player + white admin have own chrome
+  if (pathname === '/tv' || pathname === '/watch' || pathname === '/admin') return null; // player + white admin have own chrome
   const link = (to, label, icon) => (
     <Link key={to} to={to} className={pathname === to ? 'active' : ''}>
       {icon && <Icon d={icon} size={16} />}{label}
@@ -473,7 +475,7 @@ function HomeRows({ user }) {
   const openShow = (channelId, showId) => {
     haptic(14);
     try { localStorage.setItem('stb_phone_tv', JSON.stringify({ channelId, showId })); } catch { /* ignore */ }
-    navigate('/tv');
+    navigate('/watch');
   };
   const favs = prefs.favourites.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
   const recents = prefs.recentChannels.map((id) => channels.find((c) => c.id === id)).filter(Boolean);
@@ -886,129 +888,6 @@ async function createReminder(show, channel, minutes, setNotice, setError) {
     setNotice(`Reminder set: ${show.title} on ${channel.name}, ${minutes} minutes before.`);
     setError('');
   } catch (err) { setError(err.message); }
-}
-
-/* ------------------------------------------------------------------ */
-/* /guide — full EPG                                                   */
-/* ------------------------------------------------------------------ */
-function Guide({ user }) {
-  const [channels, setChannels] = useState([]);
-  const [error, setError] = useState(null);
-  const [notice, setNotice] = useState('');
-  const [minutes, setMinutes] = useState(15);
-  const [activeId, setActiveId] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all'); // all | mine | store | favourites
-  const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
-  const clock = useClock();
-  const tvId = localStorage.getItem('stb_remote_tv') || '';
-
-  const load = useCallback(() => {
-    api('/api/epg').then((d) => setChannels(d.channels || []))
-      .catch((e) => setError(asErr(e))).finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    if (!user) return;
-    load();
-    const t = setInterval(load, 30000);
-    let socket;
-    let onPlayback;
-    if (tvId) {
-      socket = getSocket();
-      socket.emit('tv:join', tvId);
-      onPlayback = (p) => { if (p?.tv?.id === tvId) { setActiveId(p.playback?.channelId || ''); load(); } };
-      socket.on('playback:change', onPlayback);
-      api(`/api/tvs/${tvId}/playback`).then((p) => setActiveId(p.playback?.channelId || '')).catch(() => {});
-    }
-    return () => { clearInterval(t); if (socket && onPlayback) socket.off('playback:change', onPlayback); };
-  }, [user, load, tvId]);
-
-  if (!user) {
-    return (
-      <main className="page narrow center page-in">
-        <div className="auth-wrap">
-        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
-        <div className="auth-card">
-          <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
-          <h1>TV guide</h1>
-          <p className="muted">Login to see what is on across your channels. Guests can open the guide from their guest remote.</p>
-          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
-        </div>
-        </div>
-      </main>
-    );
-  }
-  const select = (c) => {
-    trackEvent('channel_view', { channelId: c.id, showId: entryShow(c.schedule?.now)?.id });
-    setError(null); setNotice('');
-    if (!tvId) { setError(new Error('Pair a TV first — open the Remote and enter the code shown on the TV, then tap a channel here to switch it.')); return; }
-    getSocket().emit('remote:command', { tvId, command: { type: 'selectChannel', channelId: c.id } }, (ack) => {
-      if (ack && !ack.ok) setError(new Error(ack.error));
-      else setNotice(`Switched TV to ${chanLabel(c)}.`);
-    });
-  };
-  const q = query.trim().toLowerCase();
-  const visible = [...channels]
-    .sort((a, b) => (a.channelNumber ?? 9999) - (b.channelNumber ?? 9999) || a.name.localeCompare(b.name))
-    .filter((c) => filter === 'all'
-      || (filter === 'favourites' ? favourites.includes(c.id)
-        : filter === 'store' ? isViewOnly(c) : !isViewOnly(c)))
-    .filter((c) => !q || c.name.toLowerCase().includes(q)
-      || String(c.channelNumber ?? '').includes(q)
-      || (entryShow(c.schedule?.now)?.title || '').toLowerCase().includes(q));
-  // Time ruler: previous hour -> +3h, now-line positioned within it.
-  const rulerStart = new Date(clock); rulerStart.setMinutes(0, 0, 0);
-  const rulerHours = [0, 1, 2, 3].map((h) => new Date(rulerStart.getTime() + h * 3600000));
-  const nowPct = Math.min(100, Math.max(0, ((clock - rulerStart) / (3 * 3600000)) * 100));
-  return (
-    <main className="page page-in guide-page">
-      <div className="page-head section-head">
-        <div>
-          <p className="eyebrow"><Icon d={I.guide} size={14} /> TV guide</p>
-          <h1>What’s on</h1>
-        </div>
-        <div className="guide-head-tools">
-          <span className="live-clock"><Icon d={I.clock} size={17} /> {fmtClock(clock)}<small>{fmtDate(clock)}</small></span>
-          <ReminderMinutes minutes={minutes} setMinutes={setMinutes} />
-        </div>
-      </div>
-      <div className="guide-tools">
-        <label className="guide-search">
-          <Icon d={I.search} size={16} />
-          <input aria-label="Search guide" placeholder="Search channels or shows…" value={query}
-            onChange={(e) => setQuery(e.target.value)} />
-          {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><Icon d={I.x} size={14} /></button>}
-        </label>
-        <div className="seg" role="group" aria-label="Filter channels">
-          {[['all', 'All'], ['favourites', '♥ Favourites'], ['mine', 'My channels'], ['store', 'From Store']].map(([v, label]) => (
-            <button key={v} className={filter === v ? 'on' : ''} aria-pressed={filter === v}
-              onClick={() => setFilter(v)}>{label}</button>
-          ))}
-        </div>
-      </div>
-      {!tvId && <p className="notice banner">No TV paired on this device yet — <Link className="inline-link" to="/remote">pair one on the Remote page</Link>, then tapping a row switches the TV.</p>}
-      <GatedNotice error={error} />
-      {notice && <p className="notice banner" role="status">{notice}</p>}
-      {loading && channels.length === 0 ? <SkeletonRows count={5} /> : (
-        <div className="guide-board">
-          <div className="guide-ruler" aria-hidden="true">
-            <span className="guide-ruler-chan">Channel</span>
-            <span className="guide-ruler-track">
-              {rulerHours.map((h) => <i key={h.getTime()}>{fmtClock(h)}</i>)}
-              <b className="guide-nowline" style={{ left: `${nowPct}%` }}><em>{fmtClock(clock)}</em></b>
-            </span>
-          </div>
-          {visible.length === 0
-            ? <p className="muted guide-empty">No channels match{q ? ` “${query}”` : ' this filter'}.</p>
-            : <EpgRows channels={visible} activeChannelId={activeId} onSelect={select} minutes={minutes} showShare
-                favourites={favourites}
-                onToggleFavourite={(id) => { setFavourites(toggleFavourite(id).favourites); haptic(14); }}
-                onRemind={(sh, c) => createReminder(sh, c, minutes, setNotice, (m) => setError(m ? new Error(m) : null))} />}
-        </div>
-      )}
-    </main>
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -1911,12 +1790,8 @@ function Remote({ user, theme, onTheme }) {
   const [guests, setGuests] = useState([]);
   const [guestCreate, setGuestCreate] = useState({ pin: '', hours: 4, name: '' });
   const [createdGuest, setCreatedGuest] = useState(null);
-  const [heard, setHeard] = useState('');
-  const [voiceMsg, setVoiceMsg] = useState('');
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
-  const [typed, setTyped] = useState('');
-  const [listening, setListening] = useState(false);
   const [numpadOpen, setNumpadOpen] = useState(false); // collapsed: main controls fit one phone screen
   const pairHandled = useRef(false);
 
@@ -2051,66 +1926,16 @@ function Remote({ user, theme, onTheme }) {
     } else command({ type: 'previousChannel' });
   };
 
-  /* Voice + typed commands */
-  const runVoiceCommand = useCallback((raw) => {
-    const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '');
-    setHeard(raw.trim());
-    const done = (msg) => setVoiceMsg(msg);
-    const numMatch = text.match(/(?:channel|ch)\s*(\d{1,4})/) || text.match(/^(\d{1,4})$/);
-    const qualityMatch = text.match(/quality\s*(auto|360|480|720|1080)p?/) || text.match(/^(360|480|720|1080)p?$/);
-    if (/restart|watch from (the )?start|from the beginning|start (it )?again|replay/.test(text)) {
-      command({ type: 'restartShow' }); return done('Watching from the start');
-    }
-    if (/channel up|next channel/.test(text)) { command({ type: 'channelUp' }); return done('Channel up'); }
-    if (/channel down|previous channel|last channel/.test(text) && !/back/.test(text)) { command({ type: 'channelDown' }); return done('Channel down'); }
-    if (/volume up|louder/.test(text)) { command({ type: 'volumeUp' }); return done('Volume up'); }
-    if (/volume down|quieter|softer/.test(text)) { command({ type: 'volumeDown' }); return done('Volume down'); }
-    if (/unmute/.test(text)) { if (pb?.muted) command({ type: 'toggleMute' }); return done('Unmuted'); }
-    if (/mute/.test(text)) { if (!pb?.muted) command({ type: 'toggleMute' }); return done('Muted'); }
-    if (/pause|stop/.test(text)) { if (pb?.playing) command({ type: 'togglePlay' }); return done('Paused'); }
-    if (/^(play|resume|start)/.test(text)) { if (!pb?.playing) command({ type: 'togglePlay' }); return done('Playing'); }
-    if (/guide/.test(text)) { if (!guideOn) toggleGuide(); return done('Guide open'); }
-    if (/next show/.test(text)) { command({ type: 'nextShow' }); return done('Next show'); }
-    if (/previous show|last show/.test(text)) { command({ type: 'previousShow' }); return done('Previous show'); }
-    if (/^(back|previous|go back)$/.test(text)) { command({ type: 'previousChannel' }); return done('Previous channel'); }
-    if (qualityMatch) {
-      const q = qualityMatch[1] === 'auto' ? 'auto' : qualityMatch[1];
-      command({ type: 'setQuality', quality: q });
-      return done(`Quality ${q === 'auto' ? 'Auto' : `${q}p`} requested — the TV will confirm what it is playing`);
-    }
-    if (numMatch) {
-      command({ type: 'selectChannelNumber', channelNumber: Number(numMatch[1]) });
-      return done(`Channel ${numMatch[1]}`);
-    }
-    const nameMatch = text.match(/(?:change to|switch to|go to|play|watch|channel)\s+(.+)/);
-    const wanted = (nameMatch ? nameMatch[1] : text).trim();
-    const found = channels.find((c) => c.name.toLowerCase() === wanted)
-      || channels.find((c) => c.name.toLowerCase().includes(wanted))
-      || channels.find((c) => wanted.includes(c.name.toLowerCase()));
-    if (found) {
-      command({ type: 'selectChannel', channelId: found.id });
-      return done(`Changed to ${chanLabel(found)}`);
-    }
-    return done(`Sorry, I didn't understand “${raw.trim()}”. Try “channel up”, “watch from start”, “quality 720”, “channel 102” or “change to <channel name>”.`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channels, command, pb?.muted, pb?.playing, guideOn, tvId]);
-
-  const startListening = () => {
-    const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Rec) {
-      setVoiceMsg('Voice input is not supported in this browser (Safari support is limited) — type a command below instead.');
-      return;
-    }
-    const rec = new Rec();
-    rec.lang = 'en-GB';
-    rec.interimResults = false;
-    rec.maxAlternatives = 1;
-    setListening(true);
-    setVoiceMsg('Listening…');
-    rec.onresult = (e) => { setListening(false); runVoiceCommand(e.results[0][0].transcript); };
-    rec.onerror = (e) => { setListening(false); setVoiceMsg(`Voice error: ${e.error}. You can type a command below.`); };
-    rec.onend = () => setListening(false);
-    try { rec.start(); } catch { setListening(false); }
+  /* Voice assistant (v7): natural EN + Hinglish, controls this TV. */
+  useEffect(() => { if (user) loadEpg(); }, [user, loadEpg]);
+  const voiceDeps = {
+    channels: epg.length ? epg : channels,
+    command,
+    hasTv: !!tvId,
+    navigate,
+    user,
+    setSleep: setSleepMinutes,
+    toggleGuide: () => { if (!guideOn) toggleGuide(); },
   };
 
   /* Owner tools: lock + guest access */
@@ -2296,22 +2121,7 @@ function Remote({ user, theme, onTheme }) {
               ))}
             </span>
           </div>
-          <div className="voice-ctl">
-            <button className={`rbtn voice-btn ${listening ? 'listening' : ''}`} onClick={startListening}
-              aria-label="Voice command">
-              <Icon d={I.mic} size={20} /><small>{listening ? 'LISTENING' : 'VOICE'}</small>
-            </button>
-            <form className="voice-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { runVoiceCommand(typed); setTyped(''); } }}>
-              <input aria-label="Type a command" placeholder='Try watch from start or quality 720'
-                value={typed} onChange={(e) => setTyped(e.target.value)} />
-              <button className="btn btn-glass btn-sm">Go</button>
-            </form>
-          </div>
-          {(heard || voiceMsg) && (
-            <p className="voice-msg" role="status">
-              {heard && <span>Heard: “{heard}” — </span>}{voiceMsg}
-            </p>
-          )}
+          <VoiceAssistantPanel deps={voiceDeps} compact />
           <p className="quality-status" role="status">
             {nowShow && !['youtube', 'hls'].includes(showSourceType(nowShow))
               ? 'Quality: source quality (N/A for this type of video)'
@@ -2519,7 +2329,7 @@ function Remote({ user, theme, onTheme }) {
 /* ------------------------------------------------------------------ */
 /* Studio (admin): channels, shows, scheduling, sharing, import        */
 /* ------------------------------------------------------------------ */
-const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false });
+const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false, category: 'General' });
 function channelPayload(f) {
   return {
     name: f.name,
@@ -2527,6 +2337,7 @@ function channelPayload(f) {
     channelNumber: f.channelNumber === '' || f.channelNumber == null ? null : Number(f.channelNumber),
     logoUrl: f.logoUrl || null,
     isPublic: !!f.isPublic,
+    category: f.category || 'General',
   };
 }
 
@@ -2814,6 +2625,8 @@ function ChannelFields({ form, setForm, setError, idPrefix }) {
         <input type="number" min="1" max="9999" placeholder="e.g. 102 — type it on the remote to jump here"
           value={form.channelNumber ?? ''} onChange={(e) => setForm({ ...form, channelNumber: e.target.value })} />
       </label>
+      <CategorySelect value={form.category}
+        onChange={(v) => setForm({ ...form, category: v })} label="Channel category" />
       <LogoField form={form} setForm={setForm} setError={setError} />
       <label className="toggle-row">
         <input type="checkbox" checked={!!form.isPublic}
@@ -3751,6 +3564,171 @@ function CustomSourceForm({ channels, selected, onAdded }) {
   );
 }
 
+/* v7: 24/7 auto programming settings for a channel (Studio). */
+const CHANNEL_CATEGORIES = ['General', 'News', 'Movies', 'Music', 'Kids', 'Sports',
+  'Comedy', 'Drama', 'Documentary', 'Devotional', 'Education', 'Food', 'Travel',
+  'Tech', 'Gaming', 'Lifestyle'];
+function CategorySelect({ value, onChange, label = 'Category' }) {
+  return (
+    <label>{label}
+      <select value={value || 'General'} onChange={(e) => onChange(e.target.value)}>
+        {CHANNEL_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+    </label>
+  );
+}
+function ChannelProgramming({ channel, shows, onChanged }) {
+  const [settings, setSettings] = useState(null);
+  const [preview, setPreview] = useState([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [pinShowId, setPinShowId] = useState('');
+  const [pinTime, setPinTime] = useState('20:00');
+
+  const load = useCallback(() => {
+    api(`/api/channels/${channel.id}/programming`)
+      .then((d) => {
+        setSettings(d.settings);
+        setPreview(d.preview?.programmes || []);
+      })
+      .catch((e) => setError(e.message));
+  }, [channel.id]);
+  useEffect(load, [load]);
+  useEffect(() => { if (shows?.length && !pinShowId) setPinShowId(shows[0].id); }, [shows, pinShowId]);
+
+  if (!settings) {
+    return (
+      <section className="form inset programming-box">
+        <h3>24/7 auto programming</h3>
+        <p className="muted small">{error || 'Loading programming settings…'}</p>
+      </section>
+    );
+  }
+  const set = (patch) => setSettings((s) => ({ ...s, ...patch }));
+  const refreshPreview = async (next) => {
+    try {
+      const d = await api(`/api/channels/${channel.id}/programming/preview`, {
+        method: 'POST', body: { settings: next },
+      });
+      setPreview(d.preview?.programmes || []);
+      setError('');
+    } catch (err) { setError(err.message); }
+  };
+  const save = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const d = await api(`/api/channels/${channel.id}/programming`, {
+        method: 'PATCH', body: { settings },
+      });
+      setSettings(d.settings);
+      setPreview(d.preview?.programmes || []);
+      setNotice(settings.enabled
+        ? '24/7 auto programming is ON — the guide and TV now follow the generated schedule.'
+        : '24/7 auto programming is off — manual schedule/rotation applies.');
+      onChanged?.();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  const toggle = (key, label, hint) => (
+    <label className="toggle-row" key={key}>
+      <input type="checkbox" checked={!!settings[key]}
+        onChange={(e) => { const next = { ...settings, [key]: e.target.checked }; setSettings(next); refreshPreview(next); }} />
+      <span>{label}<small>{hint}</small></span>
+    </label>
+  );
+  const showTitle = (id) => shows?.find((s) => s.id === id)?.title || 'Show';
+  return (
+    <section className="form inset programming-box">
+      <h3>24/7 auto programming</h3>
+      <p className="muted small">
+        Fill the whole day automatically from this channel's shows — like a real TV
+        network. New auto-synced uploads join the rotation. Scheduled and pinned
+        shows always win their slot. No AI key needed.
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      {toggle('enabled', 'Enable 24/7 auto programming', 'Guide, TV and catch-up follow the generated day.')}
+      {settings.enabled && (
+        <>
+          {toggle('shuffle', 'Smart shuffle', 'Off = play in list order, still respecting the rules below.')}
+          {toggle('dayparts', 'Daypart rules', 'Kids/education in the morning, movies/drama in the evening, etc. (uses show categories).')}
+          {toggle('premierePriority', 'Premiere priority', 'New uploads get prime-time slots first.')}
+          <div className="form-grid">
+            <label>No-repeat window (hours)
+              <input type="number" min="0" max="24" value={settings.noRepeatHours}
+                onChange={(e) => set({ noRepeatHours: Number(e.target.value) })} />
+            </label>
+            <label>Regenerate schedule
+              <select value={settings.regenerate}
+                onChange={(e) => { const next = { ...settings, regenerate: e.target.value }; setSettings(next); refreshPreview(next); }}>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+              </select>
+            </label>
+          </div>
+          <div className="pin-box">
+            <h4>Pinned shows <small>(manual override — always at this time)</small></h4>
+            {(settings.pins || []).map((pin, i) => (
+              <div key={`${pin.showId}-${pin.time}-${i}`} className="pin-row">
+                <span className="guide-name">{showTitle(pin.showId)}<small>Daily at {pin.time}</small></span>
+                <button type="button" className="btn btn-danger-ghost btn-sm" onClick={() => {
+                  const next = { ...settings, pins: settings.pins.filter((_, j) => j !== i) };
+                  setSettings(next); refreshPreview(next);
+                }}>Remove pin</button>
+              </div>
+            ))}
+            {shows?.length > 0 && (
+              <div className="form-grid pin-add">
+                <label>Pin show
+                  <select value={pinShowId} onChange={(e) => setPinShowId(e.target.value)}>
+                    {shows.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
+                  </select>
+                </label>
+                <label>At time
+                  <input type="time" value={pinTime} onChange={(e) => setPinTime(e.target.value)} />
+                </label>
+                <button type="button" className="btn btn-glass btn-sm" onClick={() => {
+                  if (!pinShowId || !pinTime) return;
+                  const next = {
+                    ...settings,
+                    pins: [...(settings.pins || []), { showId: pinShowId, time: pinTime, days: null }],
+                  };
+                  setSettings(next); refreshPreview(next);
+                }}>Add pin</button>
+              </div>
+            )}
+          </div>
+          <div className="programming-preview" aria-label="Today's generated schedule preview">
+            <h4>Today's generated schedule <small>{preview.length} programmes</small></h4>
+            <div className="programming-preview-list">
+              {preview.slice(0, 14).map((p) => (
+                <p key={p.id} className={p.status === 'live' ? 'live' : ''}>
+                  <span className="epg-time">{fmtTime(p.startsAt)}–{fmtTime(p.endsAt)}</span>
+                  <span>{p.show.title}</span>
+                  {p.status === 'live' && <span className="prog-badge live">LIVE</span>}
+                  {p.isNew && <span className="prog-badge new">NEW</span>}
+                  {p.source !== 'auto' && <span className="prog-badge pinned">{p.source.toUpperCase()}</span>}
+                </p>
+              ))}
+              {preview.length > 14 && <p className="muted small">…and {preview.length - 14} more in the guide.</p>}
+              {!preview.length && <p className="muted small">Add shows first — the schedule builds itself from them.</p>}
+            </div>
+          </div>
+        </>
+      )}
+      <div className="row">
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={save}>
+          {busy ? 'Saving…' : 'Save programming'}
+        </button>
+        <button type="button" className="btn btn-glass" onClick={() => {
+          const next = { ...settings, seedOffset: (settings.seedOffset || 0) + 1 };
+          setSettings(next); refreshPreview(next);
+        }}>Shuffle again</button>
+      </div>
+    </section>
+  );
+}
+
 function Studio({ user }) {
   const [channels, setChannels] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -3758,7 +3736,7 @@ function Studio({ user }) {
   const [newSync, setNewSync] = useState(emptyAutoSync());
   const [offerCreateWithoutSync, setOfferCreateWithoutSync] = useState(false);
   const [editForm, setEditForm] = useState(emptyChannelForm());
-  const [showForm, setShowForm] = useState({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '' });
+  const [showForm, setShowForm] = useState({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '', category: 'General', description: '' });
   const [editingShow, setEditingShow] = useState(null);
   const [editShowForm, setEditShowForm] = useState({ title: '', scheduleTime: '', durationMin: '' });
   const [joinCode, setJoinCode] = useState('');
@@ -3786,6 +3764,7 @@ function Studio({ user }) {
         channelNumber: d.channel.channelNumber ?? '',
         logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
         isPublic: !!d.channel.isPublic,
+        category: d.channel.category || 'General',
       });
     }
     return d;
@@ -3856,6 +3835,8 @@ function Studio({ user }) {
     ...(f.youtubeUrl !== undefined ? { youtubeUrl: f.youtubeUrl } : {}),
     scheduleTime: f.scheduleTime || null,
     durationSec: f.durationMin === '' || f.durationMin == null ? null : Math.round(Number(f.durationMin) * 60),
+    category: f.category || 'General',
+    description: f.description || '',
   });
 
   return (
@@ -4052,6 +4033,7 @@ function Studio({ user }) {
                     channelNumber: d.channel.channelNumber ?? '',
                     logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
                     isPublic: !!d.channel.isPublic,
+                    category: d.channel.category || 'General',
                   });
                 } else {
                   await loadChannels(); await loadChannel(selected.channel.id);
@@ -4066,6 +4048,10 @@ function Studio({ user }) {
               </form>
             )}
 
+            {canEdit && (
+              <ChannelProgramming channel={selected.channel} shows={selected.shows}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
             {canEdit && (
               <ChannelAutoSync channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
@@ -4097,6 +4083,7 @@ function Studio({ user }) {
                     <span className="guide-name">{s.title}
                       {mediaBadge(s) && <span className="se-badge">{mediaBadge(s)}</span>}
                       {(s.autoFollowId || s.auto_follow_id) && <span className="se-badge auto-badge">Auto-sync</span>}
+                      {s.category && s.category !== 'General' && <span className="se-badge">{s.category}</span>}
                       <small>
                         {s.scheduleTime ? `Daily at ${s.scheduleTime}` : 'No set time'}
                         {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}
@@ -4115,6 +4102,8 @@ function Studio({ user }) {
                           title: s.title,
                           scheduleTime: s.scheduleTime || '',
                           durationMin: s.durationSec ? Math.round(s.durationSec / 60) : '',
+                          category: s.category || 'General',
+                          description: s.description || '',
                         });
                       }}>{editingShow === s.id ? 'Close' : 'Edit'}</button>
                       <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
@@ -4138,6 +4127,12 @@ function Studio({ user }) {
                         <label>Duration (minutes)<input type="number" min="1" placeholder="e.g. 30" value={editShowForm.durationMin}
                           onChange={(e) => setEditShowForm({ ...editShowForm, durationMin: e.target.value })} /></label>
                       </div>
+                      <div className="form-grid">
+                        <CategorySelect value={editShowForm.category}
+                          onChange={(v) => setEditShowForm({ ...editShowForm, category: v })} label="Show category" />
+                        <label>Description<input placeholder="Shown in the guide" value={editShowForm.description || ''}
+                          onChange={(e) => setEditShowForm({ ...editShowForm, description: e.target.value })} /></label>
+                      </div>
                       <button className="btn btn-primary btn-sm">Save show</button>
                     </form>
                   )}
@@ -4148,7 +4143,7 @@ function Studio({ user }) {
             {canEdit && <>
               <form className="form inset" onSubmit={act(async () => {
                 await api(`/api/channels/${selected.channel.id}/shows`, { method: 'POST', body: showPayload(showForm) });
-                setShowForm({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '' });
+                setShowForm({ title: '', youtubeUrl: '', scheduleTime: '', durationMin: '', category: 'General', description: '' });
                 await loadChannel(selected.channel.id);
                 setNotice('Show added to the channel.');
               })}>
@@ -4160,6 +4155,12 @@ function Studio({ user }) {
                     onChange={(e) => setShowForm({ ...showForm, scheduleTime: e.target.value })} /></label>
                   <label>Duration minutes (optional)<input type="number" min="1" placeholder="e.g. 30" value={showForm.durationMin}
                     onChange={(e) => setShowForm({ ...showForm, durationMin: e.target.value })} /></label>
+                </div>
+                <div className="form-grid">
+                  <CategorySelect value={showForm.category}
+                    onChange={(v) => setShowForm({ ...showForm, category: v })} label="Show category" />
+                  <label>Description<input placeholder="Shown in the guide" value={showForm.description}
+                    onChange={(e) => setShowForm({ ...showForm, description: e.target.value })} /></label>
                 </div>
                 <button className="btn btn-primary full">Add show</button>
               </form>
@@ -4610,7 +4611,7 @@ function UnverifiedBanner({ user }) {
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem('stb_verify_dismissed') === '1');
   const [notice, setNotice] = useState('');
   const verified = user?.email_verified ?? user?.emailVerified;
-  if (!user || verified || dismissed || pathname === '/tv' || pathname === '/profile' || pathname === '/admin') return null;
+  if (!user || verified || dismissed || pathname === '/tv' || pathname === '/watch' || pathname === '/profile' || pathname === '/admin') return null;
   const resend = async () => {
     try {
       const d = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
@@ -4641,7 +4642,7 @@ function InstallBanner({ isPhone, installPrompt, onInstall }) {
   const [iosSheet, setIosSheet] = useState(false);
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const recentlyDismissed = dismissedAt && Date.now() - dismissedAt < 14 * 24 * 3600000;
-  if (!isPhone || isStandalone() || recentlyDismissed || pathname === '/tv' || pathname === '/admin') return null;
+  if (!isPhone || isStandalone() || recentlyDismissed || pathname === '/tv' || pathname === '/watch' || pathname === '/admin') return null;
   if (!installPrompt && !isIos) return null; // nothing actionable to offer
   const dismiss = () => {
     localStorage.setItem('stb_install_dismissed', String(Date.now()));
@@ -4690,7 +4691,7 @@ function ScrollToTop() {
 /* App-style bottom navigation on phones (hidden in the TV player). */
 function MobileBottomNav({ isPhone, user }) {
   const { pathname } = useLocation();
-  if (!isPhone || pathname === '/tv' || pathname === '/admin') return null;
+  if (!isPhone || pathname === '/tv' || pathname === '/watch' || pathname === '/admin') return null;
   const items = [
     ['/', 'Home', I.home],
     ['/guide', 'Guide', I.guide],
@@ -4763,8 +4764,9 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/tv" element={<Tv isPhone={isPhone} user={user} />} />
+        <Route path="/watch" element={<MobileTv user={user} />} />
         <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
-        <Route path="/guide" element={<Guide user={user} />} />
+        <Route path="/guide" element={<GuidePage user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
         <Route path="/studio" element={<Studio user={user} />} />
         <Route path="/admin" element={<AdminPanel user={user} />} />
@@ -4773,6 +4775,7 @@ export default function App() {
       </Routes>
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
       <MiniPlayer user={user} />
+      <VoiceAssistantFab user={user} />
       <MobileBottomNav isPhone={isPhone} user={user} />
     </>
   );

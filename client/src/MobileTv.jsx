@@ -172,6 +172,8 @@ export default function MobileTv({ user }) {
       for (const entry of loadPrefs().continueWatching) {
         if (entry.pos > 20) resumeRef.current[entry.showId] = entry.pos;
       }
+      // Catch-up always starts from the beginning of the programme.
+      if (saved.catchUp && saved.showId) delete resumeRef.current[saved.showId];
       const first = list.find((c) => c.id === saved.channelId) || list[0];
       if (first) {
         setChannelId(first.id);

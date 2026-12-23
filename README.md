@@ -16,7 +16,8 @@ and feels like the real thing.
 | TV player | `/tv` | Locked full-screen player. On the TV you can **only** change volume, change channel, or tap ⌂ Home. No play/pause, no seeking, no video-site buttons. |
 | Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, multi-digit number pad (type 102 for channel 102). Everything is controlled from here. |
 | Studio | `/studio` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
-| EPG guide | `/guide` | TV-guide grid: what's on now/next on every channel, with progress bars and reminder bells. |
+| EPG guide | `/guide` | Advanced guide: EPG grid (desktop/TV) + organised cards (mobile), past 7 days catch-up, today live, tomorrow planned. |
+| Personal watch | `/watch` | Catch-up / personal playback in SetupBox's own player — never disturbs the paired TV. |
 | Channel store | `/store` | Browse public channels and add them view-only to your account. |
 
 Multiple phones logged into the same account — or different people you give
@@ -25,6 +26,84 @@ channel appear live on everyone else's screen.
 
 **TV keys:** ↑/↓ channel · ←/→ volume · Backspace / B previous channel · Esc exits fullscreen · **F / Enter fullscreen**.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
+
+
+## v7 — advanced guide, 7-day catch-up, 24/7 auto programming, voice assistant
+
+**No manual SQL and no new environment variables.** The server auto-migrates
+the new columns on boot (`channels.category`, `channels.programming_settings`,
+`shows.category`, `shows.description`). No AI/OpenAI key is needed — the
+scheduler is a deterministic rule-based engine on your own server.
+
+### Advanced organised guide (`/guide`)
+- **Desktop/TV:** professional EPG grid — sticky channel column (number,
+  logo, name), 30-minute time ruler, red now-line, programme blocks sized by
+  duration with title/time and LIVE / CATCH-UP / NEW / PINNED / category
+  badges, live progress bar, category colour accents, comfortable/compact
+  density, jump-to-now, arrow-key navigation + Enter, and a programme detail
+  panel (poster, description, Watch live / Watch from start / Catch up /
+  Send to TV / Remind me).
+- **Mobile:** organised channel cards with now/next/later, day chips,
+  filters/search, catch-up badges, tap a programme for the detail sheet.
+  No horizontal overflow; bottom-nav safe.
+- **Day selector:** past 7 days (catch-up) + Today + Tomorrow.
+  Filters: All / Favourites / My channels / From Store, category chips
+  (General, News, Movies, Music, Kids, Sports, Comedy, Drama, Documentary,
+  Devotional, Education, Food, Travel, Tech, Gaming, Lifestyle) and search.
+  Organised strips above the grid: **On now**, **Starting soon**,
+  **Catch-up highlights**.
+- Guide data reflects 24/7 auto programming, daily scheduled shows and
+  catch-up availability from the server clock, so TV, phone and desktop agree.
+
+### Catch-up TV (7 days)
+- Any programme that aired in the last 7 days — scheduled or
+  24/7-programmed — can be watched **from the start** from the guide
+  (past day chips or Catch-up highlights). Badges show CATCH-UP and the
+  detail panel shows "available until <date>"; expired programmes (>7 days)
+  are not offered and the server rejects them.
+- Playback is **personal** (`/watch` on phone/desktop, custom SetupBox UI,
+  never the phone's native viewer) so it never disturbs anyone watching
+  live, or **Send to TV** to play it on your paired TV. Catch-up feeds
+  Continue Watching on Home.
+- Server endpoints: `GET /api/epg?dayOffset=-7..1` (alias `/api/guide`),
+  `POST /api/catchup/play`.
+
+### 24/7 auto programming (AI programme guide)
+- Studio → pick a channel → **24/7 auto programming** → enable. The whole
+  day is filled automatically from the channel's shows using their
+  durations — like a real TV network. Tuning in joins mid-programme at the
+  correct offset (server clock is authoritative).
+- Rules: **smart shuffle** with a **no-repeat window** (hours), never the
+  same show back-to-back (when the channel has more than one show),
+  **daypart rules** (Kids/Education mornings, News morning/evening,
+  Movies/Drama evenings, Devotional morning/evening… — set each show's
+  **Category** in Studio), **premiere priority** (new uploads, including
+  auto-synced ones, get prime-time slots first), **regenerate daily or
+  weekly**, and **Shuffle again** for a fresh line-up.
+- **Manual override:** pin a show at a fixed time every day; daily
+  scheduled shows also keep their slots. Auto programming fills the gaps
+  around them. A live preview of today's generated schedule is shown in
+  Studio before you save.
+- Deterministic seeded schedule: every viewer/TV/phone sees the same
+  line-up. Missing durations use labelled estimates (30 min shows,
+  90 min movies) — set real durations in Studio for exact timings.
+- Endpoints: `GET/PATCH /api/channels/:id/programming`,
+  `POST /api/channels/:id/programming/preview`. Editors only.
+
+### Voice assistant upgrade
+- Floating mic button on mobile + desktop, and a full panel on the Remote.
+  Speech recognition where the browser supports it (Chrome/Edge/Android;
+  iOS Safari support is limited) with a **typed fallback** everywhere, and
+  optional **spoken replies** toggle.
+- Try: "play Music", "play channel 102", "what's on now / at 8 / tonight",
+  "next channel", "previous channel", "volume up/down", "mute", "pause",
+  "restart", "catch up <show>", "remind me for <show>", "search <...>",
+  "open guide", "sleep timer 30 minutes" — plus Hinglish: "channel badlo",
+  "awaaz kam karo", "awaaz badhao", "shuru se chalao", "guide kholo",
+  "music chalao", "abhi kya chal raha hai".
+- Fuzzy matching finds channels/shows even with imperfect names.
+  Voice from the phone controls the paired TV; the TV itself stays locked.
+  Without a paired TV, playback starts on your device instead.
 
 
 ## v6.2 — direct YouTube @handle auto-sync

@@ -156,10 +156,13 @@ function memoryStore() {
       const row = {
         id: id(), shareCode: code(8), createdAt: new Date(), description: '',
         channelNumber: c.channelNumber ?? nextChannelNumber(owned),
-        logoUrl: c.logoUrl || '', isPublic: !!c.isPublic, ...c,
+        logoUrl: c.logoUrl || '', isPublic: !!c.isPublic,
+        category: '', programmingSettings: null, ...c,
       };
       if (row.channelNumber == null) row.channelNumber = nextChannelNumber(owned);
       row.logoUrl = row.logoUrl || ''; row.isPublic = !!row.isPublic;
+      row.category = row.category || '';
+      row.programmingSettings = parseJson(row.programmingSettings);
       row.featured = !!row.featured; row.hiddenFromStore = !!row.hiddenFromStore;
       channels.set(row.id, row);
       members.set(mkey(row.id, row.ownerId), { channelId: row.id, userId: row.ownerId, role: 'owner', source: 'owner' });
@@ -223,7 +226,8 @@ function memoryStore() {
         id: id(), createdAt: new Date(), sortOrder: 0, startTime: null, scheduleTime: null,
         durationSec: null, youtubeVideoId: '', youtubeUrl: '',
         sourceType: 'youtube', sourceUrl: '', posterUrl: '', mediaType: 'show',
-        seasonNumber: null, episodeNumber: null, autoFollowId: null, autoAddedAt: null, ...s,
+        seasonNumber: null, episodeNumber: null, autoFollowId: null, autoAddedAt: null,
+        category: '', description: '', ...s,
       };
       row.youtubeVideoId = row.youtubeVideoId || '';
       row.youtubeUrl = row.youtubeUrl || '';
@@ -235,6 +239,8 @@ function memoryStore() {
       row.episodeNumber = row.episodeNumber ?? null;
       row.autoFollowId = row.autoFollowId || null;
       row.autoAddedAt = row.autoAddedAt || null;
+      row.category = row.category || '';
+      row.description = row.description || '';
       shows.set(row.id, row); return row;
     },
     async getShow(sid) { return shows.get(sid) || null; },
@@ -642,7 +648,12 @@ CREATE TABLE IF NOT EXISTS employee_invites (
   invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);`;
+);
+-- v7: categories + 24/7 auto programming settings (JSON per channel).
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS programming_settings TEXT;
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -669,6 +680,7 @@ function pgStore(connectionString) {
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
     channelNumber: r.channel_number ?? null, logoUrl: r.logo_url || '', isPublic: !!r.is_public,
+    category: r.category || '', programmingSettings: parseJson(r.programming_settings),
     featured: !!r.featured, hiddenFromStore: !!r.hidden_from_store,
     createdAt: r.created_at,
     ...(r.my_role ? { myRole: r.my_role } : {}),
@@ -685,6 +697,7 @@ function pgStore(connectionString) {
     posterUrl: r.poster_url || '', mediaType: r.media_type || 'show',
     seasonNumber: r.season_number ?? null, episodeNumber: r.episode_number ?? null,
     autoFollowId: r.auto_follow_id || null, autoAddedAt: r.auto_added_at || null,
+    category: r.category || '', description: r.description || '',
     startTime: r.start_time, scheduleTime: r.schedule_time || null,
     durationSec: r.duration_sec, sortOrder: r.sort_order, createdAt: r.created_at,
   });
@@ -808,9 +821,10 @@ function pgStore(connectionString) {
         number = nextChannelNumber(owned);
       }
       const row = channel(await one(
-        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public,featured,hidden_from_store) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public,featured,hidden_from_store,category,programming_settings) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *',
         [id(), c.ownerId, c.name, c.description || '', code(8), number, c.logoUrl || '', !!c.isPublic,
-          !!c.featured, !!c.hiddenFromStore]));
+          !!c.featured, !!c.hiddenFromStore, c.category || '',
+          c.programmingSettings ? JSON.stringify(c.programmingSettings) : null]));
       await q("INSERT INTO channel_members(channel_id,user_id,role,source) VALUES($1,$2,'owner','owner')", [row.id, c.ownerId]);
       return row;
     },
@@ -838,10 +852,11 @@ function pgStore(connectionString) {
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
       return channel(await one(
         `UPDATE channels SET name=$2, description=$3, share_code=$4, channel_number=$5, logo_url=$6, is_public=$7,
-           featured=$8, hidden_from_store=$9
+           featured=$8, hidden_from_store=$9, category=$10, programming_settings=$11
          WHERE id=$1 RETURNING *`,
         [cid, n.name, n.description || '', n.shareCode, n.channelNumber ?? null, n.logoUrl || '', !!n.isPublic,
-          !!n.featured, !!n.hiddenFromStore]));
+          !!n.featured, !!n.hiddenFromStore, n.category || '',
+          n.programmingSettings ? JSON.stringify(n.programmingSettings) : null]));
     },
     async deleteChannel(cid) { await q('DELETE FROM channels WHERE id=$1', [cid]); },
     async addMember(channelId, userId, role, source = 'share') {
@@ -872,13 +887,13 @@ function pgStore(connectionString) {
     async createShow(s) {
       return show(await one(`INSERT INTO shows(id,channel_id,title,youtube_video_id,youtube_url,
           source_type,source_url,poster_url,media_type,season_number,episode_number,
-          start_time,schedule_time,duration_sec,sort_order,auto_follow_id,auto_added_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+          start_time,schedule_time,duration_sec,sort_order,auto_follow_id,auto_added_at,category,description)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
         [id(), s.channelId, s.title, s.youtubeVideoId || '', s.youtubeUrl || '',
           s.sourceType || 'youtube', s.sourceUrl || '', s.posterUrl || '',
           s.mediaType || 'show', s.seasonNumber ?? null, s.episodeNumber ?? null,
           s.startTime || null, s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0,
-          s.autoFollowId || null, s.autoAddedAt || null]));
+          s.autoFollowId || null, s.autoAddedAt || null, s.category || '', s.description || '']));
     },
     async getShow(sid) { return show(await one('SELECT * FROM shows WHERE id=$1', [sid])); },
     async listShows(channelId) { return (await q('SELECT * FROM shows WHERE channel_id=$1 ORDER BY sort_order, created_at', [channelId])).map(show); },
@@ -889,13 +904,13 @@ function pgStore(connectionString) {
       return show(await one(`UPDATE shows SET title=$2,youtube_video_id=$3,youtube_url=$4,
           source_type=$5,source_url=$6,poster_url=$7,media_type=$8,season_number=$9,episode_number=$10,
           start_time=$11,schedule_time=$12,duration_sec=$13,sort_order=$14,
-          auto_follow_id=$15,auto_added_at=$16
+          auto_follow_id=$15,auto_added_at=$16,category=$17,description=$18
         WHERE id=$1 RETURNING *`,
         [sid, n.title, n.youtubeVideoId || '', n.youtubeUrl || '',
           n.sourceType || 'youtube', n.sourceUrl || '', n.posterUrl || '',
           n.mediaType || 'show', n.seasonNumber ?? null, n.episodeNumber ?? null,
           n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0,
-          n.autoFollowId || null, n.autoAddedAt || null]));
+          n.autoFollowId || null, n.autoAddedAt || null, n.category || '', n.description || '']));
     },
     async deleteShow(sid) { await q('DELETE FROM shows WHERE id=$1', [sid]); },
     async reorderShows(channelId, orderedIds) {

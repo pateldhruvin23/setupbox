@@ -19,6 +19,32 @@
 
 const DEFAULT_DURATION_SEC = 1800;
 
+// v7: when a channel is passed and 24/7 auto programming is enabled,
+// the guide engine (guide.js) is authoritative. Required lazily to
+// keep the legacy pure functions dependency-free for old tests.
+function autoSummary(channel, shows, now) {
+  if (!channel) return null;
+  try {
+    const { settingsOf } = require('./programming');
+    if (!settingsOf(channel).enabled) return null;
+    const { scheduleSummary } = require('./guide');
+    return scheduleSummary(channel, shows, now);
+  } catch { return null; }
+}
+function autoOccurrences(channel, shows, now) {
+  if (!channel) return null;
+  try {
+    const { settingsOf } = require('./programming');
+    if (!settingsOf(channel).enabled) return null;
+    const { guideProgrammes } = require('./guide');
+    const from = new Date(now.getTime() - 24 * 3600 * 1000);
+    const to = new Date(now.getTime() + 48 * 3600 * 1000);
+    return guideProgrammes(channel, shows, from, to, now).map((p) => ({
+      show: p.show, start: new Date(p.startsAt), end: new Date(p.endsAt),
+    }));
+  } catch { return null; }
+}
+
 function parseScheduleTime(value) {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value || '').trim());
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -96,8 +122,10 @@ function occurrences(shows, now) {
 
 const entry = (o) => (o ? { show: o.show, startsAt: o.start.toISOString(), endsAt: o.end.toISOString() } : null);
 
-function computeSchedule(shows, nowDate = new Date()) {
+function computeSchedule(shows, nowDate = new Date(), channel = null) {
   const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  const auto = autoSummary(channel, shows, now);
+  if (auto) return auto;
   const { mode, occ } = occurrences(shows, now);
   if (!occ.length) return { mode, now: null, next: null, upcoming: [] };
 
@@ -127,11 +155,11 @@ function computeSchedule(shows, nowDate = new Date()) {
  * When does this show (next) start? If it is on right now, its current
  * start; otherwise its next future start. ISO string or null.
  */
-function nextStartForShow(shows, showId, nowDate = new Date()) {
+function nextStartForShow(shows, showId, nowDate = new Date(), channel = null) {
   const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
-  const schedule = computeSchedule(shows, now);
+  const schedule = computeSchedule(shows, now, channel);
   if (schedule.now?.show?.id === showId) return schedule.now.startsAt;
-  const { occ } = occurrences(shows, now);
+  const occ = autoOccurrences(channel, shows, now) || occurrences(shows, now).occ;
   const future = occ.find((o) => o.show.id === showId && o.start > now);
   return future ? future.start.toISOString() : null;
 }
@@ -144,9 +172,9 @@ function nextStartForShow(shows, showId, nowDate = new Date()) {
  *  - shouldReset: it was notified for an earlier day's occurrence, so the
  *    caller should clear notifiedAt (daily reset) and re-evaluate.
  */
-function reminderDue(reminder, shows, nowDate = new Date()) {
+function reminderDue(reminder, shows, nowDate = new Date(), channel = null) {
   const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
-  const { occ } = occurrences(shows, now);
+  const occ = autoOccurrences(channel, shows, now) || occurrences(shows, now).occ;
   const candidate = occ.find(
     (o) => o.show.id === reminder.showId && o.start.getTime() + 5 * 60 * 1000 > now.getTime(),
   );
@@ -163,4 +191,4 @@ function reminderDue(reminder, shows, nowDate = new Date()) {
   return { due, startsAt, shouldReset };
 }
 
-module.exports = { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime, DEFAULT_DURATION_SEC };
+module.exports = { computeSchedule, nextStartForShow, reminderDue, parseScheduleTime, DEFAULT_DURATION_SEC, occurrences };
