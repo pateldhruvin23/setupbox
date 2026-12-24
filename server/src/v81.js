@@ -175,6 +175,21 @@ const defaultGlobalSettings = () => ({
   home: {
     featuredRow: true, banners: true,
     continueWatching: true, recommendations: true,
+    offers: true, // v9 homepage ads/offers/announcements section
+  },
+  // v9 staff clock-in gate + face verification (super admin exempt).
+  staff: {
+    clockInRequired: true, // employees must clock in before admin access
+    faceClockRequired: true, // face scan required to clock in AND out
+    faceThreshold: 0.5, // max descriptor distance counted as a match
+  },
+  // v9 premium plan (Stripe checkout when keys are set on the server).
+  premium: {
+    enabled: true,
+    priceLabel: '£4.99/month',
+    planDays: 30, // days granted per successful payment / grant default
+    limitMultiplier: 5, // premium users get limits x this (0-limit stays unlimited)
+    premiumOnlyChannels: true, // premium users may mark channels premium-only
   },
   maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
 });
@@ -195,6 +210,8 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const defaults = { ...b.defaults, ...(src.defaults || {}) };
   const limits = { ...b.limits, ...(src.limits || {}) };
   const home = { ...b.home, ...(src.home || {}) };
+  const staff = { ...b.staff, ...(src.staff || {}) };
+  const premium = { ...b.premium, ...(src.premium || {}) };
   return {
     site: {
       name: cleanStr(site.name, 60) || 'SetupBox',
@@ -234,6 +251,19 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       banners: boolOr(home.banners, true),
       continueWatching: boolOr(home.continueWatching, true),
       recommendations: boolOr(home.recommendations, true),
+      offers: boolOr(home.offers, true),
+    },
+    staff: {
+      clockInRequired: boolOr(staff.clockInRequired, true),
+      faceClockRequired: boolOr(staff.faceClockRequired, true),
+      faceThreshold: clampNum(staff.faceThreshold, 0.3, 0.7, 0.5),
+    },
+    premium: {
+      enabled: boolOr(premium.enabled, true),
+      priceLabel: cleanStr(premium.priceLabel, 60) || '£4.99/month',
+      planDays: Math.round(clampNum(premium.planDays, 1, 366, 30)),
+      limitMultiplier: Math.round(clampNum(premium.limitMultiplier, 1, 100, 5)),
+      premiumOnlyChannels: boolOr(premium.premiumOnlyChannels, true),
     },
     maintenanceMessage: cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,

@@ -49,6 +49,28 @@ const PERMISSION_DEFS = [
   { key: 'flags.manage', group: 'System', label: 'Feature flags', hint: 'Turn features on/off, maintenance mode' },
   { key: 'settings.manage', group: 'System', label: 'Global settings', hint: 'User-side settings/features for everyone (site, defaults, limits, home)' },
   { key: 'health.view', group: 'System', label: 'System health', hint: 'Server, database, email, push, API status' },
+  // v9 — premium/billing, HR (profile/leave/rota/payroll/onboarding),
+  // knowledge base, meetings, files, homepage offers, face clock.
+  { key: 'billing.view', group: 'Money', label: 'View billing & premium', hint: 'Premium users, invoices, Stripe status' },
+  { key: 'billing.manage', group: 'Money', label: 'Manage premium', hint: 'Grant / revoke premium (approval-gated)' },
+  { key: 'promo.manage', group: 'Money', label: 'Promo codes', hint: 'Create codes, see campaign usage' },
+  { key: 'staffprofile.view', group: 'People', label: 'View employee profiles', hint: 'Departments, managers, ID cards (own always visible)' },
+  { key: 'staffprofile.manage', group: 'People', label: 'Manage employee profiles', hint: 'Edit any profile, department, manager, joining date' },
+  { key: 'leave.manage', group: 'People', label: 'Manage leave', hint: 'Approve/reject leave, holidays, balances (own leave always)' },
+  { key: 'rota.view', group: 'People', label: 'View full rota', hint: 'See everyone\'s shifts (own shifts always visible)' },
+  { key: 'rota.manage', group: 'People', label: 'Manage rota', hint: 'Assign shifts, approve swap requests' },
+  { key: 'payroll.view', group: 'Money', label: 'View payroll', hint: 'Monthly payslips for all staff (own always visible)' },
+  { key: 'payroll.manage', group: 'Money', label: 'Manage payroll', hint: 'Set hourly rates, export payroll' },
+  { key: 'onboarding.view', group: 'People', label: 'View onboarding', hint: 'See all onboarding progress (own always visible)' },
+  { key: 'onboarding.manage', group: 'People', label: 'Manage onboarding', hint: 'Templates, assign checklists, sign-off' },
+  { key: 'kb.view', group: 'Communication', label: 'Knowledge base', hint: 'Read staff SOPs and guides' },
+  { key: 'kb.edit', group: 'Communication', label: 'Edit knowledge base', hint: 'Create / edit SOP articles' },
+  { key: 'meetings.view', group: 'Communication', label: 'View meetings', hint: 'Staff meetings and minutes (invited always visible)' },
+  { key: 'meetings.manage', group: 'Communication', label: 'Manage meetings', hint: 'Book meetings, minutes, action items' },
+  { key: 'files.view', group: 'Communication', label: 'Staff files', hint: 'Browse / upload shared staff files' },
+  { key: 'files.manage', group: 'Communication', label: 'Manage staff files', hint: 'Folders and folder permissions' },
+  { key: 'offers.manage', group: 'Communication', label: 'Homepage offers & ads', hint: 'Ads / offers / announcements on the user homepage' },
+  { key: 'face.manage', group: 'System', label: 'Face clock admin', hint: 'Reset employee face, grant one-time clock bypass' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);
 
@@ -56,7 +78,7 @@ const PRESETS = {
   support: {
     label: 'Support',
     hint: 'Help users, verify emails, see channels',
-    permissions: ['overview.view', 'live.view', 'users.view', 'users.verify', 'channels.view', 'tasks.view', 'chat.use', 'problems.report', 'dashboard.customize'],
+    permissions: ['overview.view', 'live.view', 'users.view', 'users.verify', 'channels.view', 'tasks.view', 'chat.use', 'problems.report', 'dashboard.customize', 'kb.view', 'meetings.view', 'files.view'],
   },
   moderator: {
     label: 'Moderator',
@@ -71,8 +93,8 @@ const PRESETS = {
   },
   manager: {
     label: 'Manager',
-    hint: 'Almost everything except roles, security, feature flags and global settings',
-    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage'].includes(k)),
+    hint: 'Almost everything except roles, security, flags, global settings, billing and payroll rates',
+    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage', 'billing.manage', 'payroll.manage'].includes(k)),
   },
 };
 

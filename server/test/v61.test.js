@@ -96,6 +96,13 @@ test('integration: employee permission matrix, toggles, invite flow', async (t) 
   const boss = await register('boss@example.com', 'Boss');
   assert.equal(boss.json.user.role, 'super_admin');
   const bossToken = boss.json.token;
+  // v9: staff must clock in (face) before admin access by default.
+  // This suite tests the permission matrix, so the boss turns the
+  // clock gate off; v9.test.js covers the gate itself.
+  await call('PATCH', '/api/admin/settings', {
+    token: bossToken,
+    body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
+  });
   const worker = await register('worker@example.com', 'Worker');
   const plain = await register('plain@example.com', 'Plain');
   assert.equal(plain.json.user.role, 'user');

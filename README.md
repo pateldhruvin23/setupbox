@@ -28,6 +28,100 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v9 — Premium, promo codes, staff HR, face-scan clock, homepage offers
+
+**No manual SQL.** The server auto-migrates on boot (new tables:
+promo codes/redemptions, billing invoices, leave, holidays, rota,
+swaps, onboarding, knowledge base, meetings, staff folders/files;
+`channels.premium_only`). One optional pair of new environment
+variables for Stripe payments (below) — everything else works
+without them.
+
+- **Premium plans + billing (5)** — Profile → Premium: free vs
+  Premium, expiry/days left, billing history. Premium gives a
+  higher channel/show limit multiplier, a Premium badge and
+  premium-only channels (Studio toggle; free users cannot add them
+  from the Store or join by code). Admin → Premium & billing:
+  grant/revoke premium (employee grants need super-admin approval),
+  invoices. Price label, days per payment and the multiplier live
+  in Admin → Global settings → Premium.
+- **Stripe checkout (optional)** — create a product + recurring
+  price in the Stripe dashboard, then set on Render:
+  `STRIPE_SECRET_KEY` (the secret key starting `sk_`, **not** the
+  publishable key) and `STRIPE_PRICE_ID` (starting `price_`), then
+  redeploy. Until then users see a clear "online payment is not
+  set up yet" message — no fake payment is ever taken. Optional
+  webhook endpoint: `POST /api/premium/webhook` (the server
+  re-verifies the checkout session with Stripe before granting).
+- **Promo codes (6)** — Admin → Promo codes: free premium days or
+  % off, expiry, max uses, campaign name, usage stats. Users
+  redeem in Profile → Premium; each user can use a code once.
+  Demo codes: `WELCOME30` (30 premium days), `SAVE20` (20% off).
+- **Employee profile + ID card (15)** — Admin → My profile & ID:
+  photo (upload/link), department, job title, employee code,
+  manager, joining date, phone, address, emergency contact,
+  printable ID card. Employees edit their own contact details;
+  admins (permission toggle) edit anyone including hourly rate.
+  Rate/emergency contact/phone/address are never shown to other
+  staff or normal users.
+- **Leave (16)** — apply (annual/sick/personal/unpaid), approve/
+  reject with note, balances per type, holiday calendar, who is
+  off today. **Shift rota (17)** — weekly grid, assign shifts,
+  swap requests with admin approval, understaffed-day warnings,
+  minimum-staff setting. **Payroll helper (18)** — hourly rate per
+  employee, monthly payslip from attendance (hours over 8/day at
+  1.5x overtime, breaks excluded), print/PDF via browser print,
+  CSV export (employee exports need approval). It is a helper,
+  not tax/statutory payroll.
+- **Onboarding (19)** — templates + per-employee checklist
+  (contract, ID document upload, training links, face
+  registration, SOPs, manager sign-off) with progress.
+  **Knowledge base (20)** — searchable staff SOPs by category;
+  edit needs its own permission. **Meetings (25)** — agenda,
+  attendees, minutes; action items auto-create staff tasks.
+  **Staff files (26)** — shared folders with per-folder permission
+  toggles, upload from device (max 5MB) or link.
+- **Attendance control (A)** — Admin → Attendance control:
+  clock any staff member in/out, start/end breaks, add/edit/
+  delete entries (employee deletes need approval), mark absent/
+  leave, fix breaks, grant one-time bypass, reset a face — every
+  change audited with a reason note.
+- **Forgotten clock-out fix (B)** — a shift left open from a
+  previous day (Europe/London) auto-closes at the employee's
+  shift end or London midnight, flagged "auto-closed, needs
+  review", and the employee can clock in fresh next day. Manual
+  clock-out of a stale shift explains this instead of dead-ending.
+- **Homepage offers (C)** — Admin → Homepage offers: publish ads,
+  offers and announcements to a dedicated "Offers &
+  announcements" section on the user homepage. Media by link or
+  upload from device (image/GIF/short video, max 5MB), title,
+  text, CTA button/link, schedule, audience (everyone / free /
+  premium), on/off. Top banners (Admin → Banners) also accept
+  upload/link media now.
+- **Proof attachments (D)** — problem reports and internal chat
+  accept image/video proof by upload or link, with inline
+  preview for admin.
+- **Face-scan clock in/out (E)** — employees cannot open the
+  staff area until clocked in (super admin exempt; toggle in
+  Admin → Global settings → Staff clock-in & face scan).
+  Clock in **and** out need a face scan: in-browser ML
+  (face-api.js, models lazy-loaded from the jsDelivr CDN only on
+  the clock screen). Only the 128-number face descriptor is
+  stored server-side — never a photo. Employees register their
+  face the first time (3 samples averaged) and can re-register
+  from My profile (admin notified/audited). If the camera/models
+  are unavailable the employee sees a clear error and the admin
+  can grant a one-time bypass or reset the face — it never
+  silently lets anyone in. Needs HTTPS + camera permission;
+  test with a real face after deploying.
+- Every new admin section has its own per-employee permission
+  toggle (Admin → Employees), enforced on the server. Demo mode
+  seeds premium, promo codes, offers, leave, rota, KB, onboarding,
+  a meeting, files, and a demo employee
+  (`employee@example.com` / `demo1234`) already clocked in with a
+  demo face + bypass so the gate is testable without a camera.
+
+
 ## v8.1 — channel logo on every video + global settings
 
 **No manual SQL and no new environment variables.** The server

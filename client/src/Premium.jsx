@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, getToken } from './api.js';
+import { useGlobalSettings } from './globalConfig.js';
+
+/** v9 homepage ads / offers / announcements section (user main page). */
+export function HomeOffers({ user }) {
+  const settings = useGlobalSettings();
+  const [offers, setOffers] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    api('/api/home/offers', getToken() ? {} : { token: '' })
+      .then((d) => { if (!cancelled) setOffers(d.offers || []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id, user?.isPremium]); // eslint-disable-line
+  if (settings.home?.offers === false || !offers.length) return null;
+  return (
+    <section className="home-offers" aria-label="Offers and announcements">
+      <div className="section-head">
+        <p className="eyebrow">For you</p>
+        <h2>Offers &amp; announcements</h2>
+      </div>
+      <div className="offers-scroll">
+        {offers.map((o) => (
+          <article key={o.id} className={`offer-card offer-card--${o.kind}`}
+            style={{ background: o.bg, color: o.fg }}>
+            {o.mediaUrl && (o.mediaType === 'video'
+              ? <video src={o.mediaUrl} autoPlay muted loop playsInline />
+              : <img src={o.mediaUrl} alt="" loading="lazy" />)}
+            <span className="offer-kind">{o.kind}</span>
+            <strong>{o.title}</strong>
+            {o.text && <p>{o.text}</p>}
+            {o.linkUrl && (
+              o.linkUrl.startsWith('/')
+                ? <Link className="btn btn-primary btn-sm" to={o.linkUrl}>{o.ctaLabel || 'Open'}</Link>
+                : <a className="btn btn-primary btn-sm" href={o.linkUrl} target="_blank" rel="noreferrer">{o.ctaLabel || 'Open'}</a>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** v9 Premium panel for Profile: plan, Stripe checkout, promo redeem. */
+export function PremiumPanel({ user, setUser }) {
+  const [params] = useSearchParams();
+  const [data, setData] = useState(null);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const load = () => api('/api/premium/me').then(setData).catch(() => {});
+  useEffect(() => {
+    load();
+    // Returning from Stripe checkout: verify + grant server-side.
+    const sessionId = params.get('session_id');
+    if (params.get('premium') === 'success' && sessionId) {
+      setBusy('confirm');
+      api('/api/premium/confirm', { method: 'POST', body: { sessionId } })
+        .then((d) => {
+          setNotice(d.message);
+          setUser?.((u) => (u ? { ...u, premium: d.premium, isPremium: d.premium.active } : u));
+          load();
+        })
+        .catch((e) => setError(e.message))
+        .finally(() => setBusy(''));
+    } else if (params.get('premium') === 'cancelled') {
+      setNotice('Checkout cancelled — no payment was taken.');
+    }
+  }, []); // eslint-disable-line
+
+  if (!data) return null;
+  const { premium, plan } = data;
+  const checkout = async () => {
+    setBusy('checkout'); setError('');
+    try {
+      const d = await api('/api/premium/checkout', { method: 'POST', body: {} });
+      window.location.href = d.url;
+    } catch (e) { setError(e.message); setBusy(''); }
+  };
+  const redeem = async (e) => {
+    e.preventDefault();
+    setBusy('redeem'); setError(''); setNotice('');
+    try {
+      const d = await api('/api/premium/redeem', { method: 'POST', body: { code } });
+      setNotice(d.message); setCode('');
+      setUser?.((u) => (u ? { ...u, premium: d.premium, isPremium: d.premium.active } : u));
+      load();
+    } catch (err) { setError(err.message); } finally { setBusy(''); }
+  };
+
+  return (
+    <section className="panel premium-panel" aria-label="Premium">
+      <h2>
+        Premium{' '}
+        {premium.active
+          ? <span className="verified-badge">Active · {premium.daysLeft} days left</span>
+          : <span className="viewonly-badge">Free plan</span>}
+      </h2>
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice banner" role="status">{notice}</p>}
+      <p className="muted">
+        {premium.active
+          ? `Your Premium runs until ${new Date(premium.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. Higher channel/show limits, premium-only channels and a Premium badge are on.`
+          : `Premium (${plan.priceLabel}) gives you ${plan.limitMultiplier}x channel/show limits, premium-only channels and a Premium badge.`}
+      </p>
+      {data.pendingDiscount && (
+        <p className="notice banner">
+          {data.pendingDiscount.percentOff}% off saved (code {data.pendingDiscount.code}) — applied at checkout.
+        </p>
+      )}
+      {plan.enabled && (
+        <div className="row">
+          <button type="button" className="btn btn-primary" disabled={busy === 'checkout'}
+            onClick={checkout}>
+            {busy === 'checkout' ? 'Opening checkout…'
+              : premium.active ? 'Extend Premium' : `Get Premium — ${plan.priceLabel}`}
+          </button>
+          {!data.stripeConfigured && (
+            <span className="muted small">
+              Online payment is not set up yet (admin: add Stripe keys on Render).
+              Promo codes below still work.
+            </span>
+          )}
+        </div>
+      )}
+      <form className="form" onSubmit={redeem}>
+        <label>Promo code
+          <input value={code} placeholder="e.g. WELCOME30" autoComplete="off"
+            onChange={(e) => setCode(e.target.value.toUpperCase())} />
+        </label>
+        <button className="btn btn-glass" disabled={busy === 'redeem' || !code.trim()}>
+          {busy === 'redeem' ? 'Redeeming…' : 'Redeem code'}
+        </button>
+      </form>
+      {data.invoices.length > 0 && (
+        <>
+          <h3>Billing history</h3>
+          <ul className="premium-invoices">
+            {data.invoices.map((i) => (
+              <li key={i.id}>
+                <span>{i.plan} · {i.days} days · {i.source}</span>
+                <span>{i.amountLabel} · {new Date(i.createdAt).toLocaleDateString('en-GB')}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

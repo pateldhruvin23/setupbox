@@ -99,6 +99,13 @@ test('v8 integration: roles, approvals, tasks, attendance, bulk, flags, chat, IP
   // Boss (super admin via ADMIN_EMAILS) + employee + normal user.
   const boss = (await call('POST', '/api/auth/register', { body: { email: 'boss@example.com', password: 'secret1', name: 'Boss' } })).json;
   assert.equal(boss.user.role, 'super_admin');
+  // v9: staff must clock in (face) before admin access by default.
+  // This suite tests v8 features, so the boss turns the clock gate
+  // off; v9.test.js covers the gate itself.
+  await call('PATCH', '/api/admin/settings', {
+    token: boss.token,
+    body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
+  });
   const empReg = (await call('POST', '/api/auth/register', { body: { email: 'emp@example.com', password: 'secret1', name: 'Emp' } })).json;
   const victim = (await call('POST', '/api/auth/register', { body: { email: 'victim@example.com', password: 'secret1', name: 'Vic' } })).json;
 

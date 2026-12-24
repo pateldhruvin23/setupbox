@@ -27,7 +27,12 @@ export const DEFAULT_SETTINGS = {
   },
   home: {
     featuredRow: true, banners: true,
-    continueWatching: true, recommendations: true,
+    continueWatching: true, recommendations: true, offers: true,
+  },
+  staff: { clockInRequired: true, faceClockRequired: true, faceThreshold: 0.5 },
+  premium: {
+    enabled: true, priceLabel: '£4.99/month', planDays: 30,
+    limitMultiplier: 5, premiumOnlyChannels: true,
   },
   maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
 };
@@ -48,6 +53,8 @@ function publish(config) {
       defaults: { ...DEFAULT_SETTINGS.defaults, ...(config.settings?.defaults || {}) },
       limits: { ...DEFAULT_SETTINGS.limits, ...(config.settings?.limits || {}) },
       home: { ...DEFAULT_SETTINGS.home, ...(config.settings?.home || {}) },
+      staff: { ...DEFAULT_SETTINGS.staff, ...(config.settings?.staff || {}) },
+      premium: { ...DEFAULT_SETTINGS.premium, ...(config.settings?.premium || {}) },
     },
   };
   for (const fn of listeners) fn(cache);
@@ -68,6 +75,7 @@ function start() {
     socket.on('config:settings', loadGlobalConfig);
     socket.on('config:flags', loadGlobalConfig);
     socket.on('config:banners', loadGlobalConfig);
+    socket.on('premium:updated', loadGlobalConfig);
   } catch { /* socket optional */ }
 }
 

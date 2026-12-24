@@ -28,6 +28,8 @@ const {
 const { resolveYoutubeChannel } = require('./ytResolve');
 const { createPushSender, normalizeNotificationPrefs } = require('./push');
 const { createAdminV8 } = require('./adminV8');
+const { createAdminV9 } = require('./adminV9');
+const v9 = require('./v9');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
 const v81 = require('./v81');
@@ -76,6 +78,19 @@ const parseTheme = (t) => {
   if (typeof t === 'object') return t;
   try { return JSON.parse(t); } catch { return null; }
 };
+const safeStaffMeta = (u) => {
+  const meta = (u?.staffMeta && typeof u.staffMeta === 'object') ? { ...u.staffMeta } : null;
+  if (!meta) return null;
+  delete meta.face; // descriptor vector: server-only, never sent to clients
+  delete meta.clockBypass;
+  if (meta.premium) {
+    meta.premium = { plan: meta.premium.plan, until: meta.premium.until, source: meta.premium.source };
+  }
+  if (meta.employeeProfile) {
+    meta.employeeProfile = v9.publicEmployeeProfile(meta.employeeProfile);
+  }
+  return meta;
+};
 const publicUser = (u) => ({
   id: u.id, email: u.email, name: u.name, role: u.role, theme: parseTheme(u.theme),
   avatar_url: u.avatarUrl || '', avatarUrl: u.avatarUrl || '',
@@ -94,7 +109,10 @@ const publicUser = (u) => ({
   permissions: effectivePermissions(u),
   isSuperAdmin: isSuperAdmin(u), isEmployee: isEmployee(u), isStaff: isStaff(u),
   lastActiveAt: u.lastActiveAt || null, last_active_at: u.lastActiveAt || null,
-  staffMeta: u.staffMeta || null,
+  staffMeta: safeStaffMeta(u),
+  // v9 premium summary (badge / gates); full billing via /api/premium/me.
+  premium: v9.premiumStatus(u),
+  isPremium: v9.isPremium(u),
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
 });
 
@@ -265,11 +283,19 @@ async function issueVerification(user) {
 }
 
 /* ---------- v8 advanced admin (roles/tasks/chat/approvals/flags...) ---------- */
+let adminV9 = null; // created below; clock gate closure reads it lazily
 const adminV8 = createAdminV8({
   app, store, io, auth, wrap, fail, logAdmin, publicUser, staffUser,
   sendPushToUsers, sendLinkEmail, appUrl, emailConfigured, emailProvider,
   pushConfigured: () => pushSender.configured(), JWT_SECRET, adminEmails,
   decorateChannel: (...args) => decorateChannel(...args),
+  // v9: employees must clock in (face scan) before staff-area access.
+  clockGate: (req, me) => (adminV9 ? adminV9.checkClockGate(req, me) : null),
+});
+/* ---------- v9 premium/HR/face-clock (see adminV9.js) ---------- */
+adminV9 = createAdminV9({
+  app, store, io, auth, optionalAuth, wrap, fail, logAdmin, publicUser,
+  staffUser, adminV8, appUrl,
 });
 
 function requireVerified(req) {
@@ -342,6 +368,7 @@ function decorateChannel(channel, member, userId) {
   return {
     ...channel,
     featured: !!channel.featured,
+    premiumOnly: !!channel.premiumOnly, premium_only: !!channel.premiumOnly,
     category: channel.category || '',
     programmingSettings: programmingSettingsOf(channel),
     programming_settings: programmingSettingsOf(channel),
@@ -411,6 +438,8 @@ function validateChannelFields(body = {}) {
   if (logo !== undefined && logo !== null) patch.logoUrl = validateImageField(logo, 'Logo');
   if (body.isPublic !== undefined) patch.isPublic = !!body.isPublic;
   else if (body.is_public !== undefined) patch.isPublic = !!body.is_public;
+  if (body.premiumOnly !== undefined) patch.premiumOnly = !!body.premiumOnly;
+  else if (body.premium_only !== undefined) patch.premiumOnly = !!body.premium_only;
   if (body.category !== undefined && body.category !== null) {
     patch.category = normalizeCategory(body.category);
   }
@@ -439,12 +468,37 @@ function applyLogoOverlayPatch(patch, existing) {
   }
   return patch;
 }
-function assertLimit(kind, currentCount) {
+function assertLimit(kind, currentCount, req) {
   const limits = adminV8.settings().limits;
-  const limit = kind === 'channels' ? limits.maxChannelsPerUser
+  let limit = kind === 'channels' ? limits.maxChannelsPerUser
     : kind === 'shows' ? limits.maxShowsPerChannel : limits.maxAutoSyncFollows;
+  // v9: premium users get higher limits (multiplier from Global Settings).
+  if (limit > 0 && req?.dbUser && v9.isPremium(req.dbUser)) {
+    limit *= Math.max(1, adminV8.settings().premium?.limitMultiplier || 5);
+  }
   const err = v81.limitError(kind, currentCount, limit);
-  if (err) throw fail(403, err, 'limit_reached');
+  if (err) {
+    throw fail(403, req?.dbUser && !v9.isPremium(req.dbUser)
+      ? `${err}. Premium raises this limit — see Profile → Premium.`
+      : err, 'limit_reached');
+  }
+}
+/** Premium-only channels: only premium owners may set the flag. */
+function assertPremiumOnlyAllowed(req, fields) {
+  if (!fields.premiumOnly) return;
+  if (adminV8.settings().premium?.premiumOnlyChannels === false) {
+    throw fail(403, 'Premium-only channels are turned off by the admin', 'feature_disabled');
+  }
+  if (!v9.isPremium(req.dbUser) && !isStaff(staffUser(req))) {
+    throw fail(403, 'Premium-only channels need Premium — see Profile → Premium to upgrade or redeem a promo code.', 'premium_required');
+  }
+}
+function assertCanAccessPremiumChannel(req, channel) {
+  if (!channel?.premiumOnly) return;
+  if (channel.ownerId === req.user.id || isStaff(staffUser(req))) return;
+  if (!v9.isPremium(req.dbUser)) {
+    throw fail(403, `"${channel.name}" is a Premium-only channel. Upgrade in Profile → Premium or redeem a promo code.`, 'premium_required');
+  }
 }
 
 /** Channel numbers are unique per owner (display fallback numbers included). */
@@ -1019,8 +1073,9 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true },
-  version: '8.1.0', flags: adminV8.flags(),
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true },
+  stripeConfigured: adminV9.stripeConfigured(),
+  version: '9.0.0', flags: adminV8.flags(),
   logoOverlayMode: adminV8.settings().features.logoOverlay,
 }));
 
@@ -1551,7 +1606,7 @@ app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
   } else {
     const ownedCount = (await store.listChannelsForUser(req.user.id))
       .filter((c) => c.ownerId === req.user.id).length;
-    assertLimit('channels', ownedCount);
+    assertLimit('channels', ownedCount, req);
     channel = await store.createChannel({
       ownerId: req.user.id,
       name: req.body?.name || 'Imported playlist',
@@ -1591,7 +1646,8 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
   const fields = applyLogoOverlayPatch(validateChannelFields(req.body), null);
   const ownedCount = (await store.listChannelsForUser(req.user.id))
     .filter((c) => c.ownerId === req.user.id).length;
-  assertLimit('channels', ownedCount);
+  assertLimit('channels', ownedCount, req);
+  assertPremiumOnlyAllowed(req, fields);
   if (fields.isPublic) requireVerified(req);
   await assertChannelNumberFree(req.user.id, fields.channelNumber, null);
   // Optional auto-sync straight from creation: { autoSync: { input:
@@ -1620,6 +1676,7 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
     programmingSettings: fields.programmingSettings !== undefined
       ? normalizeProgramming(fields.programmingSettings) : null,
     logoOverlay: fields.logoOverlay || null,
+    premiumOnly: !!fields.premiumOnly,
   });
   let followResult = null;
   if (resolvedYt) {
@@ -1648,6 +1705,7 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
 app.post('/api/channels/join', auth, wrap(async (req, res) => {
   const channel = await store.findChannelByShareCode(String(req.body?.shareCode || '').trim().toUpperCase());
   if (!channel) throw fail(404, 'Share code not found');
+  assertCanAccessPremiumChannel(req, channel);
   const role = ['viewer', 'remote', 'editor'].includes(req.body?.role) ? req.body.role : 'viewer';
   const member = await store.addMember(channel.id, req.user.id, role, 'share');
   await emitChannelUpdated(channel);
@@ -1676,6 +1734,7 @@ app.patch('/api/channels/:id', auth, wrap(async (req, res) => {
     );
   }
   if (patch.isPublic && !existing.isPublic) requireVerified(req);
+  assertPremiumOnlyAllowed(req, patch);
   if (patch.channelNumber !== undefined) {
     await assertChannelNumberFree(existing.ownerId, patch.channelNumber, existing.id);
   }
@@ -1761,7 +1820,7 @@ app.post('/api/channels/:id/shows', auth, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const fields = parseShowCreate(req.body || {});
   const existing = await store.listShows(req.params.id);
-  assertLimit('shows', existing.length);
+  assertLimit('shows', existing.length, req);
   const duplicate = findDuplicateShow(existing, fields);
   if (duplicate) throwDuplicateShow(duplicate);
   const position = parsePosition(req.body || {});
@@ -1789,7 +1848,7 @@ app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
   if (videos.length > 100) throw fail(400, 'Add at most 100 videos at a time');
   const position = parsePosition(req.body || {});
   const existing = await store.listShows(req.params.id);
-  assertLimit('shows', existing.length);
+  assertLimit('shows', existing.length, req);
   const maxShows = adminV8.settings().limits.maxShowsPerChannel;
   const seenYoutubeIds = new Set(existing.map((x) => x.youtubeVideoId).filter(Boolean));
   const seenSourceUrls = new Set(existing.map((x) => x.sourceUrl).filter(Boolean));
@@ -1982,7 +2041,7 @@ async function startAutoSyncFollow(req, channel, resolvedYt, settings) {
   const existing = await store.listYoutubeFollowsForChannel(channel.id);
   const myFollows = (await store.listAllYoutubeFollows())
     .filter((f) => f.ownerId === req.user.id).length;
-  assertLimit('follows', myFollows);
+  assertLimit('follows', myFollows, req);
   const duplicate = existing.find((f) => f.youtubeChannelId === youtubeChannelId);
   if (duplicate) {
     const e = fail(409, `“${duplicate.youtubeTitle || resolvedYt.title || 'That YouTube channel'}” is already auto-syncing into this channel`);
@@ -2101,6 +2160,7 @@ app.post('/api/store/:id/add', auth, adminV8.guardFlag('store', 'Channel store')
   const channel = await store.getChannel(req.params.id);
   if (!channel || !channel.isPublic) throw fail(404, 'Public channel not found');
   if (channel.ownerId === req.user.id) throw fail(400, 'That channel is already yours');
+  assertCanAccessPremiumChannel(req, channel);
   const existing = await store.getMember(channel.id, req.user.id);
   const member = await store.addMember(channel.id, req.user.id, 'viewer', 'store');
   if (!existing) {
@@ -2545,6 +2605,7 @@ async function sharePayload(channel) {
       logo_url: channel.logoUrl || '',
       isPublic: !!channel.isPublic,
       featured: !!channel.featured,
+    premiumOnly: !!channel.premiumOnly, premium_only: !!channel.premiumOnly,
       shareCode: channel.shareCode,
       ownerName,
       subscriberCount: subscribers,
@@ -3216,6 +3277,7 @@ async function backgroundTick() {
     }
     // 3) v8: scheduled announcements + alert evaluation.
     await adminV8.jobs();
+    await adminV9.jobs(); // auto-close forgotten clock-outs
   } catch (e) {
     console.error('background tick', e.message);
   } finally {
@@ -3348,7 +3410,126 @@ async function seedDemo() {
       createdBy: user.id,
     });
     console.log('Demo employee (in-memory mode): employee@example.com / demo1234');
-  } catch (e) { console.error('[v8 seed]', e.message); }
+    // ---- v9 demo seed: premium, promo, offers, HR, face clock ----
+    const in30 = new Date(Date.now() + 30 * 86400000).toISOString();
+    await store.updateUser(user.id, {
+      staffMeta: {
+        ...(user.staffMeta || {}),
+        premium: { plan: 'premium', until: in30, source: 'demo' },
+        employeeProfile: {
+          department: 'Management', jobTitle: 'Owner', employeeCode: 'SB-001',
+          joiningDate: '2026-12-21', hourlyRate: 25, currency: 'GBP',
+          emergencyContact: { name: 'Demo Contact', phone: '07000000000', relation: 'Family' },
+        },
+      },
+    });
+    await store.updateUser(employee.id, {
+      staffMeta: {
+        roleId: role.id, shiftStart: '09:00', shiftEnd: '17:00',
+        // Demo face enrolment (descriptor only) + one-time bypass, and
+        // already clocked in today so the gate lets the demo employee in.
+        face: {
+          descriptor: v9.DEMO_FACE_DESCRIPTOR, samples: 3, demo: true,
+          enrolledAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        },
+        clockBypass: {
+          grantedBy: user.id, grantedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 12 * 3600000).toISOString(),
+          reason: 'Demo bypass',
+        },
+        employeeProfile: {
+          department: 'Content', jobTitle: 'Content Lead', employeeCode: 'SB-002',
+          managerId: user.id, joiningDate: '2026-12-22', hourlyRate: 15, currency: 'GBP',
+          emergencyContact: { name: 'Demo Contact', phone: '07000000001', relation: 'Family' },
+        },
+        leaveBalances: { annual: 25, sick: 10, personal: 5, unpaid: 0 },
+      },
+    });
+    await store.v8Create('attendance_records', {
+      userId: employee.id, clockInAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+      clockOutAt: null, breaks: [], status: 'present', faceVerifiedIn: true,
+    });
+    // A stale forgotten clock-out from yesterday (auto-closes on read).
+    await store.v8Create('attendance_records', {
+      userId: user.id,
+      clockInAt: new Date(Date.now() - 30 * 3600000).toISOString(),
+      clockOutAt: null, breaks: [], status: 'present',
+    });
+    await store.v8Create('promo_codes', {
+      code: 'WELCOME30', kind: 'premium_days', value: 30, campaign: 'Launch',
+      maxUses: 100, expiresAt: null, enabled: true, createdBy: user.id,
+    });
+    await store.v8Create('promo_codes', {
+      code: 'SAVE20', kind: 'percent_off', value: 20, campaign: 'Launch',
+      maxUses: 0, expiresAt: null, enabled: true, createdBy: user.id,
+    });
+    await store.v8Create('banners', {
+      title: 'Premium launch offer', text: 'Use code WELCOME30 in Profile for 30 days of Premium free.',
+      imageUrl: '', mediaUrl: '', mediaType: 'image', linkUrl: '/profile',
+      ctaLabel: 'Redeem code', bg: '#7c3aed', fg: '#ffffff', kind: 'offer',
+      audience: 'free', startsAt: null, endsAt: null, enabled: true, createdBy: user.id,
+    });
+    await store.v8Create('banners', {
+      title: 'Merry Christmas from SetupBox', text: 'Your Christmas channel plays all day — family can control it from their phones.',
+      imageUrl: '', mediaUrl: '', mediaType: 'image', linkUrl: '/guide',
+      ctaLabel: 'Open guide', bg: '#0e7490', fg: '#ffffff', kind: 'announcement',
+      audience: 'all', startsAt: null, endsAt: null, enabled: true, createdBy: user.id,
+    });
+    const todayKey = tz.dayKey(new Date());
+    await store.v8Create('holidays', { date: '2026-12-25', name: 'Christmas Day', createdBy: user.id });
+    await store.v8Create('holidays', { date: '2026-12-26', name: 'Boxing Day', createdBy: user.id });
+    await store.v8Create('leave_requests', {
+      userId: employee.id, type: 'annual',
+      startDate: tz.dayKey(new Date(Date.now() + 7 * 86400000)),
+      endDate: tz.dayKey(new Date(Date.now() + 8 * 86400000)),
+      days: 2, reason: 'Family trip', status: 'pending', decidedBy: null, decisionNote: '',
+    });
+    for (let i = 0; i < 5; i += 1) {
+      await store.v8Create('shift_rota', {
+        userId: employee.id, date: tz.dayKey(new Date(Date.now() + i * 86400000)),
+        start: '09:00', end: '17:00', role: 'Content', notes: '', createdBy: user.id,
+      });
+    }
+    await store.v8Create('kb_articles', {
+      title: 'How to clock in with face scan', category: 'Attendance',
+      body: 'Open Admin. If you are not clocked in, the clock screen appears. First time: register your face (3 samples). After that, look at the camera and tap Clock in. The same face scan is needed to clock out. Only your face descriptor is stored, never a photo. Camera problems? Ask admin for a one-time bypass.',
+      createdBy: user.id,
+    });
+    await store.v8Create('kb_articles', {
+      title: 'Handling a forgotten clock-out', category: 'Attendance',
+      body: 'If you forget to clock out, the shift auto-closes at your shift end (or midnight) and is flagged needs-review. Clock in fresh next day as normal. Admin can correct the record in Admin → Attendance control.',
+      createdBy: user.id,
+    });
+    const template = await store.v8Create('onboarding_templates', {
+      name: 'New employee', steps: v9.normalizeOnboardingSteps(), createdBy: user.id,
+    });
+    await store.v8Create('onboarding_records', {
+      userId: employee.id, templateId: template.id, templateName: template.name,
+      steps: template.steps.map((step, i) => ({
+        ...step, done: i < 2, document: null, note: '',
+        doneAt: i < 2 ? new Date().toISOString() : null,
+      })),
+      signedOffBy: null, signedOffAt: null,
+    });
+    await store.v8Create('meetings', {
+      title: 'Weekly team meeting',
+      startsAt: new Date(Date.now() + 86400000).toISOString(), endsAt: null,
+      agenda: 'Channels, premium launch, rota for next week.',
+      minutes: '', location: 'Office / video call',
+      attendeeIds: [employee.id], organizerId: user.id,
+      actionItems: [{ title: 'Check featured channels', assigneeId: employee.id, deadline: null, taskId: null }],
+    });
+    const folder = await store.v8Create('staff_folders', {
+      name: 'General staff files', description: 'Shared documents for all staff',
+      allowedPermissions: [], uploadPermissions: [], createdBy: user.id,
+    });
+    await store.v8Create('staff_files', {
+      folderId: folder.id, name: 'Staff handbook (link)',
+      description: 'Demo link file', url: 'https://example.com/handbook.pdf',
+      kind: 'document', bytes: null, uploadedBy: user.id,
+    });
+    console.log('Demo v9: promo WELCOME30 / SAVE20, employee clocked in with demo face + bypass.');
+  } catch (e) { console.error('[v8/v9 seed]', e.message); }
   console.log('Demo login (in-memory mode): demo@example.com / demo1234');
 }
 

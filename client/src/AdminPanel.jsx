@@ -8,6 +8,11 @@ import {
   AdvancedAnalyticsTab, AlertsTab, FlagsTab, HealthTab, ClockButton,
   EmployeeMetaEditor, GlobalSettingsTab,
 } from './AdminV8.jsx';
+import {
+  BillingTab, PromoTab, MyProfileTab, StaffProfilesTab, LeaveTab, RotaTab,
+  PayrollTab, OnboardingTab, KbTab, MeetingsTab, FilesTab,
+  AttendanceControlTab, OffersTab, ClockGate, FaceClockButton,
+} from './AdminV9.jsx';
 import './admin.css';
 
 /**
@@ -963,11 +968,24 @@ const SECTIONS = [
   ['tasks', 'Tasks', I.list, 'tasks.view', 'People'],
   ['attendance', 'Attendance', I.clock, 'attendance.view', 'People'],
   ['performance', 'Performance', I.chart, 'performance.view', 'People'],
+  ['myprofile', 'My profile & ID', I.users, 'staffprofile.view', 'People'],
+  ['staffprofiles', 'Employee profiles', I.users, 'staffprofile.view', 'People'],
+  ['leave', 'Leave', I.clock, 'leave.manage', 'People'],
+  ['rota', 'Shift rota', I.list, 'rota.view', 'People'],
+  ['onboarding', 'Onboarding', I.list, 'onboarding.view', 'People'],
+  ['attendance-control', 'Attendance control', I.clock, 'attendance.manage', 'People'],
+  ['billing', 'Premium & billing', I.chart, 'billing.view', 'Money'],
+  ['promo', 'Promo codes', I.mega, 'promo.manage', 'Money'],
+  ['payroll', 'Payroll', I.chart, 'payroll.view', 'Money'],
   ['channels', 'Channels', I.tv, 'channels.view', 'Content'],
   ['announcements', 'Announcements', I.mega, 'announcements.send', 'Communication'],
   ['scheduled', 'Scheduled', I.clock, 'announcements.schedule', 'Communication'],
   ['banners', 'Banners & notices', I.mega, 'banners.manage', 'Communication'],
   ['chat', 'Internal chat', I.mail, 'chat.use', 'Communication'],
+  ['offers', 'Homepage offers', I.mega, 'offers.manage', 'Communication'],
+  ['kb', 'Knowledge base', I.list, 'kb.view', 'Communication'],
+  ['meetings', 'Meetings', I.clock, 'meetings.view', 'Communication'],
+  ['files', 'Staff files', I.list, 'files.view', 'Communication'],
   ['approvals', 'Approvals & problems', I.shield, 'approvals.view', 'System'],
   ['alerts', 'Alerts', I.mega, 'alerts.view', 'System'],
   ['settings', 'Global settings', I.shield, 'settings.manage', 'System'],
@@ -1000,6 +1018,19 @@ const TITLES = {
   security: ['IP / device security', 'Allowed IPs and trusted devices.'],
   health: ['System health', 'Server, database, email, push and API status.'],
   audit: ['Audit log', 'Every staff action, recorded.'],
+  myprofile: ['My profile & ID', 'Your employee profile, ID card and face registration.'],
+  staffprofiles: ['Employee profiles', 'Departments, managers, joining dates and ID cards.'],
+  leave: ['Leave', 'Apply for leave, approvals, balances and holidays.'],
+  rota: ['Shift rota', 'Weekly shifts, swap requests and understaffed warnings.'],
+  onboarding: ['Onboarding', 'New-employee checklists, documents and sign-off.'],
+  'attendance-control': ['Attendance control', 'Manage any staff attendance, fix records, face and bypass.'],
+  billing: ['Premium & billing', 'Premium users, Stripe checkout and invoices.'],
+  promo: ['Promo codes', 'Free premium days and % off codes with campaign usage.'],
+  payroll: ['Payroll', 'Monthly payslips from attendance, overtime and rates.'],
+  offers: ['Homepage offers', 'Ads, offers and announcements on the user homepage.'],
+  kb: ['Knowledge base', 'Staff SOPs and guides.'],
+  meetings: ['Meetings', 'Book meetings, minutes and action items that become tasks.'],
+  files: ['Staff files', 'Shared folders with permission toggles.'],
 };
 
 export default function AdminPanel({ user }) {
@@ -1009,6 +1040,7 @@ export default function AdminPanel({ user }) {
   const [error, setError] = useState(null);
   const [retryKey, setRetryKey] = useState(0);
   const [notice, setNotice] = useState('');
+  const [clockStatus, setClockStatus] = useState(null);
 
   useEffect(() => {
     if (!user) { setMeState('denied'); return undefined; }
@@ -1022,6 +1054,16 @@ export default function AdminPanel({ user }) {
       });
     return () => { cancelled = true; };
   }, [user?.id, retryKey]); // eslint-disable-line
+
+  // v9 clock-in gate: employees clock in (face scan) before staff access.
+  useEffect(() => {
+    if (meState !== 'ok' || !me || me.isSuperAdmin) { setClockStatus(null); return; }
+    let cancelled = false;
+    api('/api/admin/v9/clock-status')
+      .then((d) => { if (!cancelled) setClockStatus(d); })
+      .catch(() => { if (!cancelled) setClockStatus(null); });
+    return () => { cancelled = true; };
+  }, [meState, me?.user?.id, retryKey]); // eslint-disable-line
 
   if (params.get('join')) {
     return <Navigate to={`/studio?join=${encodeURIComponent(params.get('join'))}`} replace />;
@@ -1096,6 +1138,14 @@ export default function AdminPanel({ user }) {
     );
   }
 
+  if (!me.isSuperAdmin && clockStatus?.clockInRequired && !clockStatus.clockedIn) {
+    return (
+      <ClockGate me={me} onClockedIn={() => {
+        setClockStatus(null); setRetryKey((k) => k + 1);
+      }} />
+    );
+  }
+
   const can = (key) => me.isSuperAdmin || (me.permissions || []).includes(key);
   const sectionVisible = ([id, , , perm]) => {
     if (!perm) return me.isSuperAdmin;
@@ -1104,6 +1154,13 @@ export default function AdminPanel({ user }) {
     if (id === 'attendance') return can('attendance.view') || can('attendance.manage');
     if (id === 'live') return can('live.view') || can('overview.view');
     if (id === 'settings') return can('settings.manage') || can('flags.manage');
+    if (id === 'banners') return can('banners.manage') || can('offers.manage');
+    if (id === 'kb') return can('kb.view') || can('kb.edit');
+    if (id === 'billing') return can('billing.view') || can('billing.manage');
+    if (id === 'staffprofiles') return can('staffprofile.view') || can('staffprofile.manage');
+    // Own-data sections are visible to every staff member; the server
+    // still gates the manage actions inside them.
+    if (['myprofile', 'leave', 'rota', 'onboarding', 'meetings', 'payroll'].includes(id)) return true;
     return can(perm);
   };
   const sections = SECTIONS.filter(sectionVisible);
@@ -1151,7 +1208,7 @@ export default function AdminPanel({ user }) {
                 <small>{me.isSuperAdmin ? 'Super admin' : 'Employee'}</small>
               </div>
             </div>
-            <ClockButton setError={setError} setNotice={setNotice} />
+            <FaceClockButton setError={setError} setNotice={setNotice} />
             <Link className="adm-back" to="/"><Icon d={I.back} size={16} /> Back to app</Link>
           </div>
         </aside>
@@ -1221,7 +1278,7 @@ export default function AdminPanel({ user }) {
             {tab === 'attendance' && (can('attendance.view') || can('attendance.manage')) && <AttendanceTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'performance' && can('performance.view') && <PerformanceTab setError={setError} />}
             {tab === 'scheduled' && (can('announcements.schedule') || can('announcements.send')) && <ScheduledTab setError={setError} setNotice={setNotice} />}
-            {tab === 'banners' && can('banners.manage') && <BannersTab setError={setError} setNotice={setNotice} />}
+            {tab === 'banners' && (can('banners.manage') || can('offers.manage')) && <BannersTab setError={setError} setNotice={setNotice} />}
             {tab === 'chat' && can('chat.use') && <ChatTab setError={setError} me={me} />}
             {tab === 'approvals' && (can('approvals.view') || can('approvals.decide') || can('problems.report')) && <ApprovalsTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'alerts' && can('alerts.view') && <AlertsTab setError={setError} setNotice={setNotice} me={me} />}
@@ -1229,6 +1286,19 @@ export default function AdminPanel({ user }) {
             {tab === 'flags' && can('flags.manage') && <FlagsTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'security' && can('security.manage') && <SecurityTab setError={setError} setNotice={setNotice} />}
             {tab === 'health' && can('health.view') && <HealthTab setError={setError} />}
+            {tab === 'myprofile' && <MyProfileTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'staffprofiles' && (can('staffprofile.view') || can('staffprofile.manage')) && <StaffProfilesTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'leave' && <LeaveTab setError={setError} setNotice={setNotice} />}
+            {tab === 'rota' && <RotaTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'onboarding' && <OnboardingTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'attendance-control' && can('attendance.manage') && <AttendanceControlTab setError={setError} setNotice={setNotice} />}
+            {tab === 'billing' && (can('billing.view') || can('billing.manage')) && <BillingTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'promo' && can('promo.manage') && <PromoTab setError={setError} setNotice={setNotice} />}
+            {tab === 'payroll' && <PayrollTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'offers' && can('offers.manage') && <OffersTab setError={setError} setNotice={setNotice} />}
+            {tab === 'kb' && (can('kb.view') || can('kb.edit')) && <KbTab setError={setError} setNotice={setNotice} can={can} />}
+            {tab === 'meetings' && <MeetingsTab setError={setError} setNotice={setNotice} />}
+            {tab === 'files' && (can('files.view') || can('files.manage')) && <FilesTab setError={setError} setNotice={setNotice} me={me} />}
           </main>
         </div>
       </div>

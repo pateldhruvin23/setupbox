@@ -14,12 +14,14 @@ const {
 } = require('./permissions');
 const v8 = require('./v8');
 const v81 = require('./v81');
+const v9 = require('./v9');
+const tz = require('./timezone');
 
 function createAdminV8(ctx) {
   const {
     app, store, io, auth, wrap, fail, logAdmin, publicUser, staffUser,
     sendPushToUsers, sendLinkEmail, appUrl, emailConfigured, emailProvider,
-    pushConfigured, JWT_SECRET, adminEmails, decorateChannel,
+    pushConfigured, JWT_SECRET, adminEmails, decorateChannel, clockGate,
   } = ctx;
 
   const startedAt = new Date();
@@ -171,25 +173,42 @@ function createAdminV8(ctx) {
             return next(fail(403, 'This device is not approved for admin access', 'device_pending'));
           }
         }
+        // v9 clock-in gate: employees must be clocked in (face-verified)
+        // before using the staff area. Super admin exempt (above).
+        if (clockGate) {
+          const gateError = await clockGate(req, me);
+          if (gateError) return next(gateError);
+        }
         return next();
       } catch (e) { return next(e); }
     });
   });
 
+  const publicBanner = (b) => ({
+    id: b.id, title: b.title, text: b.text, imageUrl: b.imageUrl || '',
+    mediaUrl: b.mediaUrl || b.imageUrl || '', mediaType: b.mediaType || 'image',
+    linkUrl: b.linkUrl || '', ctaLabel: b.ctaLabel || '',
+    bg: b.bg || '#0e7490', fg: b.fg || '#ffffff',
+    kind: b.kind || 'banner', audience: b.audience || 'all',
+  });
+
   /* ---------- public config + banners ---------- */
   app.get('/api/public/config', wrap(async (req, res) => {
     if (!settingsLoaded) await loadSettings();
+    const allBanners = await store.v8List('banners');
     const banners = settingsCache.home.banners
-      ? (await store.v8List('banners')).filter((b) => v8.bannerActive(b)) : [];
+      ? allBanners.filter((b) => !v9.OFFER_KINDS.includes(b.kind) && v8.bannerActive(b)) : [];
+    // v9 homepage offers for guests/free users (premium audience needs
+    // the signed-in endpoint /api/home/offers).
+    const offers = settingsCache.home.offers !== false
+      ? allBanners.filter((b) => v9.OFFER_KINDS.includes(b.kind)
+        && v9.offerVisibleTo(b, { premium: false })) : [];
     res.json({
       settings: v81.publicGlobalSettings(settingsCache),
       flags: flagsCache, maintenance: !!flagsCache.maintenance,
       maintenanceMessage: settingsCache.maintenanceMessage,
-      banners: banners.map((b) => ({
-        id: b.id, title: b.title, text: b.text, imageUrl: b.imageUrl || '',
-        linkUrl: b.linkUrl || '', bg: b.bg || '#0e7490', fg: b.fg || '#ffffff',
-        kind: b.kind || 'banner',
-      })),
+      banners: banners.map(publicBanner),
+      offers: offers.map(publicBanner),
     });
   }));
 
@@ -233,7 +252,7 @@ function createAdminV8(ctx) {
       if (u.banned) return false;
       if (target === 'new') return now - new Date(u.createdAt).getTime() < 7 * 86400000;
       if (target === 'verified') return !!u.emailVerified;
-      if (target === 'premium') return !!metaOf(u).premium;
+      if (target === 'premium') return v9.isPremium(u);
       return true;
     });
     io.emit('notification:announcement', { announcement });
@@ -271,6 +290,7 @@ function createAdminV8(ctx) {
     message: 'This is a major action — it has been sent to the super admin for approval and has not run yet.',
   });
 
+  let extraApprovalExecutor = null;
   async function executeApproval(approval, actor) {
     const p = approval.payload || {};
     if (approval.action === 'user.delete') {
@@ -313,6 +333,10 @@ function createAdminV8(ctx) {
       return `Announcement sent to ${r.recipients} users`;
     }
     if (approval.action === 'data.export') return 'Export approved — requester can now download it';
+    if (extraApprovalExecutor) {
+      const done = await extraApprovalExecutor(approval, actor);
+      if (done) return done;
+    }
     return 'Done';
   }
 
@@ -352,8 +376,11 @@ function createAdminV8(ctx) {
   app.post('/api/admin/problems', auth, staffOnly, wrap(async (req, res) => {
     const title = clean(req.body?.title, 200);
     if (!title) throw fail(400, 'title is required');
+    let attachments = [];
+    try { attachments = v9.validateAttachments(req.body?.attachments, { label: 'Proof' }); }
+    catch (e) { throw fail(e.status || 400, e.message); }
     const problem = await store.v8Create('approvals', {
-      kind: 'problem', action: 'problem.report', title,
+      kind: 'problem', action: 'problem.report', title, attachments,
       summary: title, body: clean(req.body?.body, 2000),
       priority: ['low', 'normal', 'high', 'urgent'].includes(req.body?.priority) ? req.body.priority : 'normal',
       status: 'pending', requestedBy: req.user.id, requesterEmail: staffUser(req).email,
@@ -655,26 +682,105 @@ function createAdminV8(ctx) {
     res.json({ ok: true });
   }));
 
-  /* ---------- attendance (5) ---------- */
-  async function openRecord(userId) {
+  /* ---------- attendance (5) + v9 stale-shift fix + face clock ---------- */
+  /**
+   * Auto-close any stale open shift for a user (clocked in on an earlier
+   * London day and forgot to clock out). Flagged needsReview so admin
+   * can correct it. Returns the closed records. This is the fix for
+   * "next day they cannot clock out / clock in again".
+   */
+  async function autoCloseStaleFor(userId, now = new Date()) {
+    const records = await store.v8List('attendance_records');
+    const stale = records.filter((r) => r.userId === userId && v9.isStaleOpen(r, now));
+    if (!stale.length) return [];
+    const user = await store.findUserById(userId).catch(() => null);
+    const closed = [];
+    for (const record of stale) {
+      const updated = await store.v8Update('attendance_records', record.id,
+        v9.autoClosePatch(record, metaOf(user).shiftEnd, now));
+      closed.push(updated);
+      await notifyStaff([userId], 'Shift auto-closed',
+        'Your forgotten clock-out was auto-closed and flagged for admin review. You can clock in again now.').catch(() => {});
+    }
+    return closed;
+  }
+  async function autoCloseStaleAll(now = new Date()) {
+    const records = await store.v8List('attendance_records');
+    const userIds = [...new Set(records.filter((r) => v9.isStaleOpen(r, now)).map((r) => r.userId))];
+    let count = 0;
+    for (const userId of userIds) count += (await autoCloseStaleFor(userId, now)).length;
+    return count;
+  }
+  /** Today's open record (after auto-closing stale ones). */
+  async function openRecord(userId, now = new Date()) {
+    await autoCloseStaleFor(userId, now);
     const records = await store.v8List('attendance_records');
     return records.find((r) => r.userId === userId && !r.clockOutAt
-      && v8.dayKey(r.clockInAt) === v8.dayKey(new Date())) || null;
+      && tz.dayKey(r.clockInAt) === tz.dayKey(now)) || null;
+  }
+  /**
+   * Face verification for clock in/out. Employees only; super admin is
+   * exempt. Throws clear errors — never silently allows. A one-time
+   * admin bypass is consumed through /api/admin/v9/clock/bypass-use,
+   * which creates the clock-in record itself.
+   */
+  async function verifyFaceForClock(req, action) {
+    const me = staffUser(req);
+    if (!isEmployee(me)) return null;
+    if (!settingsLoaded) await loadSettings();
+    if (!settingsCache.staff?.faceClockRequired) return null;
+    const enrolled = metaOf(me).face?.descriptor;
+    if (!enrolled) {
+      throw fail(403, 'Register your face first — open the clock screen and complete face registration before clocking in or out.', 'face_not_enrolled');
+    }
+    const live = v9.validateDescriptor(req.body?.faceDescriptor);
+    if (!live) {
+      throw fail(403, `Face scan required to clock ${action === 'clock-in' ? 'in' : 'out'} — allow camera access and look at the camera. If the camera or face models cannot load, ask the admin for a one-time bypass.`, 'face_required');
+    }
+    const result = v9.faceMatch(enrolled, live, settingsCache.staff?.faceThreshold);
+    if (!result.match) {
+      throw fail(403, 'Face did not match your registered face. Try again in good light, facing the camera. If it keeps failing, ask the admin to reset your face or grant a bypass.', 'face_mismatch');
+    }
+    return result;
   }
   app.post('/api/admin/attendance/:action', auth, staffOnly, wrap(async (req, res) => {
     const action = req.params.action;
+    if (!['clock-in', 'clock-out', 'break-start', 'break-end'].includes(action)) {
+      throw fail(404, 'Unknown attendance action');
+    }
+    // Face scan is required for clock in AND clock out (employees).
+    let face = null;
+    if (action === 'clock-in' || action === 'clock-out') {
+      face = await verifyFaceForClock(req, action);
+    }
+    const staleClosed = await autoCloseStaleFor(req.user.id);
     const open = await openRecord(req.user.id);
     let record;
     if (action === 'clock-in') {
       if (open) throw fail(400, 'You are already clocked in');
       record = await store.v8Create('attendance_records', {
-        userId: req.user.id, clockInAt: new Date().toISOString(), clockOutAt: null, breaks: [],
+        userId: req.user.id, clockInAt: new Date().toISOString(), clockOutAt: null,
+        breaks: [], status: 'present',
+        faceVerifiedIn: !!face, faceDistanceIn: face?.distance ?? null,
       });
-    } else if (!open) throw fail(400, 'Clock in first');
-    else if (action === 'clock-out') {
+    } else if (!open) {
+      // Manual clock-out of a stale shift lands here after auto-close:
+      // explain clearly instead of the old dead-end.
+      if (action === 'clock-out' && staleClosed.length) {
+        record = staleClosed[0];
+        await logAdmin(req, 'attendance.clock-out-stale', 'attendance', record.id, { autoClosed: true });
+        return res.json({
+          record: { ...record, workedSeconds: v8.workedSeconds(record), onBreak: false },
+          staleClosed,
+          message: 'Your previous shift was auto-closed (flagged for admin review). You can clock in fresh now.',
+        });
+      }
+      throw fail(400, 'Clock in first');
+    } else if (action === 'clock-out') {
       const breaks = (open.breaks || []).map((b) => (b.endAt ? b : { ...b, endAt: new Date().toISOString() }));
       record = await store.v8Update('attendance_records', open.id, {
         clockOutAt: new Date().toISOString(), breaks,
+        faceVerifiedOut: !!face, faceDistanceOut: face?.distance ?? null,
       });
     } else if (action === 'break-start') {
       if (v8.onBreak(open)) throw fail(400, 'You are already on a break');
@@ -686,12 +792,17 @@ function createAdminV8(ctx) {
       record = await store.v8Update('attendance_records', open.id, {
         breaks: (open.breaks || []).map((b) => (b.endAt ? b : { ...b, endAt: new Date().toISOString() })),
       });
-    } else throw fail(404, 'Unknown attendance action');
-    await logAdmin(req, `attendance.${action}`, 'attendance', record.id, {});
-    res.json({ record: { ...record, workedSeconds: v8.workedSeconds(record), onBreak: v8.onBreak(record) } });
+    }
+    await logAdmin(req, `attendance.${action}`, 'attendance', record.id,
+      { faceVerified: !!face, staleClosed: staleClosed.length });
+    res.json({
+      record: { ...record, workedSeconds: v8.workedSeconds(record), onBreak: v8.onBreak(record) },
+      ...(staleClosed.length ? { staleClosed } : {}),
+    });
   }));
   app.get('/api/admin/attendance', auth, staffOnly, wrap(async (req, res) => {
     const me = staffUser(req);
+    await autoCloseStaleFor(me.id).catch(() => {});
     const canAll = isSuperAdmin(me) || hasPermission(me, 'attendance.view') || hasPermission(me, 'attendance.manage');
     const days = Math.max(1, Math.min(90, Number(req.query.days) || 7));
     const since = Date.now() - days * 86400000;
@@ -704,7 +815,7 @@ function createAdminV8(ctx) {
         return {
           ...r, userName: u?.name || u?.email || '', userEmail: u?.email || '',
           workedSeconds: v8.workedSeconds(r), onBreak: v8.onBreak(r),
-          flags: v8.attendanceFlags(r, metaOf(u).shiftStart, v8.dayKey(r.clockInAt)),
+          flags: [...v8.attendanceFlags(r, metaOf(u).shiftStart, v8.dayKey(r.clockInAt)), ...(r.autoClosed ? ['auto-closed'] : []), ...(r.needsReview ? ['needs-review'] : []), ...(r.status && r.status !== 'present' ? [r.status] : [])],
         };
       });
     const today = v8.dayKey(new Date());
@@ -712,7 +823,11 @@ function createAdminV8(ctx) {
       && !records.some((r) => r.userId === u.id && v8.dayKey(r.clockInAt) === today)
       && v8.attendanceFlags(null, metaOf(u).shiftStart, today).includes('absent'))
       .map((u) => ({ userId: u.id, userName: u.name || u.email, shiftStart: metaOf(u).shiftStart })) : [];
-    res.json({ records: visible, absent, mine: visible.filter((r) => r.userId === me.id), canAll });
+    res.json({
+      records: visible, absent, mine: visible.filter((r) => r.userId === me.id), canAll,
+      staff: canAll ? users.filter((u) => isStaff(u)).map((u) => publicUser(u)) : [],
+      needsReview: visible.filter((r) => r.needsReview).length,
+    });
   }));
   app.get('/api/admin/attendance/export', auth, anyPerm('attendance.manage', 'data.export'), wrap(async (req, res) => {
     const [records, users] = await Promise.all([store.v8List('attendance_records'), store.listAllUsers('', 10000)]);
@@ -811,11 +926,14 @@ function createAdminV8(ctx) {
   app.post('/api/admin/chat/messages', auth, anyPerm('chat.use'), wrap(async (req, res) => {
     const me = staffUser(req);
     const text = clean(req.body?.text, 2000);
-    if (!text) throw fail(400, 'Message text is required');
+    let attachments = [];
+    try { attachments = v9.validateAttachments(req.body?.attachments, { label: 'Chat attachment' }); }
+    catch (e) { throw fail(e.status || 400, e.message); }
+    if (!text && !attachments.length) throw fail(400, 'Message text or an image/video attachment is required');
     if (!req.body?.channelId && !req.body?.dmUserId) throw fail(400, 'channelId or dmUserId is required');
     const message = await store.v8Create('staff_messages', {
       channelId: req.body.channelId || null, dmUserId: req.body.dmUserId || null,
-      senderId: me.id, senderName: me.name || me.email, text, pinned: false,
+      senderId: me.id, senderName: me.name || me.email, text, attachments, pinned: false,
     });
     if (message.channelId) io.to(`staffchat:${message.channelId}`).emit('staff:message', { message });
     else {
@@ -968,20 +1086,33 @@ function createAdminV8(ctx) {
   }));
 
   /* ---------- banners (18) ---------- */
-  app.get('/api/admin/banners', auth, anyPerm('banners.manage'), wrap(async (_req, res) => {
+  app.get('/api/admin/banners', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (_req, res) => {
     res.json({ banners: await store.v8List('banners') });
   }));
-  const bannerBody = (req) => ({
-    title: clean(req.body?.title, 120), text: clean(req.body?.text, 500),
-    imageUrl: clean(req.body?.imageUrl, 1000), linkUrl: clean(req.body?.linkUrl, 500),
-    bg: /^#[0-9a-f]{6}$/i.test(req.body?.bg || '') ? req.body.bg : '#0e7490',
-    fg: /^#[0-9a-f]{6}$/i.test(req.body?.fg || '') ? req.body.fg : '#ffffff',
-    kind: req.body?.kind === 'notice' ? 'notice' : 'banner',
-    audience: ['all', 'new', 'verified', 'premium'].includes(req.body?.audience) ? req.body.audience : 'all',
-    startsAt: req.body?.startsAt || null, endsAt: req.body?.endsAt || null,
-    enabled: req.body?.enabled !== false,
-  });
-  app.post('/api/admin/banners', auth, anyPerm('banners.manage'), wrap(async (req, res) => {
+  const bannerBody = (req) => {
+    // Media by LINK or UPLOAD FROM DEVICE (image/GIF/short video).
+    const rawMedia = String(req.body?.mediaUrl ?? req.body?.imageUrl ?? '').trim();
+    let mediaUrl = ''; let mediaType = 'image';
+    if (rawMedia) {
+      try {
+        const att = v9.validateAttachment({ url: rawMedia }, { label: 'Banner media' });
+        mediaUrl = att.url; mediaType = att.kind;
+      } catch (e) { throw fail(e.status || 400, e.message); }
+    }
+    return {
+      title: clean(req.body?.title, 120), text: clean(req.body?.text, 500),
+      imageUrl: mediaType === 'video' ? '' : mediaUrl,
+      mediaUrl, mediaType,
+      linkUrl: clean(req.body?.linkUrl, 500), ctaLabel: clean(req.body?.ctaLabel, 60),
+      bg: /^#[0-9a-f]{6}$/i.test(req.body?.bg || '') ? req.body.bg : '#0e7490',
+      fg: /^#[0-9a-f]{6}$/i.test(req.body?.fg || '') ? req.body.fg : '#ffffff',
+      kind: ['notice', 'offer', 'ad', 'announcement'].includes(req.body?.kind) ? req.body.kind : 'banner',
+      audience: ['all', 'new', 'verified', 'premium', 'free'].includes(req.body?.audience) ? req.body.audience : 'all',
+      startsAt: req.body?.startsAt || null, endsAt: req.body?.endsAt || null,
+      enabled: req.body?.enabled !== false,
+    };
+  };
+  app.post('/api/admin/banners', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (req, res) => {
     const data = bannerBody(req);
     if (!data.title && !data.text) throw fail(400, 'Banner title or text is required');
     const banner = await store.v8Create('banners', { ...data, createdBy: req.user.id });
@@ -989,7 +1120,7 @@ function createAdminV8(ctx) {
     io.emit('config:banners', {});
     res.status(201).json({ banner });
   }));
-  app.patch('/api/admin/banners/:id', auth, anyPerm('banners.manage'), wrap(async (req, res) => {
+  app.patch('/api/admin/banners/:id', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (req, res) => {
     const existing = await store.v8Get('banners', req.params.id);
     if (!existing) throw fail(404, 'Banner not found');
     const banner = await store.v8Update('banners', existing.id,
@@ -999,7 +1130,7 @@ function createAdminV8(ctx) {
     io.emit('config:banners', {});
     res.json({ banner });
   }));
-  app.delete('/api/admin/banners/:id', auth, anyPerm('banners.manage'), wrap(async (req, res) => {
+  app.delete('/api/admin/banners/:id', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (req, res) => {
     if (!(await store.v8Delete('banners', req.params.id))) throw fail(404, 'Banner not found');
     await logAdmin(req, 'banner.delete', 'banner', req.params.id, {});
     io.emit('config:banners', {});
@@ -1151,7 +1282,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '8.1.0', uptimeSeconds: Math.round(process.uptime()),
+      version: '9.0.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {
@@ -1161,6 +1292,11 @@ function createAdminV8(ctx) {
       },
       email: { configured: emailConfigured(), provider: emailProvider() },
       push: { configured: pushConfigured() },
+      billing: { stripeConfigured: !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID) },
+      staffClock: {
+        clockInRequired: settingsCache.staff?.clockInRequired !== false,
+        faceClockRequired: settingsCache.staff?.faceClockRequired !== false,
+      },
       keepAlive: { lastPingAt, note: lastPingAt ? 'Last /api/ping received' : 'No ping received since this server start' },
       memory: { rssMb: Math.round(mem.rss / 1048576), heapUsedMb: Math.round(mem.heapUsed / 1048576) },
       onlineNow: onlineIds().length,
@@ -1172,6 +1308,7 @@ function createAdminV8(ctx) {
   /* ---------- background jobs: scheduled + alerts ---------- */
   let lastAlertCheck = 0;
   async function jobs() {
+    try { await autoCloseStaleAll(); } catch (e) { noteError(e); }
     try {
       const scheduled = await store.v8List('scheduled_announcements');
       for (const row of scheduled) {
@@ -1210,10 +1347,12 @@ function createAdminV8(ctx) {
     loadFlags, flags, flagOn, guardFlag, maybeApproval, approvalResponse,
     loadSettings, settings, saveSettings,
     sendAnnouncement, recordSearch, presenceSocket, onlineIds, jobs,
-    noteError, recomputeEmployee, metaOf,
+    noteError, recomputeEmployee, metaOf, notifyStaff, notifySupers, staffUsers,
+    openRecord, autoCloseStaleFor, autoCloseStaleAll, publicBanner,
+    setApprovalExecutor: (fn) => { extraApprovalExecutor = fn; },
     notePing: () => { lastPingAt = new Date().toISOString(); },
     noteYtCall: (units = 1) => { ytCalls += 1; ytUnitsEstimate += units; },
-    healthExtra: () => ({ adminV8: true, lastPingAt }),
+    healthExtra: () => ({ adminV8: true, adminV9: true, lastPingAt }),
   };
 }
 

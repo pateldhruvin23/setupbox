@@ -340,3 +340,72 @@
 .adm-widget-grid{align-items:start}
 .adm-nav button{min-height:37px;padding:7px 10px}
 .adm-nav-group{margin-bottom:6px}
+
+/* ---- v9: attachments, face clock, ID card, rota, offers ---- */
+.adm-attach{display:grid;gap:8px;margin:10px 0}
+.adm-attach-label{font-weight:650;font-size:.9rem}
+.adm-attach-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.adm-attach-row .adm-input{flex:1;min-width:180px}
+.adm-attach-list{display:flex;gap:8px;flex-wrap:wrap}
+.adm-attach-chip{display:inline-flex;align-items:center;gap:7px;background:#f3f4f6;
+  border:1px solid var(--adm-border);border-radius:999px;padding:4px 10px 4px 4px;
+  font-size:.82rem;font-weight:600;max-width:100%}
+.adm-attach-chip button{border:0;background:none;cursor:pointer;font-size:1rem;line-height:1}
+.adm-attach-thumb{width:44px;height:32px;object-fit:cover;border-radius:7px}
+.adm-attach-gallery{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.adm-attach-media{max-width:min(320px,100%);max-height:220px;border-radius:10px;object-fit:cover}
+.adm-face{display:grid;gap:12px;justify-items:center;text-align:center}
+.adm-face-video{position:relative;width:min(420px,100%);aspect-ratio:4/3;
+  background:#111827;border-radius:16px;overflow:hidden}
+.adm-face-video video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.adm-face-ring{position:absolute;inset:12% 26%;border:3px dashed rgba(255,255,255,.75);
+  border-radius:50%;pointer-events:none}
+.adm-gate-card{max-width:560px;width:100%}
+.adm-modal-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.55);
+  display:grid;place-items:center;z-index:80;padding:16px;overflow-y:auto}
+.adm-modal{background:#fff;border-radius:16px;padding:22px;width:min(520px,100%);
+  display:grid;gap:14px;box-shadow:0 24px 60px rgba(0,0,0,.25)}
+.adm-modal h3{margin:0}
+.adm-idgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px}
+.adm-idcard{border:1px solid var(--adm-border-strong);border-radius:16px;overflow:hidden;
+  background:linear-gradient(135deg,#0f766e,#155e75);color:#fff;max-width:420px}
+.adm-idcard-head{display:flex;justify-content:space-between;padding:12px 16px;
+  font-weight:800;letter-spacing:.04em}
+.adm-idcard-head span{opacity:.85;font-size:.78rem}
+.adm-idcard-body{display:flex;gap:14px;padding:4px 16px 16px;align-items:center;min-width:0}
+.adm-idcard-body img{width:84px;height:84px;border-radius:12px;object-fit:cover;flex:none;
+  border:2px solid rgba(255,255,255,.5)}
+.adm-idcard-initial{width:84px;height:84px;border-radius:12px;flex:none;display:grid;
+  place-items:center;background:rgba(255,255,255,.18);font-size:2rem;font-weight:800}
+.adm-idcard-body div{display:grid;min-width:0}
+.adm-idcard-body strong{font-size:1.08rem;overflow-wrap:anywhere}
+.adm-idcard-body small{opacity:.9;overflow-wrap:anywhere}
+.adm-rota{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.adm-rota-day{background:#f9fafb;border:1px solid var(--adm-border);border-radius:10px;
+  padding:10px;display:grid;gap:8px;align-content:start;min-width:0}
+.adm-rota-day h4{margin:0;font-size:.82rem;color:var(--adm-muted)}
+.adm-rota-shift{display:grid;gap:3px;background:#fff;border:1px solid var(--adm-border);
+  border-radius:9px;padding:8px;min-width:0}
+.adm-rota-shift small{color:var(--adm-muted)}
+.adm-rota-swap{display:grid;gap:5px}
+.adm-rota-swap select{min-width:0;width:100%}
+@media(max-width:1100px){.adm-rota{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:680px){.adm-rota{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.adm-inline-form{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.adm-chip-row{display:flex;gap:7px;flex-wrap:wrap;margin:6px 0 12px}
+.adm-kb-body{display:block;white-space:pre-wrap;margin-top:8px;color:var(--adm-text);
+  font-weight:450;overflow-wrap:anywhere}
+.adm-offer-preview{display:grid;gap:6px;border-radius:14px;padding:18px;margin-bottom:14px;
+  overflow:hidden}
+.adm-offer-preview img,.adm-offer-preview video{max-height:180px;width:100%;
+  object-fit:cover;border-radius:10px}
+.adm-offer-preview strong{font-size:1.15rem}
+.adm-offer-cta{justify-self:start;background:rgba(255,255,255,.22);border-radius:999px;
+  padding:5px 13px;font-weight:750;font-size:.85rem}
+.adm-banner-preview video{max-height:120px;border-radius:9px;object-fit:cover}
+.adm-payslip{border:2px solid var(--adm-border-strong)}
+@media print{
+  .adm-side,.adm-mobilebar,.adm-head,.adm-toolbar,.adm-banner{display:none!important}
+  .adm-layout{grid-template-columns:1fr}
+  .adm-main{max-width:none}
+}

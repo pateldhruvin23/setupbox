@@ -91,7 +91,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '8.1.0');
+  assert.equal(health.version, '9.0.0');
   assert.equal(health.features.logoOverlay, true);
   assert.equal(health.features.globalSettings, true);
   const call = async (method, url, { token, body } = {}) => {
@@ -110,6 +110,12 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
     { body: { email: 'demo@example.com', password: 'demo1234' } });
   const admin = demo.data.token;
   assert.ok(admin, 'demo super admin login');
+  // v9: employees must clock in (face) before admin access by
+  // default; this suite tests v8.1 settings, so turn the gate off.
+  await call('PATCH', '/api/admin/settings', {
+    token: admin,
+    body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
+  });
   const reg = await call('POST', '/api/auth/register',
     { body: { email: 'viewer@example.com', password: 'viewer1234', name: 'Viewer' } });
   const viewer = reg.data.token;

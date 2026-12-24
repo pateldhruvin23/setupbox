@@ -32,9 +32,13 @@ const APPROVAL_ACTIONS = [
   { key: 'settings.change', label: 'Change global user-side settings' },
   { key: 'announcement.all', label: 'Announcement to everyone' },
   { key: 'data.export', label: 'Export data (CSV)' },
+  { key: 'premium.grant', label: 'Grant premium to a user' },
+  { key: 'promo.create', label: 'Create a promo code' },
+  { key: 'payroll.export', label: 'Export payroll (CSV)' },
+  { key: 'attendance.delete', label: 'Delete an attendance record' },
 ];
 const APPROVAL_KEYS = APPROVAL_ACTIONS.map((a) => a.key);
-const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'settings.change', 'announcement.all', 'data.export'];
+const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'settings.change', 'announcement.all', 'data.export', 'premium.grant', 'payroll.export', 'attendance.delete'];
 const normalizeApprovalRequired = (input) => (Array.isArray(input)
   ? [...new Set(input.filter((k) => APPROVAL_KEYS.includes(k)))]
   : [...DEFAULT_APPROVAL_REQUIRED]);

@@ -18,6 +18,7 @@ import StudioLogoOverlay from './StudioLogoOverlay.jsx';
 import { useGlobalConfig, useGlobalSettings } from './globalConfig.js';
 import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
 import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
+import { HomeOffers, PremiumPanel } from './Premium.jsx';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
   trackEvent, usePlaybackAnalytics,
@@ -676,6 +677,7 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
       </section>
 
       <HomeRows user={user} />
+      <HomeOffers user={user} />
       <FeaturedRow user={user} />
       <div className="section-head">
         <p className="eyebrow"><Icon d={I.spark} size={14} /> One box, every screen</p>
@@ -2462,7 +2464,7 @@ function Remote({ user, theme, onTheme }) {
 /* ------------------------------------------------------------------ */
 /* Studio (admin): channels, shows, scheduling, sharing, import        */
 /* ------------------------------------------------------------------ */
-const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false, category: 'General', logoOnVideo: false });
+const emptyChannelForm = () => ({ name: '', description: '', channelNumber: '', logoUrl: '', isPublic: false, premiumOnly: false, category: 'General', logoOnVideo: false });
 function channelPayload(f) {
   return {
     name: f.name,
@@ -2470,6 +2472,7 @@ function channelPayload(f) {
     channelNumber: f.channelNumber === '' || f.channelNumber == null ? null : Number(f.channelNumber),
     logoUrl: f.logoUrl || null,
     isPublic: !!f.isPublic,
+    premiumOnly: !!f.premiumOnly,
     category: f.category || 'General',
     // Only the create form sends this; edit uses the Logo on video section.
     ...(f.logoOnVideo ? { logoOverlay: { enabled: true } } : {}),
@@ -2777,6 +2780,13 @@ function ChannelFields({ form, setForm, setError, idPrefix, showLogoOnVideo = fa
           onChange={(e) => setForm({ ...form, isPublic: e.target.checked })} />
         <span>Public channel
           <small>Listed in the Channel Store so anyone can add it to their line-up as view-only. Private channels are only visible to members and people with the share code.</small>
+        </span>
+      </label>
+      <label className="toggle-row">
+        <input type="checkbox" checked={!!form.premiumOnly}
+          onChange={(e) => setForm({ ...form, premiumOnly: e.target.checked })} />
+        <span>Premium-only channel
+          <small>Only Premium users can add/watch this channel. Needs Premium on your account (Profile → Premium).</small>
         </span>
       </label>
     </>
@@ -3908,6 +3918,7 @@ function Studio({ user }) {
         channelNumber: d.channel.channelNumber ?? '',
         logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
         isPublic: !!d.channel.isPublic,
+        premiumOnly: !!d.channel.premiumOnly,
         category: d.channel.category || 'General',
       });
     }
@@ -4177,6 +4188,7 @@ function Studio({ user }) {
                     channelNumber: d.channel.channelNumber ?? '',
                     logoUrl: d.channel.logoUrl || d.channel.logo_url || '',
                     isPublic: !!d.channel.isPublic,
+                    premiumOnly: !!d.channel.premiumOnly,
                     category: d.channel.category || 'General',
                   });
                 } else {
@@ -4456,6 +4468,7 @@ function Profile({ user, setUser, theme, onTheme }) {
           {verified
             ? <span className="verified-badge"><Icon d={I.check} size={13} /> Verified</span>
             : <span className="viewonly-badge">Not verified</span>}
+          {user.isPremium && <> · <span className="verified-badge">Premium</span></>}
           {user.role && <> · {user.role}</>}
           {memberSince && <> · Member since {new Date(memberSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</>}
         </p>
@@ -4491,6 +4504,8 @@ function Profile({ user, setUser, theme, onTheme }) {
           </div>
         )}
       </section>
+
+      <PremiumPanel user={user} setUser={setUser} />
 
       <section className="panel" aria-label="Playback">
         <h2>Playback</h2>
@@ -4883,8 +4898,11 @@ function AdminBanners({ user }) {
     <div className="admin-banners">
       {config.banners.map((b) => {
         const inner = (<>
-          {b.imageUrl && <img src={b.imageUrl} alt="" />}
-          <span><strong>{b.title}</strong>{b.text && <small>{b.text}</small>}</span>
+          {b.mediaType === 'video' && b.mediaUrl
+            ? <video src={b.mediaUrl} autoPlay muted loop playsInline />
+            : (b.mediaUrl || b.imageUrl) && <img src={b.mediaUrl || b.imageUrl} alt="" />}
+          <span><strong>{b.title}</strong>{b.text && <small>{b.text}</small>}
+            {b.ctaLabel && <small className="admin-banner-cta">{b.ctaLabel} →</small>}</span>
         </>);
         const style = { background: b.bg, color: b.fg };
         return b.linkUrl

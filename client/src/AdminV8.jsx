@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, API_BASE, getToken, getSocket } from './api.js';
 import { fmtNum } from './v6.js';
+import { AttachmentField, AttachmentList, FaceClockButton } from './AdminV9.jsx';
 
 /** v8 advanced admin sections (white theme, adm-* classes). */
 const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', {
@@ -433,10 +434,9 @@ export function AttendanceTab({ setError, setNotice, can }) {
             : 'Not clocked in.'} · {fmtH(weekHours)} in the last 7 days.
         </p>
         <div className="adm-toolbar">
-          {!mineToday && <button type="button" className="adm-btn adm-btn--primary" onClick={() => act('clock-in')}>Clock in</button>}
+          <FaceClockButton setError={setError} setNotice={setNotice} onChange={reload} />
           {mineToday && !mineToday.onBreak && <button type="button" className="adm-btn" onClick={() => act('break-start')}>Start break</button>}
           {mineToday?.onBreak && <button type="button" className="adm-btn" onClick={() => act('break-end')}>End break</button>}
-          {mineToday && <button type="button" className="adm-btn adm-btn--danger" onClick={() => act('clock-out')}>Clock out</button>}
           {(can('attendance.manage') || can('data.export')) && (
             <button type="button" className="adm-btn"
               onClick={() => downloadCsv('/api/admin/attendance/export', 'setupbox-attendance.csv', setError)}>Export CSV</button>
@@ -460,27 +460,9 @@ export function AttendanceTab({ setError, setNotice, can }) {
   );
 }
 
-/* Clock button for sidebar (all staff) */
-export function ClockButton({ setError, setNotice }) {
-  const [open, setOpen] = useState(null);
-  const load = useCallback(() => {
-    api('/api/admin/attendance?days=1').then((d) => {
-      setOpen((d.mine || []).find((r) => !r.clockOutAt) || false);
-    }).catch(() => setOpen(false));
-  }, []);
-  useEffect(load, [load]);
-  if (open === null) return null;
-  const act = async () => {
-    try {
-      await api(`/api/admin/attendance/${open ? 'clock-out' : 'clock-in'}`, { method: 'POST' });
-      setNotice(open ? 'Clocked out.' : 'Clocked in.'); load();
-    } catch (e) { setError(e); }
-  };
-  return (
-    <button type="button" className="adm-btn adm-clock" onClick={act}>
-      {open ? `Clock out · ${fmtH(open.workedSeconds)}` : 'Clock in'}
-    </button>
-  );
+/* Clock button for sidebar (all staff) — face scan version. */
+export function ClockButton(props) {
+  return <FaceClockButton {...props} />;
 }
 
 /* ---------- 6 Performance ---------- */
@@ -525,6 +507,7 @@ export function ChatTab({ setError, me }) {
   const [active, setActive] = useState(null); // {type:'channel'|'dm', id, label}
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
+  const [attachments, setAttachments] = useState([]);
   const [typing, setTyping] = useState('');
   const [newChannel, setNewChannel] = useState('');
   const bottomRef = useRef(null);
@@ -563,14 +546,16 @@ export function ChatTab({ setError, me }) {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   if (!data) return <div className="adm-skel" />;
   const send = async () => {
-    if (!text.trim() || !active) return;
+    if ((!text.trim() && !attachments.length) || !active) return;
     try {
       const d = await api('/api/admin/chat/messages', {
         method: 'POST',
-        body: active.type === 'channel' ? { channelId: active.id, text } : { dmUserId: active.id, text },
+        body: active.type === 'channel'
+          ? { channelId: active.id, text, attachments }
+          : { dmUserId: active.id, text, attachments },
       });
       setMessages((m) => [...m.filter((x) => x.id !== d.message.id), d.message]);
-      setText('');
+      setText(''); setAttachments([]);
     } catch (e) { setError(e); }
   };
   const pinned = messages.filter((m) => m.pinned);
@@ -613,7 +598,8 @@ export function ChatTab({ setError, me }) {
           {messages.map((m) => (
             <div key={m.id} className={`adm-msg ${m.senderId === me.user.id ? 'mine' : ''}`}>
               <strong>{m.senderName}</strong>
-              <span>{m.text}</span>
+              {m.text && <span>{m.text}</span>}
+              <AttachmentList attachments={m.attachments} />
               <small>{fmtDT(m.createdAt)}{m.pinned ? ' · pinned' : ''}
                 <button type="button" className="adm-link-btn" onClick={async () => {
                   await api(`/api/admin/chat/messages/${m.id}/pin`, { method: 'POST' }).catch(setError);
@@ -625,6 +611,7 @@ export function ChatTab({ setError, me }) {
           <div ref={bottomRef} />
         </div>
         {typing && <p className="adm-muted adm-small">{typing}</p>}
+        <AttachmentField label="Attach image / video" value={attachments} onChange={setAttachments} />
         <div className="adm-chat-compose">
           <input value={text} placeholder="Message staff…" aria-label="Message"
             onChange={(e) => {
@@ -644,6 +631,7 @@ export function ChatTab({ setError, me }) {
 export function ApprovalsTab({ setError, setNotice, can }) {
   const { data, reload } = useLoad('/api/admin/approvals', setError);
   const [problem, setProblem] = useState({ title: '', body: '', priority: 'normal' });
+  const [proof, setProof] = useState([]);
   if (!data) return <div className="adm-skel" />;
   const decide = async (a, approve) => {
     const note = window.prompt(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
@@ -663,6 +651,7 @@ export function ApprovalsTab({ setError, setNotice, can }) {
           {a.body ? ` · ${a.body}` : ''}
           {a.result ? ` · ${a.result}` : ''}
           {a.decisionNote ? ` · note: ${a.decisionNote}` : ''}</small>
+        <AttachmentList attachments={a.attachments} />
       </span>
       <span className={`adm-badge ${a.status === 'approved' ? 'adm-badge--ok' : a.status === 'rejected' ? 'adm-badge--bad' : 'adm-badge--accent'}`}>
         {a.status}
@@ -693,10 +682,11 @@ export function ApprovalsTab({ setError, setNotice, can }) {
         </div>
         <label className="adm-field">Details<textarea rows="2" value={problem.body}
           onChange={(e) => setProblem({ ...problem, body: e.target.value })} /></label>
+        <AttachmentField label="Proof (image / video — upload or link)" value={proof} onChange={setProof} />
         <button type="button" className="adm-btn adm-btn--primary" onClick={async () => {
           try {
-            await api('/api/admin/problems', { method: 'POST', body: problem });
-            setProblem({ title: '', body: '', priority: 'normal' });
+            await api('/api/admin/problems', { method: 'POST', body: { ...problem, attachments: proof } });
+            setProblem({ title: '', body: '', priority: 'normal' }); setProof([]);
             setNotice('Problem sent to the super admin.'); reload();
           } catch (e) { setError(e); }
         }}>Send to super admin</button>
@@ -835,7 +825,7 @@ export function ScheduledTab({ setError, setNotice }) {
 export function BannersTab({ setError, setNotice }) {
   const { data, reload } = useLoad('/api/admin/banners', setError);
   const empty = {
-    title: '', text: '', imageUrl: '', linkUrl: '', bg: '#0e7490', fg: '#ffffff',
+    title: '', text: '', media: [], linkUrl: '', ctaLabel: '', bg: '#0e7490', fg: '#ffffff',
     kind: 'banner', audience: 'all', startsAt: '', endsAt: '', enabled: true,
   };
   const [form, setForm] = useState(empty);
@@ -844,7 +834,7 @@ export function BannersTab({ setError, setNotice }) {
   const save = async () => {
     try {
       const body = {
-        ...form,
+        ...form, media: undefined, mediaUrl: form.media[0]?.url || '',
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
         endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
       };
@@ -857,7 +847,9 @@ export function BannersTab({ setError, setNotice }) {
     <>
       <section className="adm-card"><h3>{editingId ? 'Edit banner' : 'New banner / notice'}</h3>
         <div className="adm-banner-preview" style={{ background: form.bg, color: form.fg }}>
-          {form.imageUrl && <img src={form.imageUrl} alt="" />}
+          {form.media[0] && (form.media[0].url.startsWith('data:video') || /\.(mp4|webm)$/i.test(form.media[0].url)
+            ? <video src={form.media[0].url} autoPlay muted loop playsInline />
+            : <img src={form.media[0].url} alt="" />)}
           <strong>{form.title || 'Banner title'}</strong><span>{form.text || 'Banner text preview'}</span>
         </div>
         <div className="adm-form-grid">
@@ -870,8 +862,16 @@ export function BannersTab({ setError, setNotice }) {
             </select></label>
           <label className="adm-field">Link URL<input value={form.linkUrl} placeholder="/guide"
             onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} /></label>
-          <label className="adm-field">Image URL<input value={form.imageUrl}
-            onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} /></label>
+          <label className="adm-field">Audience
+            <select value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value })}>
+              <option value="all">Everyone</option>
+              <option value="free">Free users</option>
+              <option value="premium">Premium users</option>
+              <option value="verified">Verified</option>
+              <option value="new">New users</option>
+            </select></label>
+          <label className="adm-field">CTA button text<input value={form.ctaLabel}
+            onChange={(e) => setForm({ ...form, ctaLabel: e.target.value })} /></label>
           <label className="adm-field">Background<input type="color" value={form.bg}
             onChange={(e) => setForm({ ...form, bg: e.target.value })} /></label>
           <label className="adm-field">Text colour<input type="color" value={form.fg}
@@ -881,6 +881,8 @@ export function BannersTab({ setError, setNotice }) {
           <label className="adm-field">Ends<input type="datetime-local" value={form.endsAt}
             onChange={(e) => setForm({ ...form, endsAt: e.target.value })} /></label>
         </div>
+        <AttachmentField single label="Banner media (image / GIF / video — upload from device or link)"
+          value={form.media} onChange={(list) => setForm({ ...form, media: list })} />
         <label className="adm-field">Text<textarea rows="2" value={form.text}
           onChange={(e) => setForm({ ...form, text: e.target.value })} /></label>
         <Toggle label="Enabled" checked={form.enabled}
@@ -891,8 +893,8 @@ export function BannersTab({ setError, setNotice }) {
         {editingId && <button type="button" className="adm-btn" onClick={() => { setEditingId(null); setForm(empty); }}>Cancel edit</button>}
       </section>
       <section className="adm-card"><h3>Banners</h3>
-        {data.banners.length === 0 && <p className="adm-muted">No banners yet.</p>}
-        <ul className="adm-mini">{data.banners.map((b) => (
+        {data.banners.filter((b) => !['offer', 'ad', 'announcement'].includes(b.kind)).length === 0 && <p className="adm-muted">No banners yet. Homepage offers live in the Homepage offers tab.</p>}
+        <ul className="adm-mini">{data.banners.filter((b) => !['offer', 'ad', 'announcement'].includes(b.kind)).map((b) => (
           <li key={b.id}><span className="adm-swatch" style={{ background: b.bg }} />
             <span className="grow"><strong>{b.title || b.text}</strong>
               <small>{b.kind} · {b.audience}{b.startsAt ? ` · from ${fmtDT(b.startsAt)}` : ''}
@@ -903,7 +905,11 @@ export function BannersTab({ setError, setNotice }) {
             }} />
             <button type="button" className="adm-btn adm-btn--sm" onClick={() => {
               setEditingId(b.id);
-              setForm({ ...empty, ...b, startsAt: b.startsAt?.slice(0, 16) || '', endsAt: b.endsAt?.slice(0, 16) || '' });
+              setForm({
+                ...empty, ...b,
+                media: (b.mediaUrl || b.imageUrl) ? [{ url: b.mediaUrl || b.imageUrl, kind: b.mediaType }] : [],
+                startsAt: b.startsAt?.slice(0, 16) || '', endsAt: b.endsAt?.slice(0, 16) || '',
+              });
             }}>Edit</button>
             <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
               await api(`/api/admin/banners/${b.id}`, { method: 'DELETE' }).catch(setError); reload();
@@ -1224,6 +1230,31 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
         {toggle('Banners & notices', 'Homepage banners from Banners tab', 'home', 'banners')}
         {toggle('Continue watching row', 'Resume row on home', 'home', 'continueWatching')}
         {toggle('Recommendations rows', 'Favourite and recent channel rows on home', 'home', 'recommendations')}
+        {toggle('Offers & announcements section', 'Ads/offers/announcements carousel on homepage (Homepage offers tab)', 'home', 'offers')}
+      </section>
+
+      <section className="adm-card">
+        <h3>Staff clock-in & face scan</h3>
+        {toggle('Clock-in required for staff area', 'Employees cannot open admin until clocked in (super admin exempt)', 'staff', 'clockInRequired')}
+        {toggle('Face scan for clock in/out', 'Employees register their face once, then scan to clock in AND out. Admin can grant a one-time bypass or reset a face in Attendance control.', 'staff', 'faceClockRequired')}
+        <div className="adm-form-grid">
+          {field('Face match threshold (0.3 strict – 0.7 loose)', 'staff', 'faceThreshold', { type: 'number', min: 0.3, max: 0.7, step: 0.05 })}
+        </div>
+      </section>
+
+      <section className="adm-card">
+        <h3>Premium plan</h3>
+        {toggle('Premium enabled', 'Users can buy/redeem Premium in Profile', 'premium', 'enabled')}
+        {toggle('Premium-only channels', 'Premium users can mark channels premium-only in Studio', 'premium', 'premiumOnlyChannels')}
+        <div className="adm-form-grid">
+          {field('Price label', 'premium', 'priceLabel', { placeholder: '£4.99/month' })}
+          {field('Days per payment', 'premium', 'planDays', { type: 'number', min: 1, max: 366 })}
+          {field('Premium limit multiplier', 'premium', 'limitMultiplier', { type: 'number', min: 1, max: 100 })}
+        </div>
+        <p className="adm-muted adm-small">
+          Stripe checkout needs STRIPE_SECRET_KEY + STRIPE_PRICE_ID on Render.
+          Without them, users see a clear message and promo codes still work.
+        </p>
       </section>
 
       {editable && (

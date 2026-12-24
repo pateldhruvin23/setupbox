@@ -80,7 +80,11 @@ function memoryStore() {
   // v8 advanced admin collections (generic JSON records, mirrored in PG).
   const V8_COLLECTIONS = ['staff_roles','staff_tasks','attendance_records','staff_messages',
     'staff_chat_channels','approvals','scheduled_announcements','banners','feature_flags',
-    'alerts','search_logs','trusted_devices','global_settings'];
+    'alerts','search_logs','trusted_devices','global_settings',
+    // v9: premium/promo/billing, leave, rota, onboarding, KB, meetings, files.
+    'promo_codes','promo_redemptions','billing_invoices','leave_requests','holidays',
+    'shift_rota','shift_swaps','onboarding_templates','onboarding_records','kb_articles',
+    'meetings','staff_folders','staff_files'];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
   const assignDefined = (row, patch) => {
@@ -173,6 +177,7 @@ function memoryStore() {
       row.programmingSettings = parseJson(row.programmingSettings);
       row.logoOverlay = parseJson(row.logoOverlay);
       row.featured = !!row.featured; row.hiddenFromStore = !!row.hiddenFromStore;
+      row.premiumOnly = !!row.premiumOnly;
       channels.set(row.id, row);
       members.set(mkey(row.id, row.ownerId), { channelId: row.id, userId: row.ownerId, role: 'owner', source: 'owner' });
       return row;
@@ -703,7 +708,23 @@ CREATE TABLE IF NOT EXISTS search_logs (id TEXT PRIMARY KEY, data TEXT NOT NULL 
 CREATE TABLE IF NOT EXISTS trusted_devices (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- v8.1: channel logo overlay (JSON per channel) + global user-side settings.
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS logo_overlay TEXT;
-CREATE TABLE IF NOT EXISTS global_settings (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS global_settings (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v9: premium-only channels + generic JSON tables for premium/promo/
+-- billing, leave, rota, onboarding, knowledge base, meetings, files.
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS premium_only BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS promo_codes (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS promo_redemptions (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS billing_invoices (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS leave_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS holidays (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS shift_rota (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS shift_swaps (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS onboarding_templates (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS onboarding_records (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS kb_articles (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS staff_folders (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS staff_files (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -733,7 +754,7 @@ function pgStore(connectionString) {
     channelNumber: r.channel_number ?? null, logoUrl: r.logo_url || '', isPublic: !!r.is_public,
     category: r.category || '', programmingSettings: parseJson(r.programming_settings),
     logoOverlay: parseJson(r.logo_overlay),
-    featured: !!r.featured, hiddenFromStore: !!r.hidden_from_store,
+    featured: !!r.featured, hiddenFromStore: !!r.hidden_from_store, premiumOnly: !!r.premium_only,
     createdAt: r.created_at,
     ...(r.my_role ? { myRole: r.my_role } : {}),
     ...(r.my_source ? { source: r.my_source, memberSource: r.my_source } : {}),
@@ -812,6 +833,12 @@ function pgStore(connectionString) {
     scheduled_announcements: 'scheduled_announcements', banners: 'banners',
     feature_flags: 'feature_flags', alerts: 'alerts', search_logs: 'search_logs',
     trusted_devices: 'trusted_devices', global_settings: 'global_settings',
+    promo_codes: 'promo_codes', promo_redemptions: 'promo_redemptions',
+    billing_invoices: 'billing_invoices', leave_requests: 'leave_requests',
+    holidays: 'holidays', shift_rota: 'shift_rota', shift_swaps: 'shift_swaps',
+    onboarding_templates: 'onboarding_templates', onboarding_records: 'onboarding_records',
+    kb_articles: 'kb_articles', meetings: 'meetings',
+    staff_folders: 'staff_folders', staff_files: 'staff_files',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -888,11 +915,11 @@ function pgStore(connectionString) {
         number = nextChannelNumber(owned);
       }
       const row = channel(await one(
-        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public,featured,hidden_from_store,category,programming_settings,logo_overlay) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *',
+        'INSERT INTO channels(id,owner_id,name,description,share_code,channel_number,logo_url,is_public,featured,hidden_from_store,category,programming_settings,logo_overlay,premium_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *',
         [id(), c.ownerId, c.name, c.description || '', code(8), number, c.logoUrl || '', !!c.isPublic,
           !!c.featured, !!c.hiddenFromStore, c.category || '',
           c.programmingSettings ? JSON.stringify(c.programmingSettings) : null,
-          c.logoOverlay ? JSON.stringify(c.logoOverlay) : null]));
+          c.logoOverlay ? JSON.stringify(c.logoOverlay) : null, !!c.premiumOnly]));
       await q("INSERT INTO channel_members(channel_id,user_id,role,source) VALUES($1,$2,'owner','owner')", [row.id, c.ownerId]);
       return row;
     },
@@ -920,12 +947,12 @@ function pgStore(connectionString) {
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
       return channel(await one(
         `UPDATE channels SET name=$2, description=$3, share_code=$4, channel_number=$5, logo_url=$6, is_public=$7,
-           featured=$8, hidden_from_store=$9, category=$10, programming_settings=$11, logo_overlay=$12
+           featured=$8, hidden_from_store=$9, category=$10, programming_settings=$11, logo_overlay=$12, premium_only=$13
          WHERE id=$1 RETURNING *`,
         [cid, n.name, n.description || '', n.shareCode, n.channelNumber ?? null, n.logoUrl || '', !!n.isPublic,
           !!n.featured, !!n.hiddenFromStore, n.category || '',
           n.programmingSettings ? JSON.stringify(n.programmingSettings) : null,
-          n.logoOverlay ? JSON.stringify(n.logoOverlay) : null]));
+          n.logoOverlay ? JSON.stringify(n.logoOverlay) : null, !!n.premiumOnly]));
     },
     async deleteChannel(cid) { await q('DELETE FROM channels WHERE id=$1', [cid]); },
     async addMember(channelId, userId, role, source = 'share') {
