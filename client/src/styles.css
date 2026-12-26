@@ -2374,3 +2374,82 @@ video.overlay-media-thumb{object-fit:cover}
 @media(max-width:640px){
   .offers-scroll{grid-auto-columns:minmax(230px,86vw)}
 }
+
+/* ---------- v10: SetupBox AI, uploader, notifications, exact volume ---------- */
+.ai-panel{margin:18px 0}
+.ai-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ai-chip{border:1px solid var(--line,rgba(255,255,255,.16));background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:7px 12px;cursor:pointer;font:inherit;font-size:.86rem}
+.ai-chip:hover{background:rgba(94,234,212,.16)}
+.ai-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+.ai-grid label{display:grid;gap:6px;font-size:.88rem}
+.ai-preview{margin-top:14px;border-top:1px solid rgba(255,255,255,.12);padding-top:14px}
+.ai-plan-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.ai-logo{width:72px;height:72px;border-radius:16px;object-fit:cover;flex:0 0 auto}
+.ai-show-list{display:grid;gap:8px;max-height:340px;overflow:auto;margin:12px 0;padding-right:4px}
+.ai-show{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid rgba(255,255,255,.1);border-radius:12px;cursor:pointer}
+.ai-show img{width:84px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;flex:0 0 auto}
+.ai-show span{display:grid;gap:2px;min-width:0}
+.ai-show small{opacity:.75}
+.ai-history{list-style:none;padding:0;margin:10px 0;display:grid;gap:6px;font-size:.9rem}
+.ai-out{white-space:pre-wrap;background:rgba(255,255,255,.05);border-radius:12px;padding:12px}
+.channel-bell{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:inherit;cursor:pointer;flex:0 0 auto}
+.channel-bell.off{opacity:.55}
+.channel-bell.off::after{content:"";position:absolute;width:22px;height:2px;background:currentColor;transform:rotate(-45deg);border-radius:2px}
+.store-card-head{display:flex;gap:8px;align-items:flex-start}
+.store-card-head .channel-bell{margin-left:auto}
+.ai-home{margin:18px 0}
+.ai-search{display:flex;gap:10px;flex-wrap:wrap}
+.ai-search input{flex:1 1 260px}
+.ai-results{display:grid;gap:14px;margin:14px 0}
+.ai-rec-row{display:flex;gap:12px;overflow-x:auto;padding:6px 2px 12px;scroll-snap-type:x proximity}
+.ai-rec-row .home-chan-chip{min-width:210px;max-width:260px;scroll-snap-align:start;text-align:left}
+.ai-chip-logo{width:44px;height:44px;border-radius:12px;object-fit:cover}
+.remote-vol-slider{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;margin:14px 4px 4px;font-size:.9rem}
+.remote-vol-slider input[type="range"]{width:100%;accent-color:#2dd4bf;min-height:36px}
+.mtv-vol-label{font-variant-numeric:tabular-nums;font-weight:700;min-width:44px;text-align:right}
+.pref-row--master{border:1px solid rgba(94,234,212,.35);border-radius:14px;padding:12px;margin-bottom:10px}
+@media (max-width:640px){
+  .ai-show img{width:64px}
+  .ai-plan-head{align-items:flex-start}
+  .remote-vol-slider{grid-template-columns:1fr}
+  .ai-search .btn{width:100%}
+}
+
+/* ---------- v10.1: AI chat, health, subtitles, scheduler ---------- */
+.ai-chip.on{background:rgba(94,234,212,.28);border-color:rgba(94,234,212,.6)}
+.wtw-log{display:grid;gap:10px;max-height:460px;overflow:auto;padding:4px 2px;margin:10px 0}
+.wtw--compact .wtw-log{max-height:52vh}
+.wtw-msg{max-width:92%;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.06)}
+.wtw-msg p{margin:0}
+.wtw-msg--me{justify-self:end;background:rgba(45,212,191,.22)}
+.wtw-msg--ai{justify-self:start}
+.wtw-picks{display:grid;gap:10px;margin-top:10px}
+.wtw-pick{display:flex;gap:12px;align-items:flex-start;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:10px}
+.wtw-pick img{width:112px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;flex:0 0 auto}
+.wtw-pick>div{display:grid;gap:2px;min-width:0}
+.wtw-pick small{opacity:.8}
+.wtw-fab{position:fixed;right:16px;bottom:86px;z-index:60;border:0;border-radius:999px;padding:12px 18px;font:inherit;font-weight:800;cursor:pointer;color:#042f2e;background:linear-gradient(135deg,#5eead4,#22d3ee);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.wtw-pop{position:fixed;right:12px;bottom:140px;z-index:61;width:min(460px,calc(100vw - 24px));max-height:78vh;overflow:auto;border-radius:20px;background:var(--panel,#0b2e3d);box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 14px}
+.wtw-pop .ai-panel{margin:8px 0}
+.wtw-close{float:right;border:0;background:transparent;color:inherit;font-size:26px;cursor:pointer;line-height:1;padding:6px}
+.health-head{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.health-score{font-size:42px;font-weight:900;line-height:1;padding:14px 18px;border-radius:18px;background:rgba(255,255,255,.07)}
+.health-score small{font-size:16px;opacity:.7}
+.health-score--good{color:#5eead4}.health-score--mid{color:#fbbf24}.health-score--bad{color:#fb7185}
+.health-checks{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px}
+.health-checks li{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:9px 12px}
+.hour-chart{display:flex;align-items:flex-end;gap:3px;height:92px;margin:14px 0 6px;overflow-x:auto}
+.hour-bar{display:grid;justify-items:center;align-content:end;gap:4px;flex:1 0 18px}
+.hour-bar i{display:block;width:100%;max-width:22px;border-radius:6px 6px 2px 2px;background:rgba(94,234,212,.35)}
+.hour-bar i.peak{background:#2dd4bf}
+.hour-bar small{opacity:.7;font-size:.68rem}
+.subtitle-picker{display:inline-flex;gap:8px;align-items:center;font-size:.9rem}
+.subtitle-picker select{min-height:36px}
+.subtitle-overlay{position:absolute;left:50%;transform:translateX(-50%);bottom:12%;z-index:30;max-width:min(92%,900px);text-align:center;background:rgba(0,0,0,.72);color:#fff;font-size:clamp(15px,2.6vw,26px);font-weight:700;line-height:1.35;padding:6px 16px;border-radius:10px;pointer-events:none}
+.subtitle-overlay small{font-size:13px;font-weight:600}
+@media (max-width:640px){
+  .wtw-pick img{width:84px}
+  .wtw-fab{bottom:150px}
+  .wtw-pop{bottom:204px}
+  .subtitle-overlay{bottom:18%}
+}

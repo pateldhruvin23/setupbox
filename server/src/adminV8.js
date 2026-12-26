@@ -25,7 +25,7 @@ function createAdminV8(ctx) {
   } = ctx;
 
   const startedAt = new Date();
-  let lastPingAt = null;
+  let lastPingAt = null; let pingCount = 0;
   let ytCalls = 0; let ytUnitsEstimate = 0;
   const errorLog = [];
   const presence = new Map(); // userId -> { sockets:Set, lastSeen, channelId }
@@ -255,7 +255,13 @@ function createAdminV8(ctx) {
       if (target === 'premium') return v9.isPremium(u);
       return true;
     });
-    io.emit('notification:announcement', { announcement });
+    // v10: in-app announcements respect master/per-type prefs too.
+    const v10 = require('./v10');
+    for (const u of targets) {
+      if (v10.shouldNotify(u.notificationPrefs, 'announcements')) {
+        io.to(`user:${u.id}`).emit('notification:announcement', { announcement });
+      }
+    }
     const push = flagOn('push')
       ? await sendPushToUsers(targets.map((u) => u.id), { title, body, url }, 'announcements')
       : null;
@@ -290,7 +296,7 @@ function createAdminV8(ctx) {
     message: 'This is a major action — it has been sent to the super admin for approval and has not run yet.',
   });
 
-  let extraApprovalExecutor = null;
+  const extraApprovalExecutors = [];
   async function executeApproval(approval, actor) {
     const p = approval.payload || {};
     if (approval.action === 'user.delete') {
@@ -333,8 +339,9 @@ function createAdminV8(ctx) {
       return `Announcement sent to ${r.recipients} users`;
     }
     if (approval.action === 'data.export') return 'Export approved — requester can now download it';
-    if (extraApprovalExecutor) {
-      const done = await extraApprovalExecutor(approval, actor);
+    for (const fn of extraApprovalExecutors) {
+      // eslint-disable-next-line no-await-in-loop
+      const done = await fn(approval, actor);
       if (done) return done;
     }
     return 'Done';
@@ -1282,7 +1289,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '9.0.0', uptimeSeconds: Math.round(process.uptime()),
+      version: '10.1.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {
@@ -1297,7 +1304,7 @@ function createAdminV8(ctx) {
         clockInRequired: settingsCache.staff?.clockInRequired !== false,
         faceClockRequired: settingsCache.staff?.faceClockRequired !== false,
       },
-      keepAlive: { lastPingAt, note: lastPingAt ? 'Last /api/ping received' : 'No ping received since this server start' },
+      keepAlive: { lastPingAt, pingCount, startedAt: startedAt.toISOString(), uptimeSeconds: Math.round(process.uptime()), note: 'Render free tier sleeps after ~15 idle minutes; keep-alive pings every 5 min minimise wake-ups. First load after long idle can take up to a minute.' },
       memory: { rssMb: Math.round(mem.rss / 1048576), heapUsedMb: Math.round(mem.heapUsed / 1048576) },
       onlineNow: onlineIds().length,
       flags: flagsCache,
@@ -1349,8 +1356,8 @@ function createAdminV8(ctx) {
     sendAnnouncement, recordSearch, presenceSocket, onlineIds, jobs,
     noteError, recomputeEmployee, metaOf, notifyStaff, notifySupers, staffUsers,
     openRecord, autoCloseStaleFor, autoCloseStaleAll, publicBanner,
-    setApprovalExecutor: (fn) => { extraApprovalExecutor = fn; },
-    notePing: () => { lastPingAt = new Date().toISOString(); },
+    setApprovalExecutor: (fn) => { extraApprovalExecutors.push(fn); },
+    notePing: () => { lastPingAt = new Date().toISOString(); pingCount += 1; },
     noteYtCall: (units = 1) => { ytCalls += 1; ytUnitsEstimate += units; },
     healthExtra: () => ({ adminV8: true, adminV9: true, lastPingAt }),
   };

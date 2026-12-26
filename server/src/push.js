@@ -13,22 +13,28 @@
  * 404/410 to simulate a dead subscription (which is then deleted).
  */
 
-const PREF_KEYS = ['newUploads', 'reminders', 'announcements'];
+const PREF_KEYS = ['newUploads', 'reminders', 'announcements', 'offers', 'aiAdds'];
+const v10 = require('./v10');
 
 function defaultNotificationPrefs() {
-  return { newUploads: true, reminders: true, announcements: true };
+  return v10.defaultNotificationPrefs();
 }
 
 /** Merge stored/input prefs over the defaults; unknown keys are dropped. */
 function normalizeNotificationPrefs(input, current) {
-  const base = { ...defaultNotificationPrefs() };
-  for (const src of [current, input]) {
-    if (!src || typeof src !== 'object') continue;
-    for (const key of PREF_KEYS) {
-      if (src[key] !== undefined) base[key] = !!src[key];
+  // v10: master + per-type + per-channel (see v10.js). Merging order:
+  // current first, then input wins.
+  let out = v10.normalizeNotificationPrefs(current);
+  if (input && typeof input === 'object') {
+    out = v10.normalizeNotificationPrefs({ ...out, ...input, channels: { ...out.channels, ...(input.channels || {}) } });
+    // explicit channel re-enable (true) must clear a stored off
+    if (input.channels) {
+      for (const [cid, v] of Object.entries(input.channels)) {
+        if (v === true) delete out.channels[cid];
+      }
     }
   }
-  return base;
+  return out;
 }
 
 let webPushCache; // undefined = not tried yet, null = unavailable
@@ -93,7 +99,7 @@ function createPushSender({ store, env = process.env } = {}) {
    * service) are deleted. Never throws for per-subscription failures.
    * Returns { configured, sent, failed, removed, skippedUsers }.
    */
-  async function sendPushToUsers(userIds, payload, prefKey = null) {
+  async function sendPushToUsers(userIds, payload, prefKey = null, channelId = null) {
     const ids = [...new Set((userIds || []).filter(Boolean))];
     const result = {
       configured: config().configured || !!testTransport,
@@ -108,7 +114,8 @@ function createPushSender({ store, env = process.env } = {}) {
     const allowed = [];
     users.forEach((user, i) => {
       if (!user || user.banned) { result.skippedUsers += 1; return; }
-      if (prefKey && !normalizeNotificationPrefs(user.notificationPrefs)[prefKey]) {
+      // v10: master switch + per-type + per-channel filtering.
+      if (!v10.shouldNotify(user.notificationPrefs, prefKey, channelId)) {
         result.skippedUsers += 1; return;
       }
       allowed.push(ids[i]);

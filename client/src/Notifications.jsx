@@ -29,27 +29,36 @@ const PREF_ROWS = [
   ['newUploads', 'New uploads', 'When a channel you follow adds a new show or a followed YouTube channel uploads.'],
   ['reminders', 'Show reminders', 'Before a show you set a reminder for is about to start.'],
   ['announcements', 'Announcements', 'Occasional news from SetupBox.'],
+  ['offers', 'Offers & ads', 'Homepage offers and promotions.'],
+  ['aiAdds', 'AI auto-adds', 'When SetupBox AI adds shows to your channels.'],
 ];
 
 export function NotificationSettings() {
   const [state, setState] = useState(null);
-  const [prefs, setPrefs] = useState({ newUploads: true, reminders: true, announcements: true });
+  const [prefs, setPrefs] = useState({ master: true, newUploads: true, reminders: true, announcements: true, offers: true, aiAdds: true, channels: {} });
+  const [myChannels, setMyChannels] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const refresh = useCallback(async () => {
-    const [pushState, prefData] = await Promise.all([
+    const [pushState, prefData, chanData] = await Promise.all([
       getPushState().catch(() => null),
       api('/api/me/notification-prefs').catch(() => null),
+      api('/api/channels').catch(() => null),
     ]);
+    if (chanData?.channels) setMyChannels(chanData.channels);
     if (pushState) setState(pushState);
     const p = prefData?.prefs || prefData;
     if (p && typeof p === 'object') {
       setPrefs({
+        master: p.master !== false,
         newUploads: p.newUploads !== false,
         reminders: p.reminders !== false,
         announcements: p.announcements !== false,
+        offers: p.offers !== false,
+        aiAdds: p.aiAdds !== false,
+        channels: p.channels || {},
       });
     }
   }, []);
@@ -161,6 +170,14 @@ export function NotificationSettings() {
         )}
       </div>
 
+      <label className="pref-row pref-row--master">
+        <span>All notifications<small>Master switch — off stops every notification, whatever the switches below say.</small></span>
+        <span className="switch">
+          <input type="checkbox" checked={!!prefs.master} aria-label="All notifications"
+            onChange={(e) => setPref('master', e.target.checked)} />
+          <i aria-hidden="true" />
+        </span>
+      </label>
       <div className="pref-list">
         {PREF_ROWS.map(([key, label, hint]) => (
           <label key={key} className="pref-row">
@@ -174,6 +191,38 @@ export function NotificationSettings() {
           </label>
         ))}
       </div>
+      {myChannels.length > 0 && (
+        <>
+          <h3>Per-channel notifications</h3>
+          <p className="muted small">Turn a channel off here (or with its bell in Guide/Store) and it will never notify you.</p>
+          <div className="pref-list">
+            {myChannels.map((c) => {
+              const on = prefs.channels?.[c.id] !== false;
+              return (
+                <label key={c.id} className="pref-row">
+                  <span>{c.channelNumber ?? ''} {c.name}<small>{c.myRole || ''}</small></span>
+                  <span className="switch">
+                    <input type="checkbox" checked={on}
+                      aria-label={`Notifications for ${c.name}`}
+                      onChange={async (e) => {
+                        const next = { ...prefs, channels: { ...(prefs.channels || {}) } };
+                        if (e.target.checked) delete next.channels[c.id];
+                        else next.channels[c.id] = false;
+                        setPrefs(next);
+                        try {
+                          await api('/api/me/notifications/channel', {
+                            method: 'POST', body: { channelId: c.id, enabled: e.target.checked },
+                          });
+                        } catch { setPrefs(prefs); }
+                      }} />
+                    <i aria-hidden="true" />
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </>
+      )}
     </section>
   );
 }

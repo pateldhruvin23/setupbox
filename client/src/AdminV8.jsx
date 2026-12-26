@@ -1257,6 +1257,34 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
         </p>
       </section>
 
+      <section className="adm-card">
+        <h3>SetupBox AI (built-in) & uploaders</h3>
+        <p className="adm-muted adm-small">
+          AI works with no AI key (built-in smart engine). Optional OPENAI_API_KEY
+          on the server only polishes channel names/descriptions.
+          Studio is shown only to uploaders; existing channel owners/editors
+          and staff are grandfathered automatically.
+        </p>
+        {toggle('AI enabled (all AI features)', 'Master switch for SetupBox AI', 'ai', 'enabled')}
+        {toggle('AI channel generator', 'Create a whole channel from an idea in Studio', 'ai', 'channelGenerator')}
+        {toggle('AI auto-fill', 'Auto-add shows to existing channels, daily/weekly top-ups', 'ai', 'autoFill')}
+        {toggle('AI recommendations', 'For-you row on home', 'ai', 'recommendations')}
+        {toggle('AI smart search', 'Natural-language search on home', 'ai', 'smartSearch')}
+        {toggle('AI writer', 'Descriptions, tags, schedule optimiser, announcement writer', 'ai', 'writer')}
+        {toggle('AI analytics insights', 'Plain-English summary in Analytics', 'ai', 'insights')}
+        {toggle('AI help assistant', 'How-to answers, Hinglish aware', 'ai', 'helpAssistant')}
+        {toggle('AI cleanup suggestions', 'Duplicate / low-quality show checks in Studio', 'ai', 'cleanup')}
+        {toggle('AI what-to-watch chat', 'Chat picks from line-up + Store, Hinglish aware', 'ai', 'whatToWatch')}
+        {toggle('AI subtitle translate', 'English/Hindi/Gujarati captions for custom sources + YouTube track language', 'ai', 'subtitles')}
+        {toggle('AI channel health score', 'Studio score with one-tap fixes; admin worst-first list', 'ai', 'channelHealth')}
+        {toggle('AI best-time poster', 'Learns peak viewing hours, pins shows there', 'ai', 'bestTime')}
+        {toggle('AI title fixer', 'Bulk-clean clickbait titles, episode numbering, undo', 'ai', 'titleFixer')}
+        {toggle('AI duplicate + broken checker', 'Dead/private videos, duplicates, duration repair, weekly auto-check', 'ai', 'linkChecker')}
+        {toggle('AI playlist-to-channel', 'Paste playlist/channel/links, AI groups into themed channels', 'ai', 'playlistChannels')}
+        {toggle('AI staff scheduler', 'Auto weekly rota from availability, leave, fairness', 'ai', 'staffScheduler')}
+        {toggle('Uploader approval required', 'Off = instant self-serve opt-in. On = admin approves each request in Users.', 'uploader', 'approvalRequired')}
+      </section>
+
       {editable && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className="adm-btn adm-btn--primary" disabled={busy} onClick={save}>

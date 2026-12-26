@@ -71,6 +71,7 @@ const PERMISSION_DEFS = [
   { key: 'files.manage', group: 'Communication', label: 'Manage staff files', hint: 'Folders and folder permissions' },
   { key: 'offers.manage', group: 'Communication', label: 'Homepage offers & ads', hint: 'Ads / offers / announcements on the user homepage' },
   { key: 'face.manage', group: 'System', label: 'Face clock admin', hint: 'Reset employee face, grant one-time clock bypass' },
+  { key: 'rota.ai', group: 'People', label: 'AI staff scheduler', hint: 'Generate weekly rota with AI (publish approval-gated)' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);
 

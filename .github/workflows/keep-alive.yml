@@ -3,9 +3,9 @@ name: Keep backend awake
 # Render's free tier spins the backend down after ~15 minutes with no
 # inbound traffic, and the next visitor then waits ~1 minute for it to
 # wake. This workflow sends one tiny request to /api/ping every
-# 10 minutes — comfortably under the 15-minute idle limit, so the
-# server stays awake without hammering it (every minute would add
-# nothing but noise).
+# 5 minutes — comfortably under the 15-minute idle limit even when
+# GitHub delays a scheduled run, so the server stays awake without
+# hammering it (every minute would add nothing but noise).
 #
 # The ping MUST come from outside (GitHub) — a timer inside the server
 # can't run once the server has spun down.
@@ -19,7 +19,7 @@ name: Keep backend awake
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -29,13 +29,27 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - name: Ping backend
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL || 'https://setupbox-2xzt.onrender.com' }}
         run: |
           echo "Pinging $BACKEND_URL/api/ping"
-          curl -fsS --max-time 90 "$BACKEND_URL/api/ping"
-          echo
-          echo "Backend is awake."
+          for attempt in 1 2 3; do
+            if curl -fsS --max-time 90 "$BACKEND_URL/api/ping"; then
+              echo
+              echo "Backend is awake (attempt $attempt)."
+              exit 0
+            fi
+            echo "Ping attempt $attempt failed; retrying in 20s..."
+            sleep 20
+          done
+          echo "Backend did not answer after 3 attempts."
+          exit 1
+
+# FREE-HOURS WARNING: keeping one Render free service awake 24/7 uses
+# roughly 720-744 of the 750 free instance hours per month. Only keep
+# THIS one service awake — a second always-awake free service can
+# exhaust the allowance and Render may suspend free services until
+# the next month.

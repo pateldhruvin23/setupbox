@@ -30,6 +30,9 @@ const { createPushSender, normalizeNotificationPrefs } = require('./push');
 const { createAdminV8 } = require('./adminV8');
 const { createAdminV9 } = require('./adminV9');
 const v9 = require('./v9');
+const v10 = require('./v10');
+const { createAiV10 } = require('./aiV10');
+const { createAiV101 } = require('./aiV101');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
 const v81 = require('./v81');
@@ -45,8 +48,8 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-change-me';
 const store = createStore();
 const pushSender = createPushSender({ store });
 /** Fire-and-forget push; failures never break the request that triggered it. */
-const sendPushToUsers = (userIds, payload, prefKey) =>
-  pushSender.sendPushToUsers(userIds, payload, prefKey)
+const sendPushToUsers = (userIds, payload, prefKey, channelId = null) =>
+  pushSender.sendPushToUsers(userIds, payload, prefKey, channelId)
     .catch((e) => { console.error('[push]', e.message); return null; });
 
 const app = express();
@@ -113,6 +116,13 @@ const publicUser = (u) => ({
   // v9 premium summary (badge / gates); full billing via /api/premium/me.
   premium: v9.premiumStatus(u),
   isPremium: v9.isPremium(u),
+  // v10 uploader (Studio) status; grandfathering resolved by
+  // ensureUploader on login/me and live in requireUploader.
+  uploaderStatus: v10.uploaderStatus(u),
+  isUploader: v10.uploaderStatus(u) === 'approved',
+  // v10.1 subtitle language default (off | en | hi | gu).
+  subtitleLang: ['off', 'en', 'hi', 'gu'].includes(u.staffMeta?.subtitleLang)
+    ? u.staffMeta.subtitleLang : 'off',
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
 });
 
@@ -160,6 +170,44 @@ const requirePermission = (key) => (req, _res, next) => {
 function requireAdmin(req, _res, next) { // any staff member
   if (isStaff(staffUser(req))) return next();
   return next(fail(403, 'Admin access required'));
+}
+/* ---------- v10: uploader gate + wake-up stats ---------- */
+const wakeStats = {
+  bootAt: new Date().toISOString(), pingCount: 0, lastPingAt: null,
+  // A boot after the first in a process lifetime cannot be counted
+  // here; coldStarts counts boots seen via a persisted marker below.
+  coldStarts: 0,
+};
+async function noteWakePing() {
+  wakeStats.pingCount += 1;
+  wakeStats.lastPingAt = new Date().toISOString();
+  adminV8.notePing();
+}
+/** Grandfather existing owners/editors + staff into uploader status. */
+async function ensureUploader(user) {
+  if (!user) return user;
+  const channels = await store.listChannelsForUser(user.id).catch(() => []);
+  const status = v10.uploaderStatus(user, channels);
+  if (status === 'approved' && user.staffMeta?.uploader?.status !== 'approved'
+    && !['super_admin', 'admin', 'employee'].includes(user.role)) {
+    const meta = { ...(user.staffMeta || {}),
+      uploader: { status: 'approved', since: new Date().toISOString(), source: 'grandfathered' } };
+    return (await store.updateUser(user.id, { staffMeta: meta }).catch(() => null)) || user;
+  }
+  return user;
+}
+async function requireUploader(req) {
+  const user = await ensureUploader(req.dbUser);
+  req.dbUser = user;
+  const channels = await store.listChannelsForUser(req.user.id).catch(() => []);
+  if (!v10.isUploader(user, channels)) {
+    const status = v10.uploaderStatus(user, channels);
+    throw fail(403, status === 'pending'
+      ? 'Your uploader request is waiting for admin approval.'
+      : 'Studio is for uploaders. Tap "Become an uploader" on Home or Profile to unlock channel creation.',
+    'uploader_required');
+  }
+  return user;
 }
 async function logAdmin(req, action, targetType, targetId, details = null) {
   try {
@@ -556,6 +604,8 @@ function publicShow(show) {
     episodeNumber, episode_number: episodeNumber,
     category: show.category || '',
     description: show.description || '',
+    subtitleUrl: show.subtitleUrl || '', subtitle_url: show.subtitleUrl || '',
+    subtitleLang: show.subtitleLang || '', subtitle_lang: show.subtitleLang || '',
     channel_id: show.channelId,
     duration_sec: show.durationSec ?? null,
     schedule_time: show.scheduleTime ?? null,
@@ -615,6 +665,19 @@ function commonShowFields(body = {}) {
   }
   if (body.description !== undefined && body.description !== null) {
     fields.description = String(body.description).trim().slice(0, 1000);
+  }
+  const subtitleUrl = pickField(body, ['subtitleUrl', 'subtitle_url']);
+  if (subtitleUrl !== undefined) {
+    const v = String(subtitleUrl || '').trim();
+    if (v.length > 1500000 || (v && !/^(https?:\/\/|data:text\/(vtt|plain|x-subrip)[;,])/i.test(v))) {
+      throw fail(400, 'subtitle_url must be an https .vtt/.srt link or an uploaded subtitle file');
+    }
+    fields.subtitleUrl = v;
+  }
+  const subtitleLang = pickField(body, ['subtitleLang', 'subtitle_lang']);
+  if (subtitleLang !== undefined) {
+    fields.subtitleLang = ['en', 'hi', 'gu'].includes(String(subtitleLang).toLowerCase())
+      ? String(subtitleLang).toLowerCase() : '';
   }
   const sortOrder = pickField(body, ['sortOrder', 'sort_order']);
   if (sortOrder !== undefined) {
@@ -1029,18 +1092,13 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
       if (prog?.showId) patch.showId = prog.showId;
     }
   }
-  else if (cmd.type === 'mute') { patch.muted = true; action = 'muted'; }
-  else if (cmd.type === 'unmute') { patch.muted = false; action = 'unmuted'; }
-  else if (cmd.type === 'toggleMute') { patch.muted = !current.muted; action = patch.muted ? 'muted' : 'unmuted'; }
-  else if (cmd.type === 'volume') {
-    patch.volume = Math.max(0, Math.min(100, Number(cmd.volume ?? current.volume)));
-    if (patch.volume > 0) patch.muted = false;
-    action = `volume ${patch.volume}`;
-  } else if (cmd.type === 'volumeUp') { patch.volume = Math.min(100, current.volume + 5); patch.muted = false; action = `volume ${patch.volume}`; }
-  else if (cmd.type === 'volumeDown') {
-    patch.volume = Math.max(0, current.volume - 5);
-    if (patch.volume > 0) patch.muted = false;
-    action = `volume ${patch.volume}`;
+  else if (['mute', 'unmute', 'toggleMute', 'volume', 'volumeUp', 'volumeDown'].includes(cmd.type)) {
+    // v10 exact volume: integer 0-100, exact 5% steps, mute remembers
+    // the level, volume-up unmutes. Single maths in v10.js so remote,
+    // TV OSD, mobile and voice always agree.
+    const next = v10.applyVolumeCommand(current, cmd);
+    patch.volume = next.volume; patch.muted = next.muted; patch.prevVolume = next.prevVolume;
+    action = next.muted ? 'muted' : `volume ${next.volume}%`;
   } else throw fail(400, `Unknown remote command: ${cmd.type}`);
 
   if (preserveActor) {
@@ -1060,7 +1118,7 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
 // no auth, no logging — just enough inbound traffic to stop Render's
 // free tier spinning the service down after ~15 idle minutes.
 app.get('/api/ping', (_req, res) => {
-  adminV8.notePing();
+  noteWakePing();
   res.set('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
@@ -1073,9 +1131,11 @@ app.get('/api/health', (_req, res) => res.json({
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true },
   stripeConfigured: adminV9.stripeConfigured(),
-  version: '9.0.0', flags: adminV8.flags(),
+  version: '10.1.0', flags: adminV8.flags(),
+  ai: { engine: process.env.OPENAI_API_KEY ? 'builtin+openai' : 'builtin', label: 'SetupBox AI (built-in)' },
+  wake: { ...wakeStats, uptimeSec: Math.round(process.uptime()) },
   logoOverlayMode: adminV8.settings().features.logoOverlay,
 }));
 
@@ -1126,6 +1186,7 @@ app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
       lastDevice: deviceLabel(req.headers['user-agent']),
     },
   }).catch(() => null)) || user;
+  user = await ensureUploader(user);
   res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified });
 }));
 
@@ -1277,7 +1338,7 @@ app.post('/api/settings/screensaver/test', auth, wrap(async (req, res) => {
 }));
 
 app.get('/api/auth/me', auth, wrap(async (req, res) => {
-  const user = await store.findUserById(req.user.id);
+  const user = await ensureUploader(await store.findUserById(req.user.id));
   if (!user) throw fail(404, 'User not found');
   res.json({ user: publicUser(user) });
 }));
@@ -1575,6 +1636,7 @@ const requireYoutubeKey = (what) => {
 
 // Preview a playlist so the user can pick/reorder videos before importing.
 app.post('/api/channels/import-playlist/preview', auth, wrap(async (req, res) => {
+  await requireUploader(req);
   requireYoutubeKey('playlist preview');
   const playlistId = playlistIdFromBody(req.body);
   if (!playlistId) throw fail(400, 'Paste a YouTube playlist URL (with list=...) or a playlist id starting with PL');
@@ -1586,6 +1648,7 @@ app.post('/api/channels/import-playlist/preview', auth, wrap(async (req, res) =>
 // With an ordered `videos` array (from preview, selected/reordered) the
 // shows are created in exactly that order and no API key is needed.
 app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
+  await requireUploader(req);
   let videos;
   if (Array.isArray(req.body?.videos) && req.body.videos.length) {
     // Selected/reordered preview items; custom-source items
@@ -1642,6 +1705,7 @@ app.post('/api/channels/import-playlist', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/channels', auth, wrap(async (req, res) => {
+  await requireUploader(req);
   if (!req.body?.name) throw fail(400, 'Channel name is required');
   const fields = applyLogoOverlayPatch(validateChannelFields(req.body), null);
   const ownedCount = (await store.listChannelsForUser(req.user.id))
@@ -1817,6 +1881,7 @@ function parsePosition(body = {}) {
 // (URL or <=500KB data URL), media_type show|movie|episode,
 // season_number/episode_number, title, duration_sec, position.
 app.post('/api/channels/:id/shows', auth, wrap(async (req, res) => {
+  await requireUploader(req);
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const fields = parseShowCreate(req.body || {});
   const existing = await store.listShows(req.params.id);
@@ -1840,6 +1905,7 @@ app.post('/api/channels/:id/shows', auth, wrap(async (req, res) => {
 // Multi-add from search/playlist picks. Duplicates (already in channel
 // or repeated in the batch) are skipped and reported, not an error.
 app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
+  await requireUploader(req);
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const videos = req.body?.videos;
   if (!Array.isArray(videos) || !videos.length) {
@@ -2003,7 +2069,12 @@ const ytSync = createSyncEngine({
       };
       try {
         const members = await store.listMembers(channel.id);
-        for (const m of members) io.to(`user:${m.userId}`).emit('notification:youtube-sync', payload);
+        for (const m of members) {
+          const mu = await store.findUserById(m.userId).catch(() => null);
+          if (mu && v10.shouldNotify(mu.notificationPrefs, 'newUploads', channel.id)) {
+            io.to(`user:${m.userId}`).emit('notification:youtube-sync', payload);
+          }
+        }
       } catch { /* ignore */ }
       // TV toast on any TV currently playing this channel.
       try {
@@ -2019,7 +2090,7 @@ const ytSync = createSyncEngine({
           title: 'New upload',
           body: message,
           url: `/c/${channel.shareCode}`,
-        }, 'newUploads');
+        }, 'newUploads', channel.id);
       } catch { /* ignore */ }
     }
     if (pruned.length) console.log(`[yt-sync] pruned ${pruned.length} old auto-added show(s) from ${channel.name}`);
@@ -2066,6 +2137,7 @@ app.get('/api/channels/:id/youtube-follows', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/channels/:id/youtube-follows', auth, adminV8.guardFlag('autoSync', 'YouTube auto-sync'), ytResolveRateLimit, wrap(async (req, res) => {
+  await requireUploader(req);
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   requireVerified(req); // same gate as sharing/publishing
   const channel = await store.getChannel(req.params.id);
@@ -2563,7 +2635,7 @@ app.get('/api/me/notification-prefs', auth, wrap(async (req, res) => {
 
 app.put('/api/me/notification-prefs', auth, wrap(async (req, res) => {
   const input = req.body?.prefs || req.body || {};
-  for (const key of ['newUploads', 'reminders', 'announcements']) {
+  for (const key of ['master', 'newUploads', 'reminders', 'announcements', 'offers', 'aiAdds']) {
     if (input[key] !== undefined && typeof input[key] !== 'boolean') {
       throw fail(400, `${key} must be true or false`);
     }
@@ -2776,7 +2848,13 @@ app.get('/api/admin/overview', auth, requirePermission('overview.view'), wrap(as
 
 app.get('/api/admin/users', auth, requirePermission('users.view'), wrap(async (req, res) => {
   const users = await store.listAllUsers(req.query.q || '');
-  res.json({ users: users.map((u) => adminUser(u)) });
+  const out = [];
+  for (const u of users) {
+    const mine = await store.listChannelsForUser(u.id).catch(() => []);
+    const status = v10.uploaderStatus(u, mine);
+    out.push({ ...adminUser(u), uploaderStatus: status, isUploader: status === 'approved' });
+  }
+  res.json({ users: out });
 }));
 
 app.patch('/api/admin/users/:id', auth, requireAdmin, wrap(async (req, res) => {
@@ -3260,7 +3338,10 @@ async function backgroundTick() {
         if (result.due) {
           const show = shows.find((s) => s.id === reminder.showId);
           const channel = await store.getChannel(reminder.channelId);
-          io.to(`user:${reminder.userId}`).emit('notification:reminder', {
+          const reminderUser = await store.findUserById(reminder.userId).catch(() => null);
+          const notifyOk = reminderUser
+            && v10.shouldNotify(reminderUser.notificationPrefs, 'reminders', reminder.channelId);
+          if (notifyOk) io.to(`user:${reminder.userId}`).emit('notification:reminder', {
             reminderId: reminder.id, showId: reminder.showId, channelId: reminder.channelId,
             title: show?.title || 'Show starting soon',
             message: `${show?.title || 'Your show'} starts soon${channel ? ` on ${channel.name}` : ''}`,
@@ -3270,7 +3351,7 @@ async function backgroundTick() {
             title: show?.title || 'Show starting soon',
             body: `${show?.title || 'Your show'} starts soon${channel ? ` on ${channel.name}` : ''}`,
             url: channel ? `/c/${channel.shareCode}` : '/',
-          }, 'reminders');
+          }, 'reminders', reminder.channelId);
           await store.updateReminder(reminder.id, { notifiedAt: new Date() });
         }
       } catch (e) { console.error('reminder tick', e.message); }
@@ -3284,6 +3365,33 @@ async function backgroundTick() {
     ticking = false;
   }
 }
+
+/* ---------- v10: SetupBox AI + uploader routes (aiV10.js) ---------- */
+async function searchYoutube(query, maxResults = 25) {
+  if (!process.env.YOUTUBE_API_KEY) {
+    throw fail(501, 'YOUTUBE_API_KEY is not set on the server', 'youtube_key_missing');
+  }
+  const data = await ytApi(
+    `search?part=snippet&type=video&maxResults=${Math.min(25, maxResults)}&q=${encodeURIComponent(query)}`,
+  );
+  const items = (data.items || []).filter((i) => i.id?.videoId);
+  const durations = await ytDurations(items.map((i) => i.id.videoId));
+  return items.map((i) => ytVideo(i.id.videoId, i.snippet, durations.get(i.id.videoId) ?? null));
+}
+const aiV10 = createAiV10({
+  app, store, io, auth, wrap, fail, adminV8, publicUser, staffUser,
+  isSuperAdmin, isStaff, requireUploader, ensureUploader, searchYoutube,
+  decorateChannel, emitShowUpdated, emitChannelUpdated, sendPushToUsers,
+  requireChannelRole, assertLimit, logAdmin, requirePermission, publicShow,
+});
+/* ---------- v10.1: AI round two (aiV101.js) ---------- */
+const aiV101 = createAiV101({
+  app, store, io, auth, wrap, fail, adminV8, staffUser,
+  isSuperAdmin, isStaff, requireUploader, decorateChannel,
+  emitShowUpdated, emitChannelUpdated, requireChannelRole,
+  assertLimit, logAdmin, publicShow, fetchPlaylistVideos,
+  resolveYoutubeChannel, sendPushToUsers,
+});
 
 /* ---------- demo seed (in-memory mode only) ---------- */
 const hhmm = (offsetMinutes) => {
@@ -3372,6 +3480,13 @@ async function seedDemo() {
         mediaType: 'movie', seasonNumber: null, episodeNumber: null,
         scheduleTime: hhmm(80), durationSec: 1800, sortOrder: spec.shows.length,
         category: 'Movies', description: 'Sample custom-source movie.',
+        subtitleLang: 'en',
+        subtitleUrl: `data:text/vtt;base64,${Buffer.from([
+          'WEBVTT', '',
+          '00:00:01.000 --> 00:00:05.000', 'Welcome to SetupBox subtitles.', '',
+          '00:00:06.000 --> 00:00:10.000', 'Pick Hindi or Gujarati and I will translate.', '',
+          '00:00:11.000 --> 00:00:16.000', 'This works for custom videos with a subtitle file.', '',
+        ].join('\n')).toString('base64')}`,
       });
     }
   }
@@ -3529,11 +3644,62 @@ async function seedDemo() {
       kind: 'document', bytes: null, uploadedBy: user.id,
     });
     console.log('Demo v9: promo WELCOME30 / SAVE20, employee clocked in with demo face + bypass.');
+    // v10.1 demo: employee availability for AI scheduler + watch
+    // analytics so best-time poster has something to learn from.
+    const empNow = await store.findUserById(employee.id);
+    await store.updateUser(employee.id, {
+      staffMeta: {
+        ...(empNow.staffMeta || {}),
+        availability: {
+          mon: { available: true, start: '09:00', end: '17:00' },
+          tue: { available: true, start: '09:00', end: '17:00' },
+          wed: { available: true, start: '09:00', end: '17:00' },
+          thu: { available: true, start: '09:00', end: '17:00' },
+          fri: { available: true, start: '09:00', end: '17:00' },
+          sat: { available: true, start: '10:00', end: '16:00' },
+          sun: { available: false, start: '09:00', end: '17:00' },
+        },
+      },
+    });
+    const demoChans = await store.listChannelsForUser(user.id).catch(() => []);
+    for (const ch of demoChans) {
+      const chShows = await store.listShows(ch.id).catch(() => []);
+      for (let i = 0; i < 30; i += 1) {
+        const when = new Date(Date.now() - (i % 14) * 86400000);
+        when.setHours(ch.category === 'Kids' ? 16 : 19, i % 50, 0, 0);
+        // eslint-disable-next-line no-await-in-loop
+        await store.createAnalyticsEvent({
+          userId: user.id, channelId: ch.id,
+          showId: chShows[i % Math.max(1, chShows.length)]?.id || null,
+          type: 'play', seconds: 0, createdAt: when,
+        }).catch(() => null);
+      }
+    }
   } catch (e) { console.error('[v8/v9 seed]', e.message); }
+  try {
+    if (!(await store.findUserByEmail('viewer@example.com'))) {
+      await store.createUser({
+        email: 'viewer@example.com', name: 'Demo Viewer', role: 'user', emailVerified: true,
+        passwordHash: await bcrypt.hash('demo1234', 10),
+        theme: { mode: 'dark', accent: 'cyan' },
+      });
+      console.log('Demo viewer (non-uploader): viewer@example.com / demo1234');
+    }
+  } catch (e) { console.error('[v10 seed]', e.message); }
   console.log('Demo login (in-memory mode): demo@example.com / demo1234');
 }
 
 store.init()
+  .then(async () => {
+    // v10 wake stats: count boots (cold starts) across restarts.
+    try {
+      const row = await store.v8Get('global_settings', 'wake');
+      const boots = (row?.boots || 0) + 1;
+      wakeStats.coldStarts = boots;
+      if (row) await store.v8Update('global_settings', 'wake', { boots, lastBootAt: wakeStats.bootAt });
+      else await store.v8Create('global_settings', { id: 'wake', boots, lastBootAt: wakeStats.bootAt });
+    } catch { /* wake stats are best-effort */ }
+  })
   .then(() => adminV8.loadFlags())
   .then(seedDemo)
   .then(promoteAdminEmails)
@@ -3547,5 +3713,11 @@ store.init()
     setTimeout(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, 20000).unref();
     setInterval(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, ytSyncMs).unref();
     console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min.`);
+    // v10 AI auto-fill top-ups: check hourly, rules decide daily/weekly.
+    setTimeout(() => aiV10.runDueAutofills().catch((e) => console.error('[ai-autofill]', e.message)), 45000).unref();
+    setInterval(() => aiV10.runDueAutofills().catch((e) => console.error('[ai-autofill]', e.message)), 3600000).unref();
+    // v10.1 weekly duplicate/broken auto-check (per channel, 7-day cadence).
+    setTimeout(() => aiV101.runWeeklyLinkChecks().catch((e) => console.error('[ai-link-check]', e.message)), 90000).unref();
+    setInterval(() => aiV101.runWeeklyLinkChecks().catch((e) => console.error('[ai-link-check]', e.message)), 6 * 3600000).unref();
   }))
   .catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });

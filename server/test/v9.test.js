@@ -218,7 +218,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '9.0.0');
+  assert.equal(health.version, '10.1.0');
   assert.equal(health.features.faceClock, true);
   assert.equal(health.features.premium, true);
   assert.equal(health.stripeConfigured, false);
@@ -369,6 +369,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
   await call('PATCH', `/api/admin/users/${user.user.id}`, {
     token: bossT, body: { emailVerified: true },
   });
+  await call('POST', '/api/uploader/become', { token: userT, body: {} });
   const premChannel = await call('POST', '/api/channels', {
     token: userT, body: { name: 'Premium Movies', isPublic: true, premiumOnly: true },
   });

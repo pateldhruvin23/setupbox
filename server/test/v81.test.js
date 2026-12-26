@@ -91,7 +91,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '9.0.0');
+  assert.equal(health.version, '10.1.0');
   assert.equal(health.features.logoOverlay, true);
   assert.equal(health.features.globalSettings, true);
   const call = async (method, url, { token, body } = {}) => {
@@ -117,7 +117,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
     body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
   });
   const reg = await call('POST', '/api/auth/register',
-    { body: { email: 'viewer@example.com', password: 'viewer1234', name: 'Viewer' } });
+    { body: { email: 'viewer81@example.com', password: 'viewer1234', name: 'Viewer' } });
   const viewer = reg.data.token;
   assert.ok(viewer);
 
@@ -133,6 +133,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
     { token: viewer, body: { settings: { site: { name: 'Hax' } } } })).status, 403);
 
   // Channel + overlay by owner; GIF accepted, oversize/bad type rejected.
+  await call('POST', '/api/uploader/become', { token: viewer, body: {} });
   const created = await call('POST', '/api/channels', {
     token: viewer, body: { name: 'Overlay TV', logoOverlay: { enabled: true } },
   });

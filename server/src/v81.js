@@ -192,6 +192,18 @@ const defaultGlobalSettings = () => ({
     premiumOnlyChannels: true, // premium users may mark channels premium-only
   },
   maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
+  // v10: SetupBox AI (built-in engine) + uploader approval.
+  ai: {
+    enabled: true, channelGenerator: true, autoFill: true,
+    recommendations: true, smartSearch: true, writer: true,
+    insights: true, helpAssistant: true, cleanup: true,
+    whatToWatch: true, subtitles: true, channelHealth: true,
+    bestTime: true, titleFixer: true, linkChecker: true,
+    playlistChannels: true, staffScheduler: true,
+  },
+  uploader: {
+    approvalRequired: false, // false = instant self-serve opt-in
+  },
 });
 
 const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
@@ -212,6 +224,8 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const home = { ...b.home, ...(src.home || {}) };
   const staff = { ...b.staff, ...(src.staff || {}) };
   const premium = { ...b.premium, ...(src.premium || {}) };
+  const ai = { ...b.ai, ...(src.ai || {}) };
+  const uploader = { ...b.uploader, ...(src.uploader || {}) };
   return {
     site: {
       name: cleanStr(site.name, 60) || 'SetupBox',
@@ -264,6 +278,28 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       planDays: Math.round(clampNum(premium.planDays, 1, 366, 30)),
       limitMultiplier: Math.round(clampNum(premium.limitMultiplier, 1, 100, 5)),
       premiumOnlyChannels: boolOr(premium.premiumOnlyChannels, true),
+    },
+    ai: {
+      enabled: boolOr(ai.enabled, true),
+      channelGenerator: boolOr(ai.channelGenerator, true),
+      autoFill: boolOr(ai.autoFill, true),
+      recommendations: boolOr(ai.recommendations, true),
+      smartSearch: boolOr(ai.smartSearch, true),
+      writer: boolOr(ai.writer, true),
+      insights: boolOr(ai.insights, true),
+      helpAssistant: boolOr(ai.helpAssistant, true),
+      cleanup: boolOr(ai.cleanup, true),
+      whatToWatch: boolOr(ai.whatToWatch, true),
+      subtitles: boolOr(ai.subtitles, true),
+      channelHealth: boolOr(ai.channelHealth, true),
+      bestTime: boolOr(ai.bestTime, true),
+      titleFixer: boolOr(ai.titleFixer, true),
+      linkChecker: boolOr(ai.linkChecker, true),
+      playlistChannels: boolOr(ai.playlistChannels, true),
+      staffScheduler: boolOr(ai.staffScheduler, true),
+    },
+    uploader: {
+      approvalRequired: boolOr(uploader.approvalRequired, false),
     },
     maintenanceMessage: cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,

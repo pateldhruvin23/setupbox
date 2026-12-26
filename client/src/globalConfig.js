@@ -35,6 +35,15 @@ export const DEFAULT_SETTINGS = {
     limitMultiplier: 5, premiumOnlyChannels: true,
   },
   maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
+  ai: {
+    enabled: true, channelGenerator: true, autoFill: true,
+    recommendations: true, smartSearch: true, writer: true,
+    insights: true, helpAssistant: true, cleanup: true,
+    whatToWatch: true, subtitles: true, channelHealth: true,
+    bestTime: true, titleFixer: true, linkChecker: true,
+    playlistChannels: true, staffScheduler: true,
+  },
+  uploader: { approvalRequired: false },
 };
 
 let cache = null;
@@ -55,6 +64,8 @@ function publish(config) {
       home: { ...DEFAULT_SETTINGS.home, ...(config.settings?.home || {}) },
       staff: { ...DEFAULT_SETTINGS.staff, ...(config.settings?.staff || {}) },
       premium: { ...DEFAULT_SETTINGS.premium, ...(config.settings?.premium || {}) },
+      ai: { ...DEFAULT_SETTINGS.ai, ...(config.settings?.ai || {}) },
+      uploader: { ...DEFAULT_SETTINGS.uploader, ...(config.settings?.uploader || {}) },
     },
   };
   for (const fn of listeners) fn(cache);

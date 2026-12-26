@@ -20,6 +20,16 @@ import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
 import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
 import { HomeOffers, PremiumPanel } from './Premium.jsx';
 import {
+  BecomeUploader, AiChannelGenerator, AiAutoFillPanel, AiStudioTools,
+  AiHome, AiHelp, ChannelBell,
+} from './AiV10.jsx';
+import {
+  WhatToWatchChat, WhatToWatchFab, StudioAi101, PlaylistToChannels,
+  SubtitleLangPicker,
+} from './AiV101.jsx';
+import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
+import { warmUpServer } from './api.js';
+import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
   trackEvent, usePlaybackAnalytics,
 } from './v6.js';
@@ -362,7 +372,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
     ['/remote', 'Remote', I.remote],
     ['/guide', 'Guide', I.guide],
     ...(settings.features.store ? [['/store', 'Store', I.store]] : []),
-    ['/studio', 'Studio', I.sliders],
+    ...(user?.isUploader ? [['/studio', 'Studio', I.sliders]] : []),
     ...(['super_admin','admin','employee'].includes(user?.role) ? [['/admin', 'Admin', I.shield]] : []),
   ];
   const logout = () => { setToken(''); setUser(null); resetSocket(); setMenuOpen(false); navigate('/'); };
@@ -597,7 +607,7 @@ function FeaturedRow({ user }) {
   );
 }
 
-function Home({ installPrompt, onInstall, isPhone, user }) {
+function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
   const [posters, setPosters] = useState(DEMO_POSTERS);
   const heroPostersRef = useRef(null);
   /* Real artwork when logged in (EPG show thumbnails, then store logos);
@@ -677,6 +687,9 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
       </section>
 
       <HomeRows user={user} />
+      <WhatToWatchChat user={user} />
+      <AiHome user={user} />
+      {user && !user.isUploader && <BecomeUploader user={user} setUser={setUser} />}
       <HomeOffers user={user} />
       <FeaturedRow user={user} />
       <div className="section-head">
@@ -710,12 +723,21 @@ function Home({ installPrompt, onInstall, isPhone, user }) {
           <p>Browse public channels other people have made and add them to your line-up in one tap — they stay view-only, always up to date.</p>
           <span className="card-link">Browse store →</span>
         </Link>
-        <Link className="card" to="/studio">
-          <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
-          <h2>Channel studio</h2>
-          <p>Create channels with logos and numbers, schedule shows through the day, import playlists, and share with a code.</p>
-          <span className="card-link">Design channels →</span>
-        </Link>
+        {user?.isUploader ? (
+          <Link className="card" to="/studio">
+            <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
+            <h2>Channel studio</h2>
+            <p>Create channels with logos and numbers, schedule shows, import playlists, or let SetupBox AI build a whole channel from an idea.</p>
+            <span className="card-link">Design channels →</span>
+          </Link>
+        ) : (
+          <Link className="card" to={user ? '/profile' : '/login'}>
+            <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
+            <h2>Become an uploader</h2>
+            <p>Want your own channels? Opt in as an uploader and Studio unlocks — including AI channel creation.</p>
+            <span className="card-link">Become an uploader →</span>
+          </Link>
+        )}
       </div>
 
       <section className="steps">
@@ -831,6 +853,7 @@ function EpgRows({ channels, activeChannelId, onSelect, onRemind, minutes, favou
               {showShare && (
                 <ShareMenu channel={c} iconOnly className="fav-btn share-row-btn" />
               )}
+              <ChannelBell channelId={c.id} channelName={c.name} />
               {onToggleFavourite && (
                 <button type="button" className={`fav-btn ${favourites?.includes(c.id) ? 'on' : ''}`}
                   aria-label={`${favourites?.includes(c.id) ? 'Remove' : 'Add'} ${c.name} ${favourites?.includes(c.id) ? 'from' : 'to'} favourites`}
@@ -938,7 +961,7 @@ function Store({ user }) {
       await api(`/api/store/${c.id}/add`, { method: 'POST', body: {} });
       trackEvent('store_add', { channelId: c.id });
       setChannels((cs) => cs.map((x) => (x.id === c.id ? { ...x, subscribed: true, viewOnly: true } : x)));
-      setNotice(`“${c.name}” added to your channels (view only). Find it in your guide, remote and Studio.`);
+      setNotice(`“${c.name}” added to your channels (view only). Find it in your guide and remote.`);
     } catch (err) { setError(asErr(err)); } finally { setBusyId(''); }
   };
   const remove = async (c) => {
@@ -957,7 +980,7 @@ function Store({ user }) {
           <h1>Public channels</h1>
           <p className="muted">Channels other people have made public. Adding one puts it in your line-up as view-only — it stays up to date with the owner’s shows, and you can remove it any time.</p>
         </div>
-        <Link className="btn btn-glass" to="/studio">Open Studio</Link>
+        {user?.isUploader && <Link className="btn btn-glass" to="/studio">Open Studio</Link>}
       </div>
       <div className="row store-search">
         <label className="guide-search store-search-field">
@@ -1015,6 +1038,7 @@ function Store({ user }) {
                   <span className="viewonly-badge">Public · View only</span>
                   {c.featured && <span className="featured-badge">Featured</span>}
                 </div>
+                {user && <ChannelBell channelId={c.id} channelName={c.name} />}
               </div>
               <p className="muted">{c.description || 'No description.'}</p>
               {mine ? (
@@ -1360,7 +1384,7 @@ function TvScreen({ user }) {
       if (!video || type === 'embed') return; // embeds are display-only (shielded)
       applyCaptionsToVideo(video, captionsRef.current);
       const url = showSourceUrl(cur);
-      video.volume = (pb?.volume ?? 50) / 100;
+      video.volume = normalizeVolumeState(pb).volume / 100;
       video.muted = !!(pb?.muted || !soundRef.current);
       const playPause = () => {
         if (pb?.playing) video.play?.().catch(() => {});
@@ -1463,8 +1487,14 @@ function TvScreen({ user }) {
       } else player.pauseVideo();
       player.setPlaybackQuality?.(quality);
       try { player.setPlaybackQualityRange?.(quality, quality); } catch { /* older embeds */ }
-      player.setVolume(pb?.volume ?? 50);
+      const wantVol = normalizeVolumeState(pb).volume;
+      player.setVolume(wantVol);
       if (pb?.muted || !soundRef.current) player.mute(); else player.unMute();
+      // Read back and correct once if the player drifted (v10 exact volume).
+      try {
+        const actual = player.getVolume?.();
+        if (typeof actual === 'number' && Math.abs(actual - wantVol) > 1) player.setVolume(wantVol);
+      } catch { /* ignore */ }
       applyCaptionsSoon(player, captionsRef.current);
     } catch { /* player not ready yet; onReady reapplies */ }
   }, [showToast, serverNowMs]);
@@ -1839,7 +1869,7 @@ function TvScreen({ user }) {
         <div className="tv-osd-vol">
           <Icon d={playback?.muted ? I.mute : I.vol} size={18} />
           <div className="vol-bar"><i style={{ width: `${playback?.muted ? 0 : playback?.volume ?? 50}%` }} /></div>
-          <span>{playback?.muted ? 'Muted' : playback?.volume ?? 50}</span>
+          <span>{volumeLabel(playback)}</span>
         </div>
       </div>
 
@@ -1847,7 +1877,7 @@ function TvScreen({ user }) {
           Previous channel stays on the phone remote (and B key here). */}
       <div className={`tv-controls ${controlsOn ? 'on' : ''}`}>
         <button onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.vol} size={18} />−</button>
-        <span className="tv-controls-vol">{playback?.muted ? 'Muted' : playback?.volume ?? 50}</span>
+        <span className="tv-controls-vol">{volumeLabel(playback)}</span>
         <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.vol} size={18} />+</button>
         <i className="tv-controls-sep" />
         <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">CH−</button>
@@ -1882,6 +1912,28 @@ function Tv({ isPhone, user }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Press-and-hold repeat (volume/channel rockers): one step on press,
+   then smooth repeats — each step is still an exact 5% volume step. */
+function HoldButton({ onStep, children, ...props }) {
+  const timers = useRef([]);
+  const stop = () => { timers.current.forEach(clearTimeout); timers.current.forEach(clearInterval); timers.current = []; };
+  const start = (e) => {
+    e.preventDefault();
+    onStep();
+    timers.current.push(setTimeout(() => {
+      timers.current.push(setInterval(onStep, 140));
+    }, 420));
+  };
+  useEffect(() => stop, []);
+  return (
+    <button type="button" {...props}
+      onPointerDown={start} onPointerUp={stop} onPointerLeave={stop}
+      onPointerCancel={stop} onContextMenu={(e) => e.preventDefault()}>
+      {children}
+    </button>
+  );
+}
+
 function Remote({ user, theme, onTheme }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -1908,9 +1960,15 @@ function Remote({ user, theme, onTheme }) {
   const [sleepLeft, setSleepLeft] = useState(0);
   const [numpadOpen, setNumpadOpen] = useState(false); // collapsed: main controls fit one phone screen
   const pairHandled = useRef(false);
+  // v10 exact volume: optimistic local state so the % never jumps back
+  // from a stale socket echo while stepping/dragging.
+  const [volOverride, setVolOverride] = useState(null);
+  const volOverrideTimer = useRef(null);
+  const volSendTimer = useRef(null);
 
   const isGuest = !user && !!guestToken;
   const pb = now?.playback;
+  const volState = volOverride || normalizeVolumeState(pb || {});
   const remoteClock = useClock();
   const remoteProg = broadcastProgrammeOf(now);
   const remoteMode = broadcastModeOf(now);
@@ -1946,7 +2004,15 @@ function Remote({ user, theme, onTheme }) {
     if (user) api(`/api/tvs/${tvId}/playback`).then(setNow).catch(() => {});
     const socket = getSocket();
     socket.emit('tv:join', tvId);
-    const onPlayback = (p) => p?.tv?.id === tvId && setNow(p);
+    const onPlayback = (p) => {
+      if (p?.tv?.id !== tvId) return;
+      setNow(p);
+      setVolOverride((cur) => {
+        if (!cur) return cur;
+        const srv = normalizeVolumeState(p.playback || {});
+        return srv.volume === cur.volume && srv.muted === cur.muted ? null : cur;
+      });
+    };
     socket.on('playback:change', onPlayback);
     return () => socket.off('playback:change', onPlayback);
   }, [tvId, user, guestToken]);
@@ -1960,6 +2026,24 @@ function Remote({ user, theme, onTheme }) {
       else onDone?.(true);
     });
   }, [tvId]);
+
+  const volumeCommand = useCallback((cmd) => {
+    setVolOverride((cur) => {
+      const next = applyVolumeCommand(cur || normalizeVolumeState(pb || {}), cmd);
+      clearTimeout(volOverrideTimer.current);
+      volOverrideTimer.current = setTimeout(() => setVolOverride(null), 2500);
+      return next;
+    });
+    command(cmd);
+  }, [command, pb]); // eslint-disable-line
+  const volumeSlider = (value) => {
+    const next = applyVolumeCommand(volState, { type: 'volume', volume: Number(value) });
+    setVolOverride(next);
+    clearTimeout(volOverrideTimer.current);
+    volOverrideTimer.current = setTimeout(() => setVolOverride(null), 2500);
+    clearTimeout(volSendTimer.current);
+    volSendTimer.current = setTimeout(() => command({ type: 'volume', volume: next.volume }), 120);
+  };
 
   /* Sleep timer: pause the TV after N minutes (phone must stay open). */
   useEffect(() => {
@@ -2179,7 +2263,7 @@ function Remote({ user, theme, onTheme }) {
             </div>
             <div className="remote-display-meta">
               <span>{pb?.playing ? 'Playing' : 'Paused'}</span>
-              <span>{pb?.muted ? 'Muted' : `Vol ${pb?.volume ?? 50}`}</span>
+              <span>Vol {volumeLabel(volState)}</span>
               <span>{qualityLabel(pb?.quality)}{pb?.actual_quality ? ` → ${qualityLabel(pb.actual_quality)}` : ''}</span>
             </div>
           </div>
@@ -2193,28 +2277,35 @@ function Remote({ user, theme, onTheme }) {
           <span className="remote-zone-label">Channel &amp; volume</span>
           <div className="remote-middle">
             <div className="rocker" aria-label="Volume">
-              <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up">+</button>
-              <span>VOL</span>
-              <button onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down">−</button>
+              <HoldButton onStep={() => volumeCommand({ type: 'volumeUp' })} aria-label="Volume up">+</HoldButton>
+              <span>VOL {volumeLabel(volState)}</span>
+              <HoldButton onStep={() => volumeCommand({ type: 'volumeDown' })} aria-label="Volume down">−</HoldButton>
             </div>
 
             <div className="dpad" aria-label="Navigation pad">
               <button className="dpad-btn dpad-up" onClick={() => command({ type: 'channelUp' })} aria-label="Channel up"><Icon d={I.chevU} /></button>
-              <button className="dpad-btn dpad-left" onClick={() => command({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.chevL} /></button>
+              <HoldButton className="dpad-btn dpad-left" onStep={() => volumeCommand({ type: 'volumeDown' })} aria-label="Volume down"><Icon d={I.chevL} /></HoldButton>
               <button className="dpad-ok" onClick={() => command({ type: 'togglePlay' })} aria-label="Play or pause">
                 {pb?.playing ? <Icon d={I.pause} size={22} /> : <Icon d={I.play} size={22} />}
                 <small>{pb?.playing ? 'PAUSE' : 'PLAY'}</small>
               </button>
-              <button className="dpad-btn dpad-right" onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.chevR} /></button>
+              <HoldButton className="dpad-btn dpad-right" onStep={() => volumeCommand({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.chevR} /></HoldButton>
               <button className="dpad-btn dpad-down" onClick={() => command({ type: 'channelDown' })} aria-label="Channel down"><Icon d={I.chevD} /></button>
             </div>
 
             <div className="rocker" aria-label="Channel">
-              <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">+</button>
+              <HoldButton onStep={() => command({ type: 'channelUp' })} aria-label="Channel up">+</HoldButton>
               <span>CH</span>
-              <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">−</button>
+              <HoldButton onStep={() => command({ type: 'channelDown' })} aria-label="Channel down">−</HoldButton>
             </div>
           </div>
+          <label className="remote-vol-slider">
+            <span>Volume <strong>{volumeLabel(volState)}</strong></span>
+            <input type="range" min="0" max="100" step="1"
+              value={volState.muted ? 0 : volState.volume}
+              aria-label="TV volume percent"
+              onChange={(e) => volumeSlider(e.target.value)} />
+          </label>
         </div>
 
         <div className="remote-zone remote-zone--playback">
@@ -2228,7 +2319,7 @@ function Remote({ user, theme, onTheme }) {
             <button className="rbtn" onClick={() => command({ type: 'nextShow' })} aria-label="Next show"><Icon d={I.next} size={19} /><small>SHOW</small></button>
             <button className="rbtn rbtn-restart" onClick={() => command({ type: 'restartShow' })}
               aria-label="Watch from start"><Icon d={I.restart} size={19} /><small>↺ START</small></button>
-            <button className="rbtn rbtn-power" onClick={() => command({ type: 'toggleMute' })} aria-label="Mute / unmute">
+            <button className="rbtn rbtn-power" onClick={() => volumeCommand({ type: 'toggleMute' })} aria-label="Mute / unmute">
               <Icon d={pb?.muted ? I.mute : I.power} size={19} /><small>MUTE</small>
             </button>
           </div>
@@ -2240,8 +2331,8 @@ function Remote({ user, theme, onTheme }) {
             <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
             <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
             <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
-            <button className="rbtn" onClick={() => navigate(user ? '/studio' : '/store')} aria-label={user ? 'Channel studio' : 'Channel store'}>
-              <Icon d={user ? I.sliders : I.store} size={19} /><small>{user ? 'STUDIO' : 'STORE'}</small>
+            <button className="rbtn" onClick={() => navigate(user?.isUploader ? '/studio' : '/store')} aria-label={user?.isUploader ? 'Channel studio' : 'Channel store'}>
+              <Icon d={user?.isUploader ? I.sliders : I.store} size={19} /><small>{user?.isUploader ? 'STUDIO' : 'STORE'}</small>
             </button>
           </div>
           <div className="sleep-row">
@@ -2287,7 +2378,7 @@ function Remote({ user, theme, onTheme }) {
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
                   <button key={n} onClick={() => pressDigit(n)} aria-label={`Digit ${n}`}>{n}</button>
                 ))}
-                <button onClick={() => command({ type: 'toggleMute' })} aria-label="Mute"><Icon d={pb?.muted ? I.mute : I.vol} size={18} /></button>
+                <button onClick={() => volumeCommand({ type: 'toggleMute' })} aria-label="Mute"><Icon d={pb?.muted ? I.mute : I.vol} size={18} /></button>
                 <button onClick={() => pressDigit(0)} aria-label="Digit 0">0</button>
                 <button onClick={pressBack} aria-label={buffer ? 'Delete last digit' : 'Previous channel'}><Icon d={I.back} size={18} /></button>
               </div>
@@ -3883,7 +3974,7 @@ function ChannelProgramming({ channel, shows, onChanged }) {
   );
 }
 
-function Studio({ user }) {
+function Studio({ user, setUser }) {
   const [channels, setChannels] = useState([]);
   const [selected, setSelected] = useState(null);
   const [channelForm, setChannelForm] = useState(emptyChannelForm());
@@ -3957,6 +4048,21 @@ function Studio({ user }) {
       </main>
     );
   }
+  if (!user.isUploader) {
+    return (
+      <main className="page narrow page-in">
+        <div className="page-head section-head">
+          <div>
+            <p className="eyebrow"><Icon d={I.sliders} size={14} /> Studio</p>
+            <h1>Studio is for uploaders</h1>
+            <p className="muted">You can watch, use the guide and remote, and add Store channels. Become an uploader to create your own channels.</p>
+          </div>
+        </div>
+        <BecomeUploader user={user} setUser={setUser} />
+        <AiHelp />
+      </main>
+    );
+  }
   const act = (fn) => async (e) => {
     e?.preventDefault(); setError(null); setNotice('');
     try { await fn(); } catch (err) { setError(asErr(err)); }
@@ -4006,6 +4112,11 @@ function Studio({ user }) {
       </div>
       <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
+      <AiChannelGenerator onCreated={async (channel) => {
+        await loadChannels();
+        if (channel?.id) await loadChannel(channel.id);
+      }} />
+      <PlaylistToChannels onCreated={async () => { await loadChannels(); }} />
 
       <div className="grid2">
         <section className="panel">
@@ -4214,6 +4325,18 @@ function Studio({ user }) {
             )}
             {canEdit && (
               <ChannelAutoSync channel={selected.channel}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+            {canEdit && (
+              <AiAutoFillPanel channel={selected.channel}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+            {canEdit && (
+              <AiStudioTools channel={selected.channel} setEditForm={setEditForm}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); }} />
+            )}
+            {canEdit && (
+              <StudioAi101 channel={selected.channel} shows={selected.shows}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
 
@@ -4469,6 +4592,7 @@ function Profile({ user, setUser, theme, onTheme }) {
             ? <span className="verified-badge"><Icon d={I.check} size={13} /> Verified</span>
             : <span className="viewonly-badge">Not verified</span>}
           {user.isPremium && <> · <span className="verified-badge">Premium</span></>}
+          {user.isUploader && <> · <span className="verified-badge">Uploader</span></>}
           {user.role && <> · {user.role}</>}
           {memberSince && <> · Member since {new Date(memberSince).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</>}
         </p>
@@ -4524,9 +4648,19 @@ function Profile({ user, setUser, theme, onTheme }) {
             <i aria-hidden="true" />
           </span>
         </label>
+        <div className="pref-row">
+          <span><span className="pref-label">Subtitle language</span>
+            <small>English, Hindi or Gujarati. Custom videos with a subtitle
+              file are translated by SetupBox AI; YouTube uses its own
+              caption track where available.</small>
+          </span>
+          <SubtitleLangPicker user={user} />
+        </div>
       </section>
 
+      <BecomeUploader user={user} setUser={setUser} />
       <NotificationSettings />
+      <AiHelp />
 
       <section className="panel">
         <h2>Change email</h2>
@@ -4860,7 +4994,7 @@ function MobileBottomNav({ isPhone, user }) {
     ['/guide', 'Guide', I.guide],
     ['/tv', 'TV', I.tv],
     ['/remote', 'Remote', I.remote],
-    [user ? '/studio' : '/login', user ? 'Studio' : 'Login', user ? I.sliders : I.user],
+    user?.isUploader ? ['/studio', 'Studio', I.sliders] : [user ? '/store' : '/login', user ? 'Store' : 'Login', user ? I.store : I.user],
   ];
   return (
     <nav className="bottom-nav" aria-label="Main">
@@ -4936,6 +5070,19 @@ export default function App() {
   const isPhone = useIsPhone();
 
   useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
+  // v10 wake-up: ping the backend instantly on load and whenever the
+  // tab/app returns to the foreground, so a sleeping free server is
+  // already waking while the shell renders.
+  useEffect(() => {
+    warmUpServer();
+    const onVis = () => { if (document.visibilityState === 'visible') warmUpServer(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onVis);
+    };
+  }, []);
   /* v8.1: admin default theme for visitors with no saved choice.
      A saved local choice or account theme (user pref) still wins. */
   useEffect(() => {
@@ -4997,7 +5144,7 @@ export default function App() {
       <UnverifiedBanner user={user} />
       <PushPromptBanner user={user} />
       <Routes>
-        <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} user={user} />} />
+        <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} user={user} setUser={setUser} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
         <Route path="/profile" element={<Profile user={user} setUser={setUser} theme={theme} onTheme={onTheme} />} />
         <Route path="/verify-email" element={<VerifyEmail user={user} setUser={setUser} />} />
@@ -5008,7 +5155,7 @@ export default function App() {
         <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
         <Route path="/guide" element={<GuidePage user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
-        <Route path="/studio" element={<Studio user={user} />} />
+        <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
         <Route path="/admin" element={<AdminPanel user={user} />} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
@@ -5017,6 +5164,7 @@ export default function App() {
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
       <MiniPlayer user={user} />
       <VoiceAssistantFab user={user} />
+      <WhatToWatchFab user={user} />
       <MobileBottomNav isPhone={isPhone} user={user} />
     </>
   );

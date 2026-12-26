@@ -36,9 +36,10 @@ const APPROVAL_ACTIONS = [
   { key: 'promo.create', label: 'Create a promo code' },
   { key: 'payroll.export', label: 'Export payroll (CSV)' },
   { key: 'attendance.delete', label: 'Delete an attendance record' },
+  { key: 'rota.ai.publish', label: 'Publish AI-generated rota' },
 ];
 const APPROVAL_KEYS = APPROVAL_ACTIONS.map((a) => a.key);
-const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'settings.change', 'announcement.all', 'data.export', 'premium.grant', 'payroll.export', 'attendance.delete'];
+const DEFAULT_APPROVAL_REQUIRED = ['user.delete', 'channel.delete', 'bulk.delete', 'flags.change', 'settings.change', 'announcement.all', 'data.export', 'premium.grant', 'payroll.export', 'attendance.delete', 'rota.ai.publish'];
 const normalizeApprovalRequired = (input) => (Array.isArray(input)
   ? [...new Set(input.filter((k) => APPROVAL_KEYS.includes(k)))]
   : [...DEFAULT_APPROVAL_REQUIRED]);

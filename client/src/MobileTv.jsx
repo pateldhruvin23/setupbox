@@ -3,7 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from './api.js';
 import ShareMenu from './ShareMenu.jsx';
 import LogoOverlay from './LogoOverlay.jsx';
+import {
+  useSubtitleLang, SubtitleOverlay, applyYouTubeSubtitleLang, SUBTITLE_LANGS,
+} from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
+import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
   trackEvent, usePlaybackAnalytics,
@@ -133,8 +137,35 @@ export default function MobileTv({ user }) {
   const [locked, setLocked] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);
-  const [volume, setVolume] = useState(80);
-  const [muted, setMuted] = useState(false);
+  // v10: per-device mobile volume (separate from TV volume), exact
+  // integer %, remembered across visits and channel changes.
+  const [volState, setVolState] = useState(() => {
+    try {
+      return normalizeVolumeState(JSON.parse(localStorage.getItem('stb_mobile_volume') || 'null')
+        || { volume: 80, muted: false, prevVolume: 80 });
+    } catch { return { volume: 80, muted: false, prevVolume: 80 }; }
+  });
+  const volume = volState.volume;
+  const muted = volState.muted;
+  const setVolumeState = useCallback((next) => {
+    setVolState(next);
+    try { localStorage.setItem('stb_mobile_volume', JSON.stringify(next)); } catch { /* ignore */ }
+  }, []);
+  const setVolume = useCallback((v) => {
+    setVolState((cur) => {
+      const next = applyVolumeCommand(cur, { type: 'volume', volume: v });
+      try { localStorage.setItem('stb_mobile_volume', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+  const setMuted = useCallback((m) => {
+    setVolState((cur) => {
+      const want = typeof m === 'function' ? m(cur.muted) : m;
+      const next = applyVolumeCommand(cur, { type: want ? 'mute' : 'unmute' });
+      try { localStorage.setItem('stb_mobile_volume', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [brightness, setBrightness] = useState(100);
   const [aspect, setAspect] = useState('fit'); // fit | fill
   const globalSettings = useGlobalSettings();
@@ -172,10 +203,20 @@ export default function MobileTv({ user }) {
   const [captionsOn, setCaptionsOn] = useCaptions(user); // OFF by default
   const captionsRef = useRef(false);
   captionsRef.current = captionsOn;
+  // v10.1 subtitle language (off/en/hi/gu): YouTube track language
+  // where YouTube allows + translated overlay for subtitle files.
+  const [subtitleLang, setSubtitleLang] = useSubtitleLang(user);
+  const subtitleRef = useRef('off');
+  subtitleRef.current = subtitleLang;
   useEffect(() => {
-    applyCaptionsSoon(ytPlayerRef.current, captionsOn);
-    applyCaptionsToVideo(videoRef.current, captionsOn);
-  }, [captionsOn]);
+    if (subtitleLang !== 'off') {
+      applyYouTubeSubtitleLang(ytPlayerRef.current, subtitleLang);
+      applyCaptionsToVideo(videoRef.current, false); // overlay replaces native track
+    } else {
+      applyCaptionsSoon(ytPlayerRef.current, captionsOn);
+      applyCaptionsToVideo(videoRef.current, captionsOn);
+    }
+  }, [captionsOn, subtitleLang]);
   const stopRef = useRef(false);
   const resumeRef = useRef({});
 
@@ -304,7 +345,12 @@ export default function MobileTv({ user }) {
     const { volume: v, muted: m } = stateRef.current;
     const yt = ytPlayerRef.current;
     try {
-      if (yt?.setVolume) { yt.setVolume(v); if (m || v === 0) yt.mute(); else yt.unMute(); }
+      if (yt?.setVolume) {
+        yt.setVolume(v);
+        if (m || v === 0) yt.mute(); else yt.unMute();
+        const actual = yt.getVolume?.();
+        if (typeof actual === 'number' && Math.abs(actual - v) > 1) yt.setVolume(v);
+      }
     } catch { /* ignore */ }
     const video = videoRef.current;
     if (video) { video.volume = v / 100; video.muted = m || v === 0; }
@@ -485,7 +531,8 @@ export default function MobileTv({ user }) {
     loadYouTubeApi().then((YT) => {
       if (cancelled || !ytMountRef.current) return;
       if (ytPlayerRef.current?.loadVideoById) {
-        applyCaptionsSoon(ytPlayerRef.current, captionsRef.current);
+        if (subtitleRef.current !== 'off') applyYouTubeSubtitleLang(ytPlayerRef.current, subtitleRef.current);
+        else applyCaptionsSoon(ytPlayerRef.current, captionsRef.current);
         ytPlayerRef.current.loadVideoById({
           videoId: show.youtubeVideoId,
           startSeconds: startPositionFor(show.id),
@@ -502,7 +549,8 @@ export default function MobileTv({ user }) {
         },
         events: {
           onReady: (e) => {
-            applyCaptionsSoon(e.target, captionsRef.current);
+            if (subtitleRef.current !== 'off') applyYouTubeSubtitleLang(e.target, subtitleRef.current);
+            else applyCaptionsSoon(e.target, captionsRef.current);
             try {
               e.target.setPlaybackRate(isLiveMode(modeRef.current) ? 1 : (stateRef.current.speed || 1));
               e.target.setVolume(stateRef.current.volume);
@@ -511,7 +559,8 @@ export default function MobileTv({ user }) {
             } catch { /* ignore */ }
           },
           onStateChange: (e) => {
-            applyCaptionsSoon(e.target, captionsRef.current);
+            if (subtitleRef.current !== 'off') applyYouTubeSubtitleLang(e.target, subtitleRef.current);
+            else applyCaptionsSoon(e.target, captionsRef.current);
             if (e.data === YT.PlayerState.PLAYING) setPlaying(true);
             if (e.data === YT.PlayerState.PAUSED) setPlaying(false);
             if (e.data === YT.PlayerState.ENDED) handleEndedRef.current();
@@ -773,7 +822,7 @@ export default function MobileTv({ user }) {
       setBrightness(next);
       setGestureHint(`Brightness ${next}%`);
     } else if (g.start.x > width * 0.84 && Math.abs(dy) > 24) {
-      const next = Math.max(0, Math.min(100, Math.round(g.start.volume - dy / 2.2)));
+      const next = Math.max(0, Math.min(100, Math.round(g.start.volume - dy / 2.2))); // exact integer %
       setVolume(next); setMuted(next === 0);
       setGestureHint(`Volume ${next}%`);
     }
@@ -887,6 +936,7 @@ export default function MobileTv({ user }) {
         onPointerDown={onShieldPointerDown} onPointerMove={onShieldPointerMove}
         onPointerUp={onShieldPointerUp} onPointerCancel={onShieldPointerUp} />
       {show && channel && <LogoOverlay channel={channel} />}
+      {show && <SubtitleOverlay show={show} posSec={pos} lang={subtitleLang} />}
       {ripple && (
         <span key={ripple.key} className={`mtv-ripple mtv-ripple--${ripple.side}`}
           onAnimationEnd={() => setRipple(null)}>{ripple.label}</span>
@@ -1026,6 +1076,19 @@ export default function MobileTv({ user }) {
                 }}>
                 <Icon d={I.cc} size={18} /> Captions: {captionsOn ? 'On' : 'Off'}
               </button>
+              <div className="mtv-more-row"><span>Subtitle language</span>
+                <span className="mtv-chips">
+                  {SUBTITLE_LANGS.map((l) => (
+                    <button key={l.code} type="button" className={subtitleLang === l.code ? 'on' : ''}
+                      onClick={() => {
+                        setSubtitleLang(l.code);
+                        if (l.code !== 'off') setCaptionsOn(true);
+                        showToast(l.code === 'off' ? 'Subtitles off' : `Subtitles: ${l.label}`);
+                        haptic(14);
+                      }}>{l.label}</button>
+                  ))}
+                </span>
+              </div>
               {channel && (
                 <ShareMenu channel={channel} className="mtv-more-item" label="Share channel" />
               )}
@@ -1072,9 +1135,10 @@ export default function MobileTv({ user }) {
               onClick={() => setMuted((m) => !m)}>
               <Icon d={muted || volume === 0 ? I.mute : I.vol} size={18} />
             </button>
-            <input type="range" min="0" max="100" value={muted ? 0 : volume}
+            <input type="range" min="0" max="100" step="1" value={muted ? 0 : volume}
               aria-label="Volume"
-              onChange={(e) => { setVolume(Number(e.target.value)); setMuted(false); }} />
+              onChange={(e) => setVolume(Number(e.target.value))} />
+            <span className="mtv-vol-label">{volumeLabel(volState)}</span>
           </label>
 
           <footer className="mtv-bottom">

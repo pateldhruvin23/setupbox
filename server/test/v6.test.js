@@ -23,12 +23,14 @@ test('captions default off, notification prefs default on, not banned', async ()
   assert.equal(user.captionsEnabled, false);
   assert.equal(user.banned, false);
   assert.deepEqual(user.notificationPrefs, {
-    newUploads: true, reminders: true, announcements: true,
+    master: true, newUploads: true, reminders: true, announcements: true,
+    offers: true, aiAdds: true, channels: {},
   });
   const updated = await store.updateUser(user.id, { captionsEnabled: true });
   assert.equal(updated.captionsEnabled, true);
   assert.deepEqual(normalizeNotificationPrefs({ reminders: false }, user.notificationPrefs), {
-    newUploads: true, reminders: false, announcements: true,
+    master: true, newUploads: true, reminders: false, announcements: true,
+    offers: true, aiAdds: true, channels: {},
   });
 });
 
@@ -244,7 +246,10 @@ test('integration: admin authz, share, analytics, push subscribe, ban', async (t
   const prefs = await call('PUT', '/api/me/notification-prefs', {
     token: normal.json.token, body: { announcements: false },
   });
-  assert.deepEqual(prefs.json.prefs, { newUploads: true, reminders: true, announcements: false });
+  assert.deepEqual(prefs.json.prefs, {
+    master: true, newUploads: true, reminders: true, announcements: false,
+    offers: true, aiAdds: true, channels: {},
+  });
   const pushConfig = await call('GET', '/api/push/config');
   assert.deepEqual(pushConfig.json, { configured: false, publicKey: null });
   const sub = await call('POST', '/api/push/subscribe', {

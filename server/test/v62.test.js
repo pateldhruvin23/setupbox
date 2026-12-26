@@ -268,5 +268,5 @@ test('integration: create-with-sync, add-by-input, duplicate, invalid, unverifie
     body: { name: 'Gated', autoSync: { input: REAL_UC } },
   });
   assert.equal(gated.status, 403);
-  assert.equal(gated.json.code, 'email_unverified');
+  assert.equal(gated.json.code, 'uploader_required'); // v10: Studio gate first
 });

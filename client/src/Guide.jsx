@@ -4,6 +4,7 @@ import { api, getSocket } from './api.js';
 import { loadPrefs, toggleFavourite, removeProgress, haptic } from './mobilePrefs.js';
 import { trackEvent } from './v6.js';
 import { useGlobalSettings } from './globalConfig.js';
+import { ChannelBell } from './AiV10.jsx';
 
 /**
  * v7 advanced guide — organised for desktop/TV and mobile:
@@ -448,7 +449,7 @@ export default function GuidePage({ user }) {
         </section>
       )}
 
-      {loading && !data ? <p className="muted guide-empty">Loading guide…</p> : (
+      {loading && !data ? <p className="muted guide-empty">Waking the server and loading your guide… (first load after idle can take up to a minute on the free server)</p> : (
         <>
           {/* -------- desktop / TV EPG grid -------- */}
           <div className={`epg-grid-wrap density-${density}`} ref={gridRef}
@@ -491,6 +492,7 @@ export default function GuidePage({ user }) {
                       onClick={() => setFavourites(toggleFavourite(channel.id).favourites)}>
                       <Icon d={I.heart} size={16} />
                     </button>
+                    <ChannelBell channelId={channel.id} channelName={channel.name} />
                   </div>
                   <div className="epg-track" style={{ width: timelineWidth }}>
                     {dayOffset === 0 && <span className="epg-nowline" style={{ left: nowX }} />}
@@ -557,6 +559,7 @@ export default function GuidePage({ user }) {
                       onClick={() => setFavourites(toggleFavourite(channel.id).favourites)}>
                       <Icon d={I.heart} size={17} />
                     </button>
+                    <ChannelBell channelId={channel.id} channelName={channel.name} />
                   </header>
                   <div className="guide-card-list">
                     {shown.map((programme) => (

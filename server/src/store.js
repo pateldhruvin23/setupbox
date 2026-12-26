@@ -43,7 +43,7 @@ function nextChannelNumber(ownedChannels) {
 }
 
 const PLAYBACK_DEFAULTS = {
-  channelId: null, showId: null, playing: true, volume: 50, muted: false,
+  channelId: null, showId: null, playing: true, volume: 50, muted: false, prevVolume: 50,
   quality: 'auto', actualQuality: null, guideOn: false, lastActorName: null, lastAction: null,
   previousChannelId: null, updatedBy: null,
   // restartShow: seekTo/restartAt tell the TV to seek to 0 once (keyed by
@@ -52,13 +52,23 @@ const PLAYBACK_DEFAULTS = {
   seekTo: null, restartAt: null, restartOverrideShowId: null, restartOverrideAt: null,
 };
 
-const DEFAULT_NOTIFICATION_PREFS = { newUploads: true, reminders: true, announcements: true };
+const DEFAULT_NOTIFICATION_PREFS = {
+  master: true, newUploads: true, reminders: true, announcements: true,
+  offers: true, aiAdds: true, channels: {},
+};
+// v10: master + per-type + per-channel notification controls. Legacy
+// prefs migrate forward; channels maps channelId -> false (off).
 const normalizePrefs = (input) => {
-  const out = { ...DEFAULT_NOTIFICATION_PREFS };
+  const out = { ...DEFAULT_NOTIFICATION_PREFS, channels: {} };
   const src = parseJson(input);
   if (src && typeof src === 'object') {
-    for (const k of Object.keys(DEFAULT_NOTIFICATION_PREFS)) {
+    for (const k of ['master', 'newUploads', 'reminders', 'announcements', 'offers', 'aiAdds']) {
       if (src[k] !== undefined) out[k] = !!src[k];
+    }
+    if (src.channels && typeof src.channels === 'object') {
+      for (const [cid, v] of Object.entries(src.channels).slice(0, 500)) {
+        if (v === false) out.channels[String(cid).slice(0, 80)] = false;
+      }
     }
   }
   return out;
@@ -84,7 +94,11 @@ function memoryStore() {
     // v9: premium/promo/billing, leave, rota, onboarding, KB, meetings, files.
     'promo_codes','promo_redemptions','billing_invoices','leave_requests','holidays',
     'shift_rota','shift_swaps','onboarding_templates','onboarding_records','kb_articles',
-    'meetings','staff_folders','staff_files'];
+    'meetings','staff_folders','staff_files',
+    // v10: AI auto-fill rules/batches + uploader requests.
+    'ai_autofill_rules','ai_batches','uploader_requests',
+    // v10.1: link-check reports + title-fix undo batches.
+    'ai_link_checks','ai_title_batches'];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
   const assignDefined = (row, patch) => {
@@ -241,7 +255,7 @@ function memoryStore() {
         durationSec: null, youtubeVideoId: '', youtubeUrl: '',
         sourceType: 'youtube', sourceUrl: '', posterUrl: '', mediaType: 'show',
         seasonNumber: null, episodeNumber: null, autoFollowId: null, autoAddedAt: null,
-        category: '', description: '', ...s,
+        category: '', description: '', subtitleUrl: '', subtitleLang: '', ...s,
       };
       row.youtubeVideoId = row.youtubeVideoId || '';
       row.youtubeUrl = row.youtubeUrl || '';
@@ -255,6 +269,8 @@ function memoryStore() {
       row.autoAddedAt = row.autoAddedAt || null;
       row.category = row.category || '';
       row.description = row.description || '';
+      row.subtitleUrl = row.subtitleUrl || '';
+      row.subtitleLang = row.subtitleLang || '';
       shows.set(row.id, row); return row;
     },
     async getShow(sid) { return shows.get(sid) || null; },
@@ -316,6 +332,8 @@ function memoryStore() {
     async listAllPlayback() { return [...playback.values()]; },
     async setPlayback(tvId, patch) {
       const row = { tvId, ...PLAYBACK_DEFAULTS, ...(playback.get(tvId) || {}), ...patch, updatedAt: new Date() };
+      row.volume = Math.max(0, Math.min(100, Math.round(Number(row.volume) || 0)));
+      row.prevVolume = Math.max(1, Math.min(100, Math.round(Number(row.prevVolume) || row.volume || 50)));
       playback.set(tvId, row); return row;
     },
 
@@ -724,7 +742,18 @@ CREATE TABLE IF NOT EXISTS onboarding_records (id TEXT PRIMARY KEY, data TEXT NO
 CREATE TABLE IF NOT EXISTS kb_articles (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS staff_folders (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS staff_files (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS staff_files (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v10: exact volume memory + AI auto-fill / uploader request tables.
+ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS prev_volume INTEGER NOT NULL DEFAULT 50;
+CREATE TABLE IF NOT EXISTS ai_autofill_rules (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS uploader_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v10.1: per-show subtitle file/link + language, link-check reports,
+-- title-fix undo batches.
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_lang TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS ai_link_checks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_title_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -771,12 +800,13 @@ function pgStore(connectionString) {
     seasonNumber: r.season_number ?? null, episodeNumber: r.episode_number ?? null,
     autoFollowId: r.auto_follow_id || null, autoAddedAt: r.auto_added_at || null,
     category: r.category || '', description: r.description || '',
+    subtitleUrl: r.subtitle_url || '', subtitleLang: r.subtitle_lang || '',
     startTime: r.start_time, scheduleTime: r.schedule_time || null,
     durationSec: r.duration_sec, sortOrder: r.sort_order, createdAt: r.created_at,
   });
   const tv = (r) => r && ({ id: r.id, ownerId: r.owner_id, name: r.name, pairingCode: r.pairing_code, remoteLocked: !!r.remote_locked, createdAt: r.created_at });
   const play = (r) => r && ({
-    tvId: r.tv_id, channelId: r.channel_id, showId: r.show_id, playing: r.playing, volume: r.volume,
+    tvId: r.tv_id, channelId: r.channel_id, showId: r.show_id, playing: r.playing, volume: r.volume, prevVolume: r.prev_volume ?? r.volume ?? 50,
     muted: !!r.muted, quality: r.quality || 'auto', actualQuality: r.actual_quality || null,
     guideOn: !!r.guide_on,
     lastActorName: r.last_actor_name || null, lastAction: r.last_action || null,
@@ -839,6 +869,9 @@ function pgStore(connectionString) {
     onboarding_templates: 'onboarding_templates', onboarding_records: 'onboarding_records',
     kb_articles: 'kb_articles', meetings: 'meetings',
     staff_folders: 'staff_folders', staff_files: 'staff_files',
+    ai_autofill_rules: 'ai_autofill_rules', ai_batches: 'ai_batches',
+    uploader_requests: 'uploader_requests',
+    ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -983,13 +1016,14 @@ function pgStore(connectionString) {
     async createShow(s) {
       return show(await one(`INSERT INTO shows(id,channel_id,title,youtube_video_id,youtube_url,
           source_type,source_url,poster_url,media_type,season_number,episode_number,
-          start_time,schedule_time,duration_sec,sort_order,auto_follow_id,auto_added_at,category,description)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+          start_time,schedule_time,duration_sec,sort_order,auto_follow_id,auto_added_at,category,description,subtitle_url,subtitle_lang)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
         [id(), s.channelId, s.title, s.youtubeVideoId || '', s.youtubeUrl || '',
           s.sourceType || 'youtube', s.sourceUrl || '', s.posterUrl || '',
           s.mediaType || 'show', s.seasonNumber ?? null, s.episodeNumber ?? null,
           s.startTime || null, s.scheduleTime || null, s.durationSec ?? null, s.sortOrder || 0,
-          s.autoFollowId || null, s.autoAddedAt || null, s.category || '', s.description || '']));
+          s.autoFollowId || null, s.autoAddedAt || null, s.category || '', s.description || '',
+          s.subtitleUrl || '', s.subtitleLang || '']));
     },
     async getShow(sid) { return show(await one('SELECT * FROM shows WHERE id=$1', [sid])); },
     async listShows(channelId) { return (await q('SELECT * FROM shows WHERE channel_id=$1 ORDER BY sort_order, created_at', [channelId])).map(show); },
@@ -1000,13 +1034,14 @@ function pgStore(connectionString) {
       return show(await one(`UPDATE shows SET title=$2,youtube_video_id=$3,youtube_url=$4,
           source_type=$5,source_url=$6,poster_url=$7,media_type=$8,season_number=$9,episode_number=$10,
           start_time=$11,schedule_time=$12,duration_sec=$13,sort_order=$14,
-          auto_follow_id=$15,auto_added_at=$16,category=$17,description=$18
+          auto_follow_id=$15,auto_added_at=$16,category=$17,description=$18,subtitle_url=$19,subtitle_lang=$20
         WHERE id=$1 RETURNING *`,
         [sid, n.title, n.youtubeVideoId || '', n.youtubeUrl || '',
           n.sourceType || 'youtube', n.sourceUrl || '', n.posterUrl || '',
           n.mediaType || 'show', n.seasonNumber ?? null, n.episodeNumber ?? null,
           n.startTime || null, n.scheduleTime || null, n.durationSec ?? null, n.sortOrder || 0,
-          n.autoFollowId || null, n.autoAddedAt || null, n.category || '', n.description || '']));
+          n.autoFollowId || null, n.autoAddedAt || null, n.category || '', n.description || '',
+          n.subtitleUrl || '', n.subtitleLang || '']));
     },
     async deleteShow(sid) { await q('DELETE FROM shows WHERE id=$1', [sid]); },
     async reorderShows(channelId, orderedIds) {
@@ -1094,14 +1129,14 @@ function pgStore(connectionString) {
     async setPlayback(tvId, patch) {
       const cur = (await store.getPlayback(tvId)) || { ...PLAYBACK_DEFAULTS };
       const n = { ...cur, ...patch };
-      return play(await one(`INSERT INTO playback_state(tv_id,channel_id,show_id,playing,volume,muted,quality,actual_quality,guide_on,last_actor_name,last_action,previous_channel_id,updated_by,seek_to,restart_at,restart_override_show_id,restart_override_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
-        ON CONFLICT (tv_id) DO UPDATE SET channel_id=$2,show_id=$3,playing=$4,volume=$5,muted=$6,quality=$7,actual_quality=$8,guide_on=$9,last_actor_name=$10,last_action=$11,previous_channel_id=$12,updated_by=$13,seek_to=$14,restart_at=$15,restart_override_show_id=$16,restart_override_at=$17,updated_at=now()
+      return play(await one(`INSERT INTO playback_state(tv_id,channel_id,show_id,playing,volume,muted,quality,actual_quality,guide_on,last_actor_name,last_action,previous_channel_id,updated_by,seek_to,restart_at,restart_override_show_id,restart_override_at,prev_volume,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now())
+        ON CONFLICT (tv_id) DO UPDATE SET channel_id=$2,show_id=$3,playing=$4,volume=$5,muted=$6,quality=$7,actual_quality=$8,guide_on=$9,last_actor_name=$10,last_action=$11,previous_channel_id=$12,updated_by=$13,seek_to=$14,restart_at=$15,restart_override_show_id=$16,restart_override_at=$17,prev_volume=$18,updated_at=now()
         RETURNING *`,
         [tvId, n.channelId, n.showId, n.playing, n.volume, !!n.muted, n.quality || 'auto',
           n.actualQuality || null, !!n.guideOn,
           n.lastActorName || null, n.lastAction || null, n.previousChannelId || null, n.updatedBy || null,
-          n.seekTo ?? null, n.restartAt || null, n.restartOverrideShowId || null, n.restartOverrideAt || null]));
+          n.seekTo ?? null, n.restartAt || null, n.restartOverrideShowId || null, n.restartOverrideAt || null, n.prevVolume ?? n.volume ?? 50]));
     },
 
     async createGuestSession(g) {

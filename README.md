@@ -28,6 +28,161 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.1 — AI what-to-watch, subtitles, health, best time, titles, link checker, playlist channels, staff scheduler
+
+**No manual SQL** (auto-migrates: show subtitle columns, AI link-check
+reports, title-fixer batches). **No new required environment
+variables.** Built-in SetupBox AI, no AI key required; the optional
+`OPENAI_API_KEY` polish from v10 still applies. Every feature below
+has an on/off switch in **Admin → Global Settings** (server-enforced).
+
+- **AI "what to watch" chat** (home panel + floating **AI picks**
+  button) — ask in English or Hinglish: "something light for family
+  tonight", "bachon ke liye cartoon", "devotional morning". Picks come
+  from your line-up first, then the Store, each with a reason and
+  **Watch live / Catch up / Send to TV** (Add channel for Store
+  picks). Follow-ups refine: "shorter", "gujarati only", "not
+  comedy". Time-of-day aware (morning devotional/news, evening
+  family/movies, late night light).
+- **AI subtitles translate** — language picker (Off / English /
+  Hindi / Gujarati) in the mobile player + catch-up and as a
+  **Profile** default. Shows with a subtitle file/link (Studio →
+  channel → **AI tools → Subtitles**, `.vtt`/`.srt` upload or https
+  link, custom MP4/HLS included) get translated **overlay captions
+  in the SetupBox UI**, translated by a free keyless endpoint with
+  caching, optional `TRANSLATE_API_URL` (LibreTranslate-compatible)
+  or `OPENAI_API_KEY`, and an honest fallback message if translation
+  is unavailable. **Honest limit:** for YouTube videos, YouTube owns
+  the caption track — SetupBox asks the player for your chosen
+  language (`cc_load_policy` + track language) but availability and
+  auto-translate quality are YouTube's; the guaranteed translated
+  overlay applies to custom sources / subtitle files.
+- **AI channel health score** (Studio → AI tools → Health) — 0–100
+  with breakdown: logo, description, show count, repeats,
+  broken/duplicate shows, schedule gaps, stale content,
+  category/tags, logo overlay. One-tap fixes: AI description +
+  category, generated logo, enable 24/7, logo overlay on, dedupe.
+  Admin → Channels shows every channel's health, worst first.
+- **AI best-time poster** (Studio → AI tools → Best time) — viewing-
+  by-hour chart from watch analytics (plays/heartbeats per
+  channel, category fallback), best times per show type, one tap to
+  pin them into 24/7 programming. Little data = clear **"learning"**
+  label with category daypart defaults.
+- **AI title fixer** (Studio → AI tools → Title fixer) — bulk
+  preview of cleaned titles: clickbait caps, emoji spam, hashtags
+  and bracket clutter removed, spacing fixed, episode numbers added
+  where a series is detected, language/script kept. Approve all or
+  per show, **undo** the batch.
+- **AI duplicate + broken link checker** (Studio → AI tools →
+  Link checker) — scans one channel or all your channels:
+  duplicates (same video / near-same title+duration), deleted/
+  private YouTube videos (API check with `YOUTUBE_API_KEY`, oEmbed
+  fallback), wrong/missing durations repaired from YouTube, dead
+  custom URLs (HEAD check). One-tap remove/repair. A **weekly
+  auto-check** runs on the server and notifies the owner only when
+  issues are found, respecting notification prefs.
+- **AI playlist-to-channel** (Studio) — paste a YouTube playlist
+  URL, channel URL/@handle, or a list of video links; AI groups
+  videos into themed channel proposals (topic/language/duration)
+  with name, generated logo and shows; rename, tick and create the
+  selected channels in one go (24/7 + logo overlay on, deduped).
+  Uploader-only, like the rest of Studio.
+- **AI staff scheduler** (Admin → Rota) — employees set **My
+  availability** in the rota tab; AI builds the weekly rota from
+  availability, approved leave, holidays, min-staff, max hours,
+  fairness (hours + weekends balanced) and busy-day demand from
+  viewing analytics. Preview shows understaffed warnings, leave
+  conflicts and a fairness summary; remove shifts, then publish
+  into the existing rota (staff notified). New permission toggle
+  **AI staff scheduler** (`rota.ai`); employee publishes are
+  approval-gated like other major actions.
+
+## v10 — SetupBox AI, uploader Studio, notification control, exact volume, faster wake-up
+
+**No manual SQL.** The server auto-migrates on boot (AI auto-fill
+rules/batches, uploader requests, remembered previous volume).
+**No new required environment variables.** SetupBox AI is a
+**built-in smart engine** (topic understanding + YouTube search
+ranking) and works with no AI key. Optionally set `OPENAI_API_KEY`
+(plus optional `OPENAI_BASE_URL` / `OPENAI_MODEL`) on Render to
+polish AI channel names/descriptions only; if it is missing or
+fails, the built-in engine is used automatically. The UI labels it
+honestly as "SetupBox AI (built-in)".
+
+- **AI auto-generated channel (Studio)** — type an idea such as
+  "gujarati bhajan morning" or "kids cartoon hindi" (chips,
+  language, audience and mood options included). AI plans the name,
+  description, category and a generated SVG logo, searches YouTube
+  with the existing `YOUTUBE_API_KEY`, dedupes and duration-orders
+  the shows, and shows a preview you can edit, trim and re-roll
+  before creating. The new channel gets a channel number, 24/7
+  auto programming on and the logo overlay on. Without a YouTube
+  key you get a clear message and can still create the channel and
+  add shows manually. Optional daily/weekly AI top-up can be set
+  at creation.
+- **AI auto-fill for existing channels (Studio)** — per channel:
+  topic/keywords, how many, one-time / daily / weekly top-up,
+  minimum duration, skip Shorts/live, language. Preview queue with
+  approve/reject, or full-auto. Dedupes against existing and
+  previously seen videos, notifies on add (respecting notification
+  prefs), and keeps history with **undo last batch**. A server job
+  runs due daily/weekly top-ups.
+- **Studio only for uploaders** — normal users do not see Studio in
+  the nav, bottom bar or home. Home/Profile has **Become an
+  uploader** (instant self-serve by default; Admin → Global
+  settings can require approval; super admin can grant/revoke in
+  Admin → Users, including approving pending requests). Existing
+  channel owners/editors and staff/admin are grandfathered, so
+  nobody loses their channels. The server enforces it: non-uploaders
+  cannot create channels or add shows (clear 403), but can watch,
+  use the guide/remote, add Store channels and favourite. Uploaders
+  get a badge on their profile.
+- **Notification control (Profile → Notifications)** — master
+  ON/OFF for **all** notifications, per-type toggles (new uploads,
+  reminders, announcements, offers, AI adds) and per-channel
+  toggles (bell on guide/Store/channel rows plus the list in
+  Profile). Master off overrides everything; a channel switched
+  off overrides its type. Applied server-side to both push and
+  in-app notifications.
+- **Exact volume** — one integer 0–100% source of truth shared by
+  remote, TV and voice; the exact % shows on the remote, the TV
+  on-screen display and the mobile player. +/- steps are exactly 5
+  (hold to repeat smoothly), the remote slider maps linearly and
+  sticks (optimistic state, stale socket echoes cannot drag it
+  back), mute remembers and restores the exact previous volume,
+  volume-up unmutes, and YouTube/HTML5 volume is applied and read
+  back. Mobile-player volume is per-device (remembered on that
+  phone) and separate from TV volume. No drift after channel
+  change or refresh.
+- **AI in other places** — "For you" recommendations on home with
+  a why line, natural-language smart search ("funny gujarati
+  comedy for evening"), Studio description + tags generator,
+  schedule optimiser (best times by category, one-tap apply),
+  duplicate/low-quality cleanup suggestions, admin announcement/
+  offer writer with tone options, plain-English analytics
+  insights, and a Hinglish-aware help assistant (knowledge base
+  first). Each has an on/off switch in Admin → Global settings →
+  SetupBox AI & uploaders.
+- **Server wake-up** — Render free still sleeps after ~15 idle
+  minutes; that cannot be fully removed on the free tier, so v10
+  minimises and hides it: keep-alive GitHub workflow every
+  5 minutes with retries, instant warm-up ping on app load and
+  when the tab returns, preconnect/dns-prefetch to the backend,
+  cached guide/channels shown instantly with a "waking server"
+  message instead of a blank failure, tuned read retries, socket
+  reconnect with state resync, fast `/api/ping`, and Admin →
+  System health showing last ping, ping count, uptime and
+  cold-start count. **Free-hours warning:** one always-awake free
+  service uses roughly 720–744 of Render's 750 free instance
+  hours per month — only keep this one service awake.
+  **Optional extra:** create a free UptimeRobot account, add an
+  HTTP(s) monitor for `https://setupbox-2xzt.onrender.com/api/ping`
+  with a 5-minute interval, and enable alerts if you want them.
+  A paid Render instance removes sleeping entirely.
+- **Demo mode** adds a non-uploader viewer login
+  (`viewer@example.com` / `demo1234`) next to the demo super admin
+  and employee, so the uploader gate can be tried end to end.
+
 ## v9 — Premium, promo codes, staff HR, face-scan clock, homepage offers
 
 **No manual SQL.** The server auto-migrates on boot (new tables:

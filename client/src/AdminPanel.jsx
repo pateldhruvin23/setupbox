@@ -13,6 +13,7 @@ import {
   PayrollTab, OnboardingTab, KbTab, MeetingsTab, FilesTab,
   AttendanceControlTab, OffersTab, ClockGate, FaceClockButton,
 } from './AdminV9.jsx';
+import { AdminChannelHealth, AiSchedulerAdmin, AvailabilityEditor } from './AiV101.jsx';
 import './admin.css';
 
 /**
@@ -252,6 +253,10 @@ function OverviewTab({ setError }) {
 }
 
 function AnalyticsTab({ setError, canExport }) {
+  const [insights, setInsights] = useState(null);
+  useEffect(() => {
+    api('/api/ai/insights').then(setInsights).catch(() => {});
+  }, []);
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -279,6 +284,15 @@ function AnalyticsTab({ setError, canExport }) {
         )}
         {loading && <span className="adm-muted adm-small">Loading…</span>}
       </div>
+      {insights && (
+        <section className="adm-card">
+          <h3>AI insights <small className="adm-muted">(SetupBox AI, built-in)</small></h3>
+          <p style={{ margin: '0 0 8px' }}>{insights.summary}</p>
+          <ul className="adm-mini">
+            {(insights.suggestions || []).map((x, i) => <li key={i}><span className="grow">{x}</span></li>)}
+          </ul>
+        </section>
+      )}
       {data && (
         <>
           <div className="adm-stats">
@@ -389,6 +403,8 @@ function UsersTab({ setError, setNotice, me, can }) {
                         {verified ? 'Verified' : 'Unverified'}</span>{' '}
                       {u.banned && <span className="adm-badge adm-badge--bad">Banned</span>}
                       {u.staffSuspended && <span className="adm-badge adm-badge--bad">Staff suspended</span>}
+                      {u.isUploader && <span className="adm-badge adm-badge--accent">Uploader</span>}
+                      {u.uploaderStatus === 'pending' && <span className="adm-badge adm-badge--amber">Uploader pending</span>}
                     </td>
                     <td className="adm-muted">{fmtDate(u.createdAt)}</td>
                     <td>
@@ -433,6 +449,23 @@ function UsersTab({ setError, setNotice, me, can }) {
                             <option value="employee">Employee</option>
                             <option value="super_admin">Super admin</option>
                           </select>
+                        )}
+                        {me?.isSuperAdmin && !isSelf && u.role === 'user' && (
+                          u.isUploader ? (
+                            <button type="button" className="adm-btn adm-btn--sm"
+                              onClick={() => act(
+                                () => api(`/api/admin/users/${u.id}/uploader`, { method: 'PATCH', body: { status: 'revoked' } }),
+                                `Uploader access removed for ${u.email}.`)}>
+                              Revoke uploader
+                            </button>
+                          ) : (
+                            <button type="button" className="adm-btn adm-btn--sm"
+                              onClick={() => act(
+                                () => api(`/api/admin/users/${u.id}/uploader`, { method: 'PATCH', body: { status: 'approved' } }),
+                                `${u.email} is now an uploader — Studio is open for them.`)}>
+                              {u.uploaderStatus === 'pending' ? 'Approve uploader' : 'Make uploader'}
+                            </button>
+                          )
                         )}
                         {can('users.delete') && !locked && !isSuper && (
                           <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" disabled={isSelf}
@@ -574,6 +607,17 @@ function ChannelsTab({ setError, setNotice, can }) {
 
 function AnnouncementsTab({ setError, setNotice }) {
   const [form, setForm] = useState({ title: '', body: '', url: '', target: 'all' });
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiTone, setAiTone] = useState('friendly');
+  const aiWrite = async () => {
+    try {
+      const d = await api('/api/ai/write', {
+        method: 'POST', body: { topic: aiTopic, tone: aiTone, kind: 'announcement' },
+      });
+      setForm((f) => ({ ...f, title: d.title, body: d.body }));
+      setNotice('AI draft filled in — edit it, then send.');
+    } catch (e) { setError(e); }
+  };
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState([]);
   const submit = async (e) => {
@@ -598,6 +642,22 @@ function AnnouncementsTab({ setError, setNotice }) {
           Sent as a push notification to users who kept announcements on.
           Keep it short — it lands on lock screens.
         </p>
+        <label className="adm-label">AI writer — topic
+          <input className="adm-input" placeholder="e.g. New Gujarati bhajan channel"
+            value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} />
+        </label>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <select className="adm-input" style={{ width: 'auto' }} aria-label="AI tone"
+            value={aiTone} onChange={(e) => setAiTone(e.target.value)}>
+            <option value="friendly">Friendly</option>
+            <option value="exciting">Exciting</option>
+            <option value="formal">Formal</option>
+            <option value="offer">Offer</option>
+          </select>
+          <button type="button" className="adm-btn" disabled={!aiTopic.trim()} onClick={aiWrite}>
+            Write with AI
+          </button>
+        </div>
         <label className="adm-label">Title
           <input className="adm-input" required maxLength={90} placeholder="e.g. New: featured channels"
             value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
@@ -1261,7 +1321,10 @@ export default function AdminPanel({ user }) {
               <UsersTab setError={setError} setNotice={setNotice} me={me} can={can} />
             )}
             {tab === 'channels' && can('channels.view') && (
-              <ChannelsTab setError={setError} setNotice={setNotice} can={can} />
+              <>
+                <ChannelsTab setError={setError} setNotice={setNotice} can={can} />
+                <AdminChannelHealth setError={setError} />
+              </>
             )}
             {tab === 'employees' && me.isSuperAdmin && (
               <EmployeesTab setError={setError} setNotice={setNotice} />
@@ -1289,7 +1352,15 @@ export default function AdminPanel({ user }) {
             {tab === 'myprofile' && <MyProfileTab setError={setError} setNotice={setNotice} me={me} />}
             {tab === 'staffprofiles' && (can('staffprofile.view') || can('staffprofile.manage')) && <StaffProfilesTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'leave' && <LeaveTab setError={setError} setNotice={setNotice} />}
-            {tab === 'rota' && <RotaTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'rota' && (
+              <>
+                <RotaTab setError={setError} setNotice={setNotice} me={me} />
+                {(me.isSuperAdmin || can('rota.ai') || can('rota.manage')) && (
+                  <AiSchedulerAdmin setError={setError} setNotice={setNotice} />
+                )}
+                <AvailabilityEditor setError={setError} setNotice={setNotice} />
+              </>
+            )}
             {tab === 'onboarding' && <OnboardingTab setError={setError} setNotice={setNotice} me={me} />}
             {tab === 'attendance-control' && can('attendance.manage') && <AttendanceControlTab setError={setError} setNotice={setNotice} />}
             {tab === 'billing' && (can('billing.view') || can('billing.manage')) && <BillingTab setError={setError} setNotice={setNotice} can={can} />}

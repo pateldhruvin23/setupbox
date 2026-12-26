@@ -25,13 +25,46 @@ export const getDeviceId = () => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* v10 wake-up: Render free sleeps after ~15 idle minutes. Ping early
+   and often (load, tab return) so the cold start overlaps rendering.
+   Throttled so it never spams. */
+let lastWarmAt = 0;
+export function warmUpServer() {
+  const now = Date.now();
+  if (now - lastWarmAt < 30000) return;
+  lastWarmAt = now;
+  try {
+    fetch(`${API_BASE}/api/ping`, { cache: 'no-store', keepalive: true }).catch(() => {});
+  } catch { /* ignore */ }
+}
+
+/* Cached shell data: last good guide/channels/store/config, shown
+   instantly while the server wakes instead of a blank failure. */
+const CACHEABLE = ['/api/epg', '/api/channels', '/api/store', '/api/public/config'];
+const cacheKey = (path) => `stb_cache_${path.split('?')[0]}`;
+function readCache(path) {
+  try {
+    const raw = localStorage.getItem(cacheKey(path));
+    if (!raw) return null;
+    const { at, data } = JSON.parse(raw);
+    if (Date.now() - at > 24 * 3600 * 1000) return null;
+    return { ...data, _cached: true, _cachedAt: at };
+  } catch { return null; }
+}
+function writeCache(path, data) {
+  try {
+    const text = JSON.stringify({ at: Date.now(), data });
+    if (text.length < 400000) localStorage.setItem(cacheKey(path), text);
+  } catch { /* storage full — cache is best-effort */ }
+}
+
 export async function api(path, options = {}) {
   const token = options.token ?? activeToken();
   const { token: _omit, ...rest } = options;
   const method = String(options.method || 'GET').toUpperCase();
   // Safe (read-only) requests retry through a Render cold start /
   // restart instead of surfacing the browser's raw "Failed to fetch".
-  const attempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
+  const attempts = method === 'GET' || method === 'HEAD' ? 4 : 1;
   let res;
   let lastNetworkError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -55,17 +88,24 @@ export async function api(path, options = {}) {
         // Wake the backend, then back off before retrying.
         fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {});
         // eslint-disable-next-line no-await-in-loop
-        await sleep(1500 * (attempt + 1));
+        await sleep([1000, 2500, 5000][attempt] || 5000);
       }
     }
   }
   if (lastNetworkError) {
+    if (method === 'GET' && CACHEABLE.some((c) => path.startsWith(c))) {
+      const cached = readCache(path);
+      if (cached) { warmUpServer(); return cached; }
+    }
     const err = new Error(NETWORK_ERROR_MESSAGE);
     err.code = 'network';
     err.cause = lastNetworkError;
     throw err;
   }
   const data = await res.json().catch(() => ({}));
+  if (res.ok && method === 'GET' && CACHEABLE.some((c) => path.startsWith(c))) {
+    writeCache(path, data);
+  }
   if (!res.ok) {
     const err = new Error(data.error || data.message || `Request failed (${res.status})`);
     err.status = res.status;
@@ -88,7 +128,15 @@ export function getSocket() {
     socket = null;
   }
   if (!socket) {
-    socket = io(API_BASE || '/', { auth: { token } });
+    socket = io(API_BASE || '/', {
+      auth: { token },
+      reconnection: true, reconnectionAttempts: Infinity,
+      reconnectionDelay: 800, reconnectionDelayMax: 8000, timeout: 20000,
+    });
+    // On reconnect, tell screens to resync state from the server.
+    socket.on('connect', () => {
+      try { window.dispatchEvent(new CustomEvent('stb-socket-reconnected')); } catch { /* ignore */ }
+    });
     socketToken = token;
   }
   if (!socket.connected) socket.connect();
