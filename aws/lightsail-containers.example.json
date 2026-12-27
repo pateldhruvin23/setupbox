@@ -1,1 +1,30 @@
-{"_comment":"Example Lightsail container deployment shape (v10.3). Create the service in the console (Micro power, scale 1) and fill environment values there — never commit real secrets. Image name is the one Lightsail assigns when you push.","containers":{"setupbox-server":{"environment":{"ADMIN_EMAILS":"<your email>","APP_URL":"https://main.<app-id>.amplifyapp.com","CLIENT_ORIGIN":"https://main.<app-id>.amplifyapp.com","DATABASE_URL":"<paste in console only>","DB_SAVER":"1","HOSTING":"aws","JWT_SECRET":"<paste in console only>","PORT":"4000","PUBLIC_API_URL":"https://<lightsail-service-url>"},"image":":setupbox.setupbox-server.latest","ports":{"4000":"HTTP"}}},"publicEndpoint":{"containerName":"setupbox-server","containerPort":4000,"healthCheck":{"path":"/api/ping"}},"serviceName":"setupbox"}
+{
+  "_comment": "Example Lightsail container deployment shape (v10.3.1). Create the service in the console (Micro power, scale 1, name setupbox-server) and fill environment values there \u2014 never commit real secrets. Image is the public GHCR image built by .github/workflows/docker-image.yml; make the GHCR package public after first publish or Lightsail cannot pull it.",
+  "containers": {
+    "setupbox-server": {
+      "environment": {
+        "ADMIN_EMAILS": "<your email>",
+        "APP_URL": "https://main.<app-id>.amplifyapp.com",
+        "CLIENT_ORIGIN": "https://main.<app-id>.amplifyapp.com",
+        "DATABASE_URL": "<paste in console only>",
+        "DB_SAVER": "1",
+        "HOSTING": "aws",
+        "JWT_SECRET": "<paste in console only>",
+        "PORT": "4000",
+        "PUBLIC_API_URL": "https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com"
+      },
+      "image": "ghcr.io/pateldhruvin23/setupbox-server:latest",
+      "ports": {
+        "4000": "HTTP"
+      }
+    }
+  },
+  "publicEndpoint": {
+    "containerName": "setupbox-server",
+    "containerPort": 4000,
+    "healthCheck": {
+      "path": "/api/ping"
+    }
+  },
+  "serviceName": "setupbox-server"
+}

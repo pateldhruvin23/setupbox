@@ -28,6 +28,36 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.3.1 — Lightsail image via GitHub Actions (no local Docker)
+
+**No manual SQL, no new required environment variables.** Includes all
+of v10.3 — push this one instead. Full step-by-step: **`aws/README.md`**
+(Step 0 + Step 4 Option A).
+
+- New `.github/workflows/docker-image.yml`: on push to `main` touching
+  `server/**` (or manual **Run workflow**), GitHub Actions builds
+  `server/Dockerfile` (`linux/amd64`) and publishes
+  `ghcr.io/pateldhruvin23/setupbox-server:latest` (+ `:sha-<commit>`)
+  to GitHub Container Registry with the built-in `GITHUB_TOKEN`
+  (`packages: write`). No Docker, AWS CLI or AWS access keys on your
+  Mac. The keep-alive workflow is untouched.
+- **After the first green run, make the package public once:** GitHub
+  profile → Packages → `setupbox-server` → Package settings → Change
+  visibility → Public. First publish can default to private/inherit
+  repo visibility; Lightsail cannot pull a private image.
+- Lightsail service `setupbox-server` (Micro ×1, London) then deploys
+  that public image: Deployments → Create deployment → Specify a
+  custom deployment → container `setupbox-server`, image
+  `ghcr.io/pateldhruvin23/setupbox-server:latest`, port 4000 HTTP,
+  public endpoint container `setupbox-server` port 4000, health check
+  `/api/ping`, env vars in the console only
+  (`PUBLIC_API_URL=https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com`).
+- **Public image = public code.** Safe because no secrets are in the
+  image (`.env` excluded, never copied); secrets stay console env vars.
+- New version later: push → Actions publishes new `:latest` → create a
+  **new Lightsail deployment** with the same image name to pull it
+  (Lightsail does not auto-pull `:latest`).
+
 ## v10.3 — AWS-ready (settings.aws.com/projects)
 
 **No manual SQL, no new required environment variables.** Includes all

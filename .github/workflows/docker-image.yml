@@ -1,0 +1,71 @@
+name: Build backend Docker image
+
+# v10.3.1: build server/Dockerfile on GitHub and publish it to GitHub
+# Container Registry (GHCR) as a PUBLIC image, so AWS Lightsail
+# Containers can pull it from a public registry:
+#   ghcr.io/pateldhruvin23/setupbox-server:latest
+# No Docker, AWS CLI or AWS access keys needed on your own computer.
+#
+# The image is public, so treat its contents as public code. Secrets
+# never go in the image: server/.env is excluded by server/.dockerignore
+# and the Dockerfile never copies it. All secrets (DATABASE_URL,
+# JWT_SECRET, API keys) are set as environment variables in the
+# Lightsail console only.
+#
+# After the FIRST successful run, make the package public once:
+# GitHub profile -> Packages -> setupbox-server -> Package settings ->
+# Change visibility -> Public. (First publish can default to private
+# or inherit the repository visibility; Lightsail cannot pull a
+# private image without credentials.)
+#
+# New version later: push to main (server/** change) or run this
+# workflow manually -> new :latest is published -> in Lightsail create
+# a NEW deployment with the same image name to pull the fresh image.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/docker-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-image
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/pateldhruvin23/setupbox-server:latest
+            ghcr.io/pateldhruvin23/setupbox-server:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/pateldhruvin23/setupbox
+            org.opencontainers.image.revision=${{ github.sha }}

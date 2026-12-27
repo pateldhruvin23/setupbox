@@ -1,4 +1,15 @@
-# SetupBox on AWS (v10.3) — step by step
+# SetupBox on AWS (v10.3.1) — step by step
+
+v10.3.1 adds the no-local-Docker path: GitHub Actions builds
+`server/Dockerfile` and publishes a **public** image to GitHub
+Container Registry (GHCR) that Lightsail pulls directly:
+`ghcr.io/pateldhruvin23/setupbox-server:latest`. No Docker, AWS CLI
+or AWS access keys on your Mac. **Public image = public code** —
+anyone can download and read it, exactly like a public GitHub repo.
+That is safe only because no secrets are in the image: `server/.env`
+is excluded by `server/.dockerignore` and the Dockerfile never
+copies it. Every secret stays an environment variable typed into
+the Lightsail console only. Never bake a key into the code/image.
 
 You create the AWS project yourself; this folder makes the deploy
 copy-paste. **Never paste AWS keys, connection strings or passwords into
@@ -53,14 +64,28 @@ Browser/TV/phone
 
 Socket.IO note: run **one backend instance** (the default everywhere
 below). Realtime state is in that instance's memory; scaling to 2+
-instances needs sticky sessions + a Socket.IO adapter, which v10.3 does
+instances needs sticky sessions + a Socket.IO adapter, which v10.3.1 does
 not add. One Micro instance is plenty for a household/small audience.
 
-## Step 0 — push v10.3 to GitHub
+## Step 0 — push v10.3.1 to GitHub and publish the image
 
-Use the push commands from the delivery message (repo
-`pateldhruvin23/setupbox`). Amplify and Lightsail/ECS pull from GitHub /
-a container image built from `server/Dockerfile`.
+1. Push v10.3.1 using the push commands from the delivery message
+   (repo `pateldhruvin23/setupbox`, branch `main`). Includes all of
+   v10.3 — push this one instead.
+2. On GitHub open the repo → **Actions** tab → workflow
+   **"Build backend Docker image"**. The push triggers it automatically
+   (it also runs on any later `server/**` push, or manually via
+   **Run workflow**). Wait until it shows a green tick — a few minutes.
+   It builds `server/Dockerfile` for `linux/amd64` and publishes
+   `ghcr.io/pateldhruvin23/setupbox-server:latest` plus a
+   `:sha-<commit>` tag, using only the built-in `GITHUB_TOKEN`
+   (`packages: write`). No Docker/AWS keys on your computer.
+3. **Make the package public (once, after first publish):** GitHub
+   profile → **Packages** → **setupbox-server** → **Package settings**
+   → **Change visibility** → **Public** → confirm. First publish can
+   default to private or inherit the repository visibility, and
+   Lightsail cannot pull a private image without credentials — if the
+   Lightsail deployment later fails to pull, this step is why.
 
 ## Step 1 — create the AWS project
 
@@ -109,21 +134,52 @@ the DB, served via cached `/api/media` refs).
 
 ## Step 4 — backend container
 
-### Option A (recommended): Lightsail Containers
+### Option A (recommended): Lightsail Containers + public GHCR image
 
-1. Console → Lightsail → Containers → Create container service.
-2. Region = your project Region. Power **Micro** ($10/mo), scale **1**.
-3. Deployment: push the image from your computer (Docker required) or
-   connect the GitHub repo if your console offers source deploys:
-   ```bash
-   docker build -t setupbox-server ./server
-   # then follow the Lightsail console "push container image" commands
-   # (aws lightsail push-container-image ...) shown for your service
-   ```
-4. Container settings: port **4000**, health check path `/api/ping`,
-   environment variables from the table below.
-5. Deploy; note the public HTTPS URL Lightsail gives you — that is your
-   backend URL for `VITE_API_URL` and `PUBLIC_API_URL`.
+Your service (already created): **`setupbox-server`**, Micro ×1,
+London (eu-west-2), public domain
+`setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com`.
+(Starting fresh instead: Console → Lightsail → Containers → Create
+container service → your project Region → power **Micro** ($10/mo),
+scale **1**, name `setupbox-server`, skip the example deployment.)
+
+1. Finish Step 0 first: v10.3.1 pushed, Actions workflow green, GHCR
+   package `setupbox-server` set to **Public**.
+2. Lightsail → Containers → **setupbox-server** → **Deployments** tab →
+   **Create deployment** → **Specify a custom deployment**.
+3. Container name: `setupbox-server`.
+   Image: `ghcr.io/pateldhruvin23/setupbox-server:latest`
+   (public registry image — no registry username/password needed).
+4. Open ports: **4000**, protocol **HTTP**.
+5. Public endpoint: container `setupbox-server`, port **4000**;
+   health check path `/api/ping` (needs no database, so it stays
+   healthy even while the DB is degraded).
+6. Environment variables (table below), at minimum:
+   `DATABASE_URL` (external Aiven/Neon — console only), `JWT_SECRET`
+   (long random string you invent — console only),
+   `CLIENT_ORIGIN` + `APP_URL` (frontend URL; use the current Vercel
+   URL until Amplify is live, then update), `ADMIN_EMAILS` (your
+   email), `HOSTING=aws`, `DB_SAVER=1`, `PORT=4000`, and
+   `PUBLIC_API_URL=https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com`.
+   Optional: `YOUTUBE_API_KEY`, `BREVO_API_KEY`/`EMAIL_FROM`,
+   `VAPID_*`, `MEDIA_S3_*`, `STRIPE_*`.
+7. **Create deployment** and wait until it is **Active**. Then verify:
+   `https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com/api/ping`
+   returns `{"ok":true}` and `/api/health` shows version `10.3.1`,
+   `hosting.provider: "aws"`, `degraded: false` (degraded true means
+   the database is still unreachable/quota-suspended — the container
+   itself is fine, fix `DATABASE_URL`/DB quota).
+8. That Lightsail URL is your backend URL for Amplify `VITE_API_URL`
+   (Step 5) and `PUBLIC_API_URL` above.
+
+**Redeploy a new version later:** push to `main` → GitHub Actions
+publishes a new `:latest` image (wait for green) → Lightsail →
+setupbox-server → Deployments → **Create deployment** with the same
+image name `ghcr.io/pateldhruvin23/setupbox-server:latest` (copy the
+previous deployment's ports/env) → Lightsail pulls the fresh image.
+Lightsail does not auto-pull `:latest`; creating a new deployment is
+what updates it. To roll back, deploy the older `:sha-<commit>` tag
+instead.
 
 ### Option B: ECS Express Mode (Fargate)
 
@@ -171,8 +227,10 @@ Environment variable changes need a redeploy/restart to take effect.
 ## Step 7 — verify
 
 ```bash
-curl https://<your-backend-url>/api/ping     # {"ok":true}
-curl https://<your-backend-url>/api/health   # version 10.3.0,
+curl https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com/api/ping
+                                             # {"ok":true}
+curl https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com/api/health
+                                             # version 10.3.1,
                                              # hosting.provider "aws",
                                              # mediaStorage.configured,
                                              # degraded false
@@ -192,7 +250,7 @@ listed in `ADMIN_EMAILS` to become super admin.
 | `JWT_SECRET` | yes | long random string you invent |
 | `CLIENT_ORIGIN` | yes | Amplify/custom frontend URL(s), comma-separated |
 | `APP_URL` | yes | same frontend URL |
-| `PUBLIC_API_URL` | recommended | backend public URL |
+| `PUBLIC_API_URL` | recommended | `https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com` |
 | `ADMIN_EMAILS` | recommended | your email (super admin) |
 | `YOUTUBE_API_KEY` | for search/import | your YouTube API key |
 | `BREVO_API_KEY`, `EMAIL_FROM` | for email | Brevo API key (`xkeysib-…`) + verified sender |
@@ -211,7 +269,7 @@ frontend — anything `VITE_*` is public in the browser bundle.
 
 ## Rollback to Render + Vercel
 
-Nothing in v10.3 removes the old path: `render.yaml`, `client/vercel.json`
+Nothing in v10.3.1 removes the old path: `render.yaml`, `client/vercel.json`
 and the GitHub keep-alive workflow still work. To roll back, point
 Vercel's `VITE_API_URL` at the Render backend (or Amplify's at Render),
 set Render `CLIENT_ORIGIN` to the frontend URL, redeploy both, and

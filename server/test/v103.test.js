@@ -157,10 +157,35 @@ test('deploy files: Dockerfile, amplify.yml, aws guide present and sane', () => 
   assert.match(guide, /Rollback to Render/);
   JSON.parse(fs.readFileSync(
     path.join(root, 'aws', 'lightsail-containers.example.json'), 'utf8'));
+  // v10.3.1: GitHub Actions publishes the public GHCR image Lightsail
+  // pulls — no local Docker/AWS keys. Keep-alive workflow untouched.
+  const wf = fs.readFileSync(
+    path.join(root, '.github', 'workflows', 'docker-image.yml'), 'utf8');
+  assert.match(wf, /branches: \[main\]/);
+  assert.match(wf, /"server\/\*\*"/);
+  assert.match(wf, /workflow_dispatch/);
+  assert.match(wf, /packages: write/);
+  assert.match(wf, /contents: read/);
+  assert.match(wf, /docker\/login-action@v3/);
+  assert.match(wf, /registry: ghcr\.io/);
+  assert.match(wf, /password: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+  assert.match(wf, /docker\/build-push-action@v6/);
+  assert.match(wf, /context: \.\/server/);
+  assert.match(wf, /platforms: linux\/amd64/);
+  assert.match(wf, /ghcr\.io\/pateldhruvin23\/setupbox-server:latest/);
+  assert.match(wf, /ghcr\.io\/pateldhruvin23\/setupbox-server:sha-\$\{\{ github\.sha \}\}/);
+  assert.ok(!/AWS_ACCESS_KEY|aws-actions/.test(wf),
+    'no AWS credentials in the image workflow');
+  assert.match(guide, /ghcr\.io\/pateldhruvin23\/setupbox-server:latest/);
+  assert.match(guide, /Change visibility/);
+  assert.match(guide, /setupbox-server\.yfjtr8xpwn01j\.eu-west-2\.cs\.amazonlightsail\.com/);
+  const keepAlive = fs.readFileSync(
+    path.join(root, '.github', 'workflows', 'keep-alive.yml'), 'utf8');
+  assert.match(keepAlive, /Keep backend awake/);
 });
 
 /* Boot the real server in demo mode with HOSTING=aws and check health. */
-test('health: version 10.3.0, hosting aws, mediaStorage reported', async () => {
+test('health: version 10.3.1, hosting aws, mediaStorage reported', async () => {
   const port = 6900 + Math.floor(Math.random() * 400);
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'index.js')], {
     env: {
@@ -182,7 +207,7 @@ test('health: version 10.3.0, hosting aws, mediaStorage reported', async () => {
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '10.3.0');
+    assert.equal(health.version, '10.3.1');
     assert.equal(health.hosting.provider, 'aws');
     assert.equal(health.hosting.region, 'eu-west-2');
     assert.equal(health.mediaStorage.configured, false);
