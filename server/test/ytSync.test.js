@@ -14,11 +14,13 @@ const vid = (videoId, publishedAt, extra = {}) => ({
 });
 const settings = normalizeFollowSettings({});
 
-test('sync interval defaults to 15 and clamps to minimum 5', () => {
-  assert.equal(syncIntervalMinutes({}), 15);
+test('sync interval: saver default 60, DB_SAVER=0 restores 15, clamps min 5', () => {
+  // v10.2 quota-saver: hourly checks let Neon scale to zero.
+  assert.equal(syncIntervalMinutes({}), 60);
+  assert.equal(syncIntervalMinutes({ DB_SAVER: '0' }), 15);
   assert.equal(syncIntervalMinutes({ YT_SYNC_MINUTES: '1' }), 5);
   assert.equal(syncIntervalMinutes({ YT_SYNC_MINUTES: '30' }), 30);
-  assert.equal(syncIntervalMinutes({ YT_SYNC_MINUTES: 'junk' }), 15);
+  assert.equal(syncIntervalMinutes({ YT_SYNC_MINUTES: 'junk' }), 60);
 });
 
 test('settings validation accepts spec options and rejects others', () => {

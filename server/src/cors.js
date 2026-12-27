@@ -40,6 +40,12 @@ function configuredOrigins(env = process.env) {
 // This project's Vercel deployments: production setupbox-eight.vercel.app
 // and previews setupbox-eight-<hash>-<team>.vercel.app.
 const PROJECT_VERCEL_RE = /^https:\/\/setupbox-eight(?:-[a-z0-9-]+)?\.vercel\.app$/;
+// v10.3 AWS Amplify Hosting: https://<branch>.<app-id>.amplifyapp.com
+// (and the app root https://<app-id>.amplifyapp.com). Scoped to the
+// amplifyapp.com suffix only — lookalikes such as evilamplifyapp.com or
+// amplifyapp.com.evil.example do not match. Set CLIENT_ORIGIN to your
+// exact Amplify/custom domain too; this covers branch previews.
+const AMPLIFY_RE = /^https:\/\/[a-z0-9][a-z0-9-]*(?:\.[a-z0-9]+)?\.amplifyapp\.com$/;
 const LOCAL_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 function makeOriginChecker(env = process.env) {
@@ -52,6 +58,7 @@ function makeOriginChecker(env = process.env) {
     if (allowed.has(normalized)) return true;
     if (LOCAL_RE.test(normalized)) return true;
     if (PROJECT_VERCEL_RE.test(normalized)) return true;
+    if (AMPLIFY_RE.test(normalized)) return true;
     return false;
   };
 }
@@ -62,4 +69,4 @@ const CORS_OPTIONS = {
   maxAge: 86400,
 };
 
-module.exports = { normalizeOrigin, configuredOrigins, makeOriginChecker, CORS_OPTIONS };
+module.exports = { normalizeOrigin, configuredOrigins, makeOriginChecker, CORS_OPTIONS, AMPLIFY_RE, PROJECT_VERCEL_RE };

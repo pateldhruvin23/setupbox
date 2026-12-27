@@ -28,6 +28,158 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.3 — AWS-ready (settings.aws.com/projects)
+
+**No manual SQL, no new required environment variables.** Includes all
+of v10.2 — push this one instead. Full step-by-step: **`aws/README.md`**.
+
+- Backend container: `server/Dockerfile` (Node 22 slim, non-root,
+  healthcheck `/api/ping`, `PORT` env) for Lightsail Containers / ECS
+  Express Mode / Fargate. **App Runner is closed to new customers**
+  (30 Apr 2026), so a new AWS project should not plan on it;
+  `aws/apprunner.yaml` is kept for existing App Runner accounts.
+- Frontend: `amplify.yml` for AWS Amplify Hosting from this GitHub repo
+  (set `VITE_API_URL` in the Amplify console; add the SPA rewrite
+  `/<*>` -> `/index.html` type 404-200 in App settings).
+- Database: keep the external free database (Aiven/Neon) via
+  `DATABASE_URL` — simplest and $0. RDS/Aurora options and honest costs
+  are in `aws/README.md`.
+- Media: optional S3/R2 object storage (`MEDIA_S3_*`). When configured,
+  uploads go to the bucket and the DB stores only the link; when not,
+  behaviour is unchanged.
+- CORS allows `*.amplifyapp.com` branch previews; `/api/health` reports
+  `hosting` and `mediaStorage`.
+- Costs: new AWS Free Plan = $100 credits (+$100 activities), 6 months,
+  no billing while on it; spend limits are Paid Plan only (min $20).
+  After credits, Lightsail Micro + Amplify + external DB ≈ $10/month.
+  Rollback to Render/Vercel is documented and still works.
+- Socket.IO: run one backend instance (see aws/README.md).
+
+## v10.2 — EMERGENCY: Neon quota exceeded + DB quota-saver
+
+**No manual SQL, no new required environment variables.** Includes all
+of v10.1 — push this one instead.
+
+### If Render logs say "Your account or project has exceeded the quota"
+
+That is **Neon**, not Render and not your code crashing on its own: the
+free Neon project used up a monthly quota and Neon suspended compute.
+**Your data is not deleted** — the database just refuses connections
+until the quota resets or you upgrade.
+
+1. Open the **Neon console** → your project → **Usage / Billing** and
+   see which quota is exhausted (compute, storage, or egress).
+2. **Fastest fix:** upgrade the project to the **Launch** plan — compute
+   unsuspends immediately and SetupBox recovers on its own (v10.2 probes
+   in the background, no restart/redeploy needed). While upgraded, take
+   a backup: `pg_dump "$DATABASE_URL" > setupbox-backup.sql`.
+3. **Free fix:** wait for the **monthly quota reset** (Neon console shows
+   the reset date). SetupBox stays in maintenance mode until then and
+   recovers automatically.
+4. Downgrading back to Free later gives a fresh free allowance, but the
+   same burn rate would exhaust it again — saver mode (below) is what
+   prevents a repeat.
+
+### Why it happened (honest free-tier maths)
+
+Neon free = **100 CU-hours/month/project, 1GB storage, 5GB egress**.
+100 CU-hours ≈ **400 hours at the 0.25 CU minimum** — a database kept
+awake 24/7 exhausts compute in about **17 days**. Before v10.2 the
+server queried the DB every 20 seconds (schedule tick), auto-sync ran
+every 15 minutes, every viewer heartbeat was a DB write, presence beats
+looked up the user row every minute, and uploaded images (data URLs in
+DB rows) were re-downloaded inside every channel/guide/store list —
+so Neon never scaled to zero, and storage/egress burned too. The old
+boot sequence also only listened *after* DB init, so a quota suspension
+crash-looped the whole server, even `/api/ping`.
+
+### What saver mode does (`DB_SAVER=1`, default on)
+
+- **Never crash-loops:** HTTP server listens first; DB init runs in the
+  background with backoff probing (30s → 10min cap). While degraded,
+  `/api/ping` + `/api/health` answer (`degraded:true`, `db.state`),
+  other APIs return friendly `503 {code:'db_quota'}`, and the app shows
+  a "Database limit reached" maintenance screen that auto-reloads on
+  recovery. No restart needed when the DB returns.
+- **Compute:** one in-memory job scheduler — timers check due-times in
+  memory and touch the DB only when work is due. Schedule tick does DB
+  work only while someone is connected or in a 15-minute idle window;
+  YouTube auto-sync hourly by default (`YT_SYNC_MINUTES` still wins);
+  AI top-ups 6-hourly; link checks daily; admin jobs 5-minute cadence;
+  optional quiet hours `DB_SAVER_QUIET=2-6` (London time). Analytics
+  heartbeats aggregate in memory and flush every 5 minutes (counts and
+  watch-seconds preserved). Presence beats are JWT-only, every 5
+  minutes, no DB lookup. Staff last-active writes throttled to 30 min.
+  pg pool max **3**, idle connections close after **10s** so Neon can
+  scale to zero after ~5 idle minutes. `/api/ping` stays DB-free.
+- **Egress/storage:** uploaded media no longer rides inside list
+  payloads. Channel logos/overlays, avatars, posters, banner/offer
+  media, chat attachments and staff files are served from cached
+  `/api/media/...` references (ETag + immutable cache + range support;
+  staff media links are signed). Images are compressed in the browser
+  before upload (max dimension, target <300KB); saver upload caps:
+  images/GIF 1MB, video/documents 2MB, logo/avatar/poster 300KB —
+  links are unlimited. **Admin → System health → Database quota-saver**
+  shows DB state, last query, job schedule, storage report (table
+  sizes + biggest data-URL fields) and a retention cleanup button
+  (also weekly automatic: analytics 90d, audit 180d, announcements
+  90d, chat attachments stripped after 90d).
+- Trade-offs in saver mode: when nobody is connected, reminders and
+  scheduled announcements are checked in 15-minute windows, so a push
+  can arrive late; auto-sync finds new uploads within ~1 hour instead
+  of 15 minutes. Set `DB_SAVER=0` on Render to restore old cadences
+  (only sensible on a paid Neon plan).
+
+
+
+### Moving to a better long-term free database: Aiven Free PostgreSQL
+
+Recommended: **Aiven Free PostgreSQL** — 1 CPU / 1GB RAM / 1GB disk,
+free indefinitely (not a trial), `max_connections` 20, no connection
+pooler. Unlike Neon free there is no monthly compute quota to exhaust,
+so the quota-suspension incident cannot repeat the same way. SetupBox
+v10.2 is Aiven-ready: `DATABASE_URL` with Aiven's `sslmode=require` URI
+works as-is (SSL auto-enabled, pool max 3 in saver mode / 5 otherwise),
+and optional `DATABASE_CA_CERT` (PEM text from the Aiven console)
+enables full TLS verification. Never paste the real URI or CA into
+chat/GitHub — only into Render environment variables.
+
+**Important order:** a quota-suspended Neon database **cannot be
+exported** (`pg_dump` will be refused) until you upgrade Neon or the
+monthly quota resets. So: **export first, then import** — do not delete
+or abandon the Neon project before the dump exists.
+
+Migration (placeholders — use your own URIs from Neon/Aiven consoles):
+
+```bash
+# 1. Export from Neon (only works once Neon compute is unsuspended:
+#    after upgrading to Launch, or after the monthly reset)
+pg_dump "postgresql://USER:PASSWORD@NEON_HOST/DBNAME?sslmode=require" \
+  --format=custom --no-owner --no-privileges -f setupbox-backup.dump
+
+# 2. Create a free PostgreSQL service in Aiven, copy its service URI,
+#    then import into it
+pg_restore --dbname "postgresql://USER:PASSWORD@AIVEN_HOST:PORT/defaultdb?sslmode=require" \
+  --no-owner --no-privileges --clean --if-exists setupbox-backup.dump
+
+# 3. On Render, set DATABASE_URL to the Aiven service URI
+#    (optionally DATABASE_CA_CERT to Aiven's CA PEM), redeploy,
+#    then check /api/health shows degraded:false and log in.
+```
+
+**Fresh-start option:** skip migration entirely — point `DATABASE_URL`
+at a brand-new Aiven database and SetupBox auto-creates the full schema
+on boot (no manual SQL). Register with an email listed in
+`ADMIN_EMAILS` to become super admin. You lose existing
+users/channels/history, so only choose this if starting clean is fine.
+
+**Supabase alternative:** free Postgres with 500MB database, but free
+projects **pause after ~1 week of inactivity** and need a manual
+unpause in the dashboard — a worse fit for an always-on TV service
+than Aiven. Keep saver mode on either way: it also protects Aiven's
+1GB disk and 20-connection limit.
+
+
 ## v10.1 — AI what-to-watch, subtitles, health, best time, titles, link checker, playlist channels, staff scheduler
 
 **No manual SQL** (auto-migrates: show subtitle columns, AI link-check

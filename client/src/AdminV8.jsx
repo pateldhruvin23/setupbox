@@ -1058,7 +1058,23 @@ export function FlagsTab({ setError, setNotice, can }) {
 /* ---------- 26 System health ---------- */
 export function HealthTab({ setError }) {
   const { data, reload } = useLoad('/api/admin/health', setError);
-  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
+  const [saver, setSaver] = useState(null);
+  const [cleanupMsg, setCleanupMsg] = useState('');
+  const [cleaning, setCleaning] = useState(false);
+  const loadSaver = useCallback(() => {
+    api('/api/admin/db-saver').then(setSaver).catch(() => {});
+  }, []);
+  useEffect(() => { loadSaver(); }, [loadSaver]);
+  useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t); }, [reload]);
+  const runCleanup = async () => {
+    if (!window.confirm('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
+    setCleaning(true); setCleanupMsg('');
+    try {
+      const d = await api('/api/admin/db-saver/cleanup', { method: 'POST', body: {} });
+      setCleanupMsg(`Cleanup done: ${d.result.analyticsDeleted} analytics, ${d.result.auditDeleted} audit, ${d.result.announcementsDeleted} announcements deleted, ${d.result.chatAttachmentsStripped} chat attachments stripped.`);
+      loadSaver();
+    } catch (e) { setCleanupMsg(e.message); } finally { setCleaning(false); }
+  };
   if (!data) return <div className="adm-skel" />;
   const row = (label, value, ok) => (
     <li key={label}><span className={`adm-dot ${ok ? 'on' : ''}`} />
@@ -1090,6 +1106,43 @@ export function HealthTab({ setError }) {
           <li key={t}><span className="grow">{t}</span><strong>{n == null ? '—' : fmtNum(n)}</strong></li>
         ))}</ul>
       </section>
+      {saver && (
+        <section className="adm-card"><h3>Database quota-saver (Neon free)</h3>
+          <ul className="adm-mini">
+            {row('Saver mode', saver.saverEnabled ? 'ON — jobs batched, analytics aggregated, media cached, pool max 3' : 'OFF (DB_SAVER=0)', saver.saverEnabled)}
+            {row('Database state', `${saver.db?.state || 'unknown'}${saver.db?.degradedSince ? ` since ${fmtDT(saver.db.degradedSince)}` : ''} · ${fmtNum(saver.db?.queries || 0)} queries this run · last query ${saver.db?.lastQueryAt ? fmtDT(saver.db.lastQueryAt) : '—'}`, !saver.db?.degraded)}
+            {row('Neon free limits', `${saver.neonFree.computeCuHoursPerMonth} CU-hours/month · ${saver.neonFree.storageGb}GB storage · ${saver.neonFree.egressGbPerMonth}GB egress. ${saver.neonFree.note}`, true)}
+            {row('Analytics buffer', `${saver.analytics.bufferedBuckets} buckets waiting · flush every ${saver.analytics.flushEveryMinutes} min · ${fmtNum(saver.analytics.totalQueued)} events queued this run`, true)}
+          </ul>
+          <h4>Background jobs (in-memory schedule)</h4>
+          <ul className="adm-mini">{(saver.jobs || []).map((j) => (
+            <li key={j.name}><span className="grow">{j.name}<small>every {j.intervalMinutes} min · next {fmtDT(j.nextDueAt)}{j.lastRunAt ? ` · last ${fmtDT(j.lastRunAt)}` : ''}{j.lastError ? ` · error: ${j.lastError}` : ''}</small></span><strong>{j.runs} runs</strong></li>
+          ))}</ul>
+          <h4>Storage report</h4>
+          {saver.storage?.error
+            ? <p className="adm-muted">{saver.storage.error}</p>
+            : (<>
+              <ul className="adm-mini">{(saver.storage?.tables || []).slice(0, 12).map((t) => (
+                <li key={t.name}><span className="grow">{t.name}</span><strong>{t.rows == null ? '—' : fmtNum(t.rows)} rows · {t.sizeBytes == null ? '—' : `${(t.sizeBytes / 1048576).toFixed(2)} MB`}</strong></li>
+              ))}</ul>
+              {!!(saver.storage?.dataUrlFields || []).length && (<>
+                <h4>Biggest uploaded-media fields (data URLs in DB)</h4>
+                <ul className="adm-mini">{saver.storage.dataUrlFields.map((f) => (
+                  <li key={f.field}><span className="grow">{f.field}</span><strong>{f.bytes == null ? '—' : `${(f.bytes / 1048576).toFixed(2)} MB`}</strong></li>
+                ))}</ul>
+              </>)}
+            </>)}
+          <h4>Retention cleanup</h4>
+          <p className="adm-muted">Runs weekly automatically. Manual run deletes analytics older than 90 days, audit older than 180 days, announcements older than 90 days, and strips chat attachment uploads older than 90 days (message text kept).</p>
+          <button type="button" className="adm-btn" onClick={runCleanup} disabled={cleaning}>
+            {cleaning ? 'Cleaning…' : 'Run cleanup now'}
+          </button>
+          {cleanupMsg && <p className="adm-muted">{cleanupMsg}</p>}
+          <ul className="adm-mini">{(saver.guidance || []).map((g) => (
+            <li key={g}><span className="grow">{g}</span></li>
+          ))}</ul>
+        </section>
+      )}
       <section className="adm-card"><h3>Recent server errors</h3>
         {data.recentErrors.length === 0 ? <p className="adm-muted">No errors recorded this run.</p> : (
           <ul className="adm-mini">{data.recentErrors.map((e, i) => (

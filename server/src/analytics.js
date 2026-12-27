@@ -41,8 +41,8 @@ function playsPerDay(events, days, now) {
   for (const e of events || []) {
     const row = byDay.get(dayKey(e.createdAt));
     if (!row) continue;
-    if (e.type === 'play') row.plays += 1;
-    if (e.type === 'channel_view') row.views += 1;
+    if (e.type === 'play') row.plays += Math.max(1, Number(e.count) || 1);
+    if (e.type === 'channel_view') row.views += Math.max(1, Number(e.count) || 1);
     row.watchSeconds += Number(e.seconds) || 0;
   }
   return [...byDay.values()];
@@ -58,8 +58,8 @@ function topBy(events, key, names, limit = 10) {
       row = { [key]: idValue, name: names?.get(idValue) || '', plays: 0, views: 0, watchSeconds: 0 };
       byId.set(idValue, row);
     }
-    if (e.type === 'play') row.plays += 1;
-    if (e.type === 'channel_view') row.views += 1;
+    if (e.type === 'play') row.plays += Math.max(1, Number(e.count) || 1);
+    if (e.type === 'channel_view') row.views += Math.max(1, Number(e.count) || 1);
     row.watchSeconds += Number(e.seconds) || 0;
   }
   return [...byId.values()]
@@ -95,10 +95,10 @@ function aggregateAnalytics({ events = [], users = [], channels = [], shows = []
     activeUsers7: activeUsers(events, now.getTime() - 7 * 86400000),
     activeUsers30: activeUsers(events, now.getTime() - 30 * 86400000),
     totalWatchSeconds: inRange.reduce((sum, e) => sum + (Number(e.seconds) || 0), 0),
-    totalPlays: inRange.filter((e) => e.type === 'play').length,
-    totalViews: inRange.filter((e) => e.type === 'channel_view').length,
-    storeAdds: inRange.filter((e) => e.type === 'store_add').length,
-    shares: inRange.filter((e) => e.type === 'share').length,
+    totalPlays: inRange.filter((e) => e.type === 'play').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
+    totalViews: inRange.filter((e) => e.type === 'channel_view').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
+    storeAdds: inRange.filter((e) => e.type === 'store_add').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
+    shares: inRange.filter((e) => e.type === 'share').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
     playsPerDay: playsPerDay(inRange, range, now),
     newUsersPerDay: [...newUsersByDay.values()],
     topChannels: topBy(inRange, 'channelId', channelNames),
@@ -115,11 +115,11 @@ function channelStats({ events = [], shows = [], subscribers = 0, days = 30, now
   const showNames = new Map((shows || []).map((s) => [s.id, s.title || '']));
   return {
     days: range,
-    views: inRange.filter((e) => e.type === 'channel_view').length,
-    plays: inRange.filter((e) => e.type === 'play').length,
+    views: inRange.filter((e) => e.type === 'channel_view').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
+    plays: inRange.filter((e) => e.type === 'play').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
     watchSeconds: inRange.reduce((sum, e) => sum + (Number(e.seconds) || 0), 0),
-    storeAdds: inRange.filter((e) => e.type === 'store_add').length,
-    shares: inRange.filter((e) => e.type === 'share').length,
+    storeAdds: inRange.filter((e) => e.type === 'store_add').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
+    shares: inRange.filter((e) => e.type === 'share').reduce((n, e) => n + Math.max(1, Number(e.count) || 1), 0),
     subscribers,
     topShows: topBy(inRange, 'showId', showNames)
       .map((r) => ({ ...r, title: r.name })),

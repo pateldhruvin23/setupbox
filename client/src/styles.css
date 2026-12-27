@@ -2310,6 +2310,10 @@ html[data-theme="light"] .prog-badge.pinned{color:#6d28d9}
 .admin-banner--notice{border-radius:10px;padding:9px 16px;font-size:.92rem}
 .maintenance-page{display:grid;place-items:center;min-height:60dvh}
 .maintenance-card{text-align:center;display:grid;gap:12px;justify-items:center;padding:40px 32px}
+/* v10.2 DB degraded: full-screen takeover, not a banner above the app */
+.db-degraded-page{position:fixed;inset:0;z-index:300;display:grid;place-items:center;max-width:none;margin:0;width:auto;
+  padding:20px;background:radial-gradient(900px 600px at 50% 0%,rgba(var(--accent-rgb),.16),transparent),var(--bg,#06202b)}
+.db-degraded-page .maintenance-card{max-width:640px;width:100%}
 
 /* v8.0.2 unified live clock: LIVE badge + progress on TV banner + remote */
 .tv-live-badge{display:inline-flex;align-items:center;gap:4px;background:#e11d48;color:#fff;

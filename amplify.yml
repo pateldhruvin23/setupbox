@@ -1,0 +1,27 @@
+# AWS Amplify Hosting build spec (v10.3).
+# Connect GitHub repo pateldhruvin23/setupbox in the Amplify console,
+# branch main. Set environment variable VITE_API_URL in the console to
+# your backend URL (no trailing slash), e.g.
+#   VITE_API_URL=https://<your-backend-domain>
+# SPA rewrites are NOT in this file: add them in the console under
+# App settings -> Rewrites and redirects:
+#   Source: /<*>   Target: /index.html   Type: 404-200
+# (see aws/README.md step 5). Custom domains work the same way.
+version: 1
+applications:
+  - appRoot: client
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - npm ci --no-audit --no-fund
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*

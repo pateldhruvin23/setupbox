@@ -283,7 +283,8 @@ test('integration: admin authz, share, analytics, push subscribe, ban', async (t
     token: normal.json.token,
     body: { type: 'heartbeat', channelId: demo.id, seconds: 45 },
   });
-  assert.equal(ingest.status, 201);
+  assert.equal(ingest.status, 202); // v10.2: aggregated in memory, flushed in batches
+  assert.equal(ingest.json.queued, true);
   const badIngest = await call('POST', '/api/analytics/events', {
     body: { type: 'heartbeat', channelId: demo.id, seconds: 999 },
   });

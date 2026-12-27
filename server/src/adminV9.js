@@ -17,6 +17,7 @@ const {
 const v8 = require('./v8');
 const v9 = require('./v9');
 const tz = require('./timezone');
+const mediaRefs = require('./mediaRefs');
 
 function createAdminV9(ctx) {
   const {
@@ -904,9 +905,9 @@ function createAdminV9(ctx) {
     res.json({
       folders: visibleFolders,
       files: files.filter((f) => visibleIds.has(f.folderId))
-        .map((f) => ({ ...f, uploaderName: nameOf(byId.get(f.uploadedBy)) })),
+        .map((f) => ({ ...mediaRefs.stripRow('staff_files', f), uploaderName: nameOf(byId.get(f.uploadedBy)) })),
       canManage: isSuperAdmin(me) || hasPermission(me, 'files.manage'),
-      maxUploadMb: 5,
+      maxUploadMb: process.env.DB_SAVER === '0' ? 5 : 2,
     });
   }));
   const folderBody = (req, base = {}) => {
@@ -968,7 +969,7 @@ function createAdminV9(ctx) {
       uploadedBy: me.id,
     });
     await logAdmin(req, 'files.upload', 'staff_file', file.id, { name: file.name, folder: folder.name });
-    res.status(201).json({ file });
+    res.status(201).json({ file: mediaRefs.stripRow('staff_files', file) });
   }));
   app.delete('/api/admin/v9/files/:id', auth, anyPerm('files.view', 'files.manage'), wrap(async (req, res) => {
     const me = staffUser(req);

@@ -107,6 +107,13 @@ export async function api(path, options = {}) {
     writeCache(path, data);
   }
   if (!res.ok) {
+    // v10.2: database quota/unreachable — tell the app shell to show the
+    // maintenance screen instead of scattered failures.
+    if (data.code === 'db_quota' || data.code === 'db_unavailable') {
+      try {
+        window.dispatchEvent(new CustomEvent('stb-db-degraded', { detail: data }));
+      } catch { /* ignore */ }
+    }
     const err = new Error(data.error || data.message || `Request failed (${res.status})`);
     err.status = res.status;
     err.code = data.code || '';

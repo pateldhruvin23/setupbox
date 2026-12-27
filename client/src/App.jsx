@@ -28,6 +28,8 @@ import {
   SubtitleLangPicker,
 } from './AiV101.jsx';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
+import { compressImageFile } from './upload.js';
+import { API_BASE } from './api.js';
 import { warmUpServer } from './api.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
@@ -2576,33 +2578,29 @@ const dataUrlKb = (v) => Math.round((String(v || '').length * 3) / 4 / 1024);
     Reused for channel logos and profile avatars. */
 function ImageField({ label, value, onChange, fallbackName, setError, round }) {
   const [fileInfo, setFileInfo] = useState('');
-  const onFile = (e) => {
+  const onFile = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const kb = Math.round(file.size / 1024);
-    if (file.size > MAX_IMAGE_DATA_URL) {
-      setError(new Error(`That image is ${kb}KB — please pick one under 500KB.`));
-      setFileInfo('');
-      e.target.value = '';
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
+    // v10.2 quota-saver: compress in the browser (max 800px, target
+    // <300KB) before upload — stored bytes cost DB storage + egress.
+    try {
+      const { url, bytes, compressed } = await compressImageFile(file,
+        { maxDim: round ? 512 : 800, targetKb: 300 });
       if (url.length > MAX_IMAGE_DATA_URL) {
         setError(new Error(
-          `That image is ${kb}KB (${dataUrlKb(url)}KB once encoded for saving) — `
-          + 'the limit is 500KB saved, so please pick a smaller image (about 375KB or less).'));
+          `That image is still ${dataUrlKb(url)}KB after compression — please pick a smaller image.`));
         setFileInfo('');
         return;
       }
       setError(null);
-      setFileInfo(`${file.name} · ${kb}KB`);
+      setFileInfo(`${file.name} · ${Math.round(bytes / 1024)}KB${compressed ? ' (compressed)' : ''}`);
       onChange(url);
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      setError(new Error('That image could not be read — try another file.'));
+    }
   };
-  const isData = value?.startsWith('data:');
+  const isData = value?.startsWith('data:') || value?.includes('/api/media/');
   return (
     <>
       <label>{label}
@@ -2616,7 +2614,7 @@ function ImageField({ label, value, onChange, fallbackName, setError, round }) {
         </span>
         {isData && <small className="muted">Uploaded image · {dataUrlKb(value)}KB saved{fileInfo ? ` · ${fileInfo}` : ''}</small>}
       </label>
-      <label>…or upload from this device (max 500KB)
+      <label>…or upload from this device (auto-compressed, max 300KB saved)
         <input type="file" accept="image/*" onChange={onFile} />
       </label>
       {value && (
@@ -5047,6 +5045,62 @@ function AdminBanners({ user }) {
   );
 }
 
+/* v10.2: database quota / unreachable maintenance screen. Polls health
+ * (DB-free) and reloads itself when the database recovers. */
+function DbDegradedScreen() {
+  const [info, setInfo] = useState(null);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    const onDegraded = (e) => setInfo(e.detail || {});
+    window.addEventListener('stb-db-degraded', onDegraded);
+    // Also catch it on first load (health is DB-free and always answers).
+    fetch(`${API_BASE}/api/health`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((h) => { if (h.degraded) setInfo({ code: h.db?.state === 'quota' ? 'db_quota' : 'db_unavailable' }); })
+      .catch(() => {});
+    return () => window.removeEventListener('stb-db-degraded', onDegraded);
+  }, []);
+  useEffect(() => {
+    if (!info) return undefined;
+    const t = setInterval(async () => {
+      try {
+        const h = await (await fetch(`${API_BASE}/api/health`, { cache: 'no-store' })).json();
+        if (!h.degraded) window.location.reload();
+      } catch { /* still down */ }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [info]);
+  if (!info) return null;
+  const quota = info.code === 'db_quota';
+  const retry = async () => {
+    setChecking(true);
+    try {
+      const h = await (await fetch(`${API_BASE}/api/health`, { cache: 'no-store' })).json();
+      if (!h.degraded) { window.location.reload(); return; }
+    } catch { /* ignore */ }
+    setChecking(false);
+  };
+  return (
+    <main className="page maintenance-page db-degraded-page">
+      <section className="card maintenance-card">
+        <h1>{quota ? 'Database limit reached' : 'Database temporarily unavailable'}</h1>
+        <p>
+          {quota
+            ? 'SetupBox has hit its database quota for this month, so it is in maintenance mode. Your channels, shows and accounts are safe — nothing is deleted.'
+            : 'SetupBox cannot reach its database right now. Your data is safe.'}
+        </p>
+        <p className="muted">
+          This page checks every 30 seconds and reloads automatically when
+          the database is back — no need to keep refreshing.
+        </p>
+        <button type="button" className="btn btn-primary" onClick={retry} disabled={checking}>
+          {checking ? 'Checking…' : 'Check again now'}
+        </button>
+      </section>
+    </main>
+  );
+}
+
 function SiteFooter() {
   const settings = useGlobalSettings();
   const { pathname } = useLocation();
@@ -5110,7 +5164,7 @@ export default function App() {
     if (!user) return undefined;
     const beat = () => api('/api/presence', { method: 'POST', body: {} }).catch(() => {});
     beat();
-    const t = setInterval(beat, 60000);
+    const t = setInterval(beat, 5 * 60000); // v10.2 saver: presence is in-memory, beat rarely
     return () => clearInterval(t);
   }, [user?.id]); // eslint-disable-line
 
@@ -5140,6 +5194,7 @@ export default function App() {
       <ScrollToTop />
       <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
+      <DbDegradedScreen />
       <AdminBanners user={user} />
       <UnverifiedBanner user={user} />
       <PushPromptBanner user={user} />

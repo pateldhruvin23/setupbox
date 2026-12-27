@@ -1,0 +1,27 @@
+# AWS App Runner config example (v10.3) — EXISTING App Runner customers
+# only. App Runner closed to new customers on 30 Apr 2026; a new AWS
+# project should use Lightsail Containers or ECS Express Mode instead
+# (see aws/README.md). Source directory in the console: server
+version: 1.0
+runtime: nodejs22
+build:
+  commands:
+    build:
+      - npm ci --omit=dev --no-audit --no-fund
+run:
+  runtime-version: 22
+  command: node src/index.js
+  network:
+    port: 4000
+    env: PORT
+  env:
+    - name: HOSTING
+      value: aws
+    - name: DB_SAVER
+      value: "1"
+    # Add the rest in the console (never commit real values):
+    # DATABASE_URL, JWT_SECRET, CLIENT_ORIGIN, APP_URL, PUBLIC_API_URL,
+    # ADMIN_EMAILS, YOUTUBE_API_KEY, BREVO_API_KEY, EMAIL_FROM,
+    # VAPID_*, MEDIA_S3_*
+# Console settings to match: health check path /api/ping,
+# auto scaling min 1 / max 1 (Socket.IO single instance).

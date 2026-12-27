@@ -130,8 +130,15 @@ function validateAttachment(input, { kinds = ['image', 'gif', 'video'], label = 
   let bytes = null;
   if (data) {
     bytes = Buffer.byteLength(data[1].replace(/\s/g, ''), 'base64');
-    if (bytes > MAX_ATTACHMENT_BYTES) {
-      throw err(413, `${label} is too large (${(bytes / 1048576).toFixed(1)}MB) — max 5MB. Use a link for bigger files.`);
+    // v10.2 quota-saver: uploads live in DB rows (storage + egress), so
+    // saver mode caps images/GIFs at 1MB and video/docs at 2MB. The client
+    // compresses images before upload; links are always unlimited-size.
+    const saver = process.env.DB_SAVER !== '0';
+    const cap = saver
+      ? (kind === 'video' || kind === 'document' ? 2 * 1024 * 1024 : 1024 * 1024)
+      : MAX_ATTACHMENT_BYTES;
+    if (bytes > cap) {
+      throw err(413, `${label} is too large (${(bytes / 1048576).toFixed(1)}MB) — max ${(cap / 1048576).toFixed(0)}MB upload in database-saver mode. Use a link for bigger files.`);
     }
   } else if (url.length > 2048) {
     throw err(400, `${label} link is too long (max 2048 characters)`);

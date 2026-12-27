@@ -35,6 +35,11 @@ const { createAiV10 } = require('./aiV10');
 const { createAiV101 } = require('./aiV101');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
+const dbSaver = require('./dbSaver');
+const mediaRefs = require('./mediaRefs');
+const mediaStorage = require('./mediaStorage');
+const { hostingInfo } = require('./hosting');
+const VERSION = '10.3.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -63,6 +68,27 @@ const corsOrigin = (origin, callback) => callback(null, isOriginAllowed(origin))
 app.use(cors({ origin: corsOrigin, ...CORS_OPTIONS }));
 app.use(express.json({ limit: '9mb' })); // room for base64 uploads incl. 5MB logo-overlay video
 
+/* v10.2 graceful degradation: when Neon is quota-suspended/unreachable the
+ * server still answers ping/health and every other API route gets a friendly
+ * 503 instead of a crash-loop / blank failure. Recovery is automatic
+ * (background probe below) — no restart needed when the DB returns. */
+const dbDegraded = () => {
+  try { return store.dbState().degraded; } catch { return false; }
+};
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  if (req.path === '/ping' || req.path === '/health') return next();
+  if (!dbDegraded()) return next();
+  const state = store.dbState();
+  return res.status(503).json({
+    error: state.state === 'quota'
+      ? 'Database limit reached — SetupBox is in maintenance mode until the database quota resets or is upgraded. Your data is safe.'
+      : 'Database is temporarily unreachable — please retry in a moment.',
+    code: state.state === 'quota' ? 'db_quota' : 'db_unavailable',
+    degraded: true, db: state.state,
+  });
+});
+
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: corsOrigin, methods: CORS_OPTIONS.methods } });
 
@@ -70,7 +96,7 @@ const io = new Server(server, { cors: { origin: corsOrigin, methods: CORS_OPTION
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => {
   if (!e.status || e.status === 500 || e.status === 502) console.error(e);
   res.status(e.status || 500).json({
-    error: e.message || 'Server error',
+    error: e.friendly || e.message || 'Server error',
     ...(e.code ? { code: e.code } : {}),
     ...(e.duplicate ? { duplicate: true, show: e.show || null } : {}),
   });
@@ -96,7 +122,7 @@ const safeStaffMeta = (u) => {
 };
 const publicUser = (u) => ({
   id: u.id, email: u.email, name: u.name, role: u.role, theme: parseTheme(u.theme),
-  avatar_url: u.avatarUrl || '', avatarUrl: u.avatarUrl || '',
+  avatar_url: mediaRefs.userAvatar(u), avatarUrl: mediaRefs.userAvatar(u),
   email_verified: !!u.emailVerified, emailVerified: !!u.emailVerified,
   // v6: captions preference (player enforces it client-side), push
   // notification preferences, and ban state (admin views).
@@ -178,6 +204,11 @@ const wakeStats = {
   // here; coldStarts counts boots seen via a persisted marker below.
   coldStarts: 0,
 };
+/* v10.2: one in-memory scheduler for ALL background work. Timers only
+ * check due-times in memory; the DB is touched only when a job is due,
+ * jobs are batched into fewer windows, and nothing runs while degraded. */
+const jobScheduler = dbSaver.createScheduler({ isDegraded: () => dbDegraded(), tickMs: 15000 });
+let lastIdleJobWindowAt = 0;
 async function noteWakePing() {
   wakeStats.pingCount += 1;
   wakeStats.lastPingAt = new Date().toISOString();
@@ -238,12 +269,12 @@ async function auth(req, _res, next) {
     user = await ensureAdminRole(user);
     if (isStaff(user)) {
       const last = user.lastActiveAt ? new Date(user.lastActiveAt).getTime() : 0;
-      if (Date.now() - last > 5 * 60 * 1000) {
+      if (Date.now() - last > (dbSaver.saverEnabled() ? 30 : 5) * 60 * 1000) {
         user = (await store.updateUser(user.id, { lastActiveAt: new Date() }).catch(() => null)) || user;
       }
     }
     req.user = payload; req.user.id = payload.sub; req.dbUser = user; next();
-  } catch (e) { next(e.status ? e : fail(401, 'Invalid or expired token')); }
+  } catch (e) { next(e.code?.startsWith('db_') ? e : (e.status ? e : fail(401, 'Invalid or expired token'))); }
 }
 function guestAuth(req, _res, next) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -367,11 +398,16 @@ function maxImageBytes() {
     const kb = adminV8.settings().limits.uploadSizeKb;
     if (kb) return kb * 1024;
   } catch { /* admin module not ready yet */ }
-  return MAX_IMAGE_BYTES;
+  // v10.2 saver: client compresses to <300KB; cap stored images there too.
+  return dbSaver.saverEnabled() ? 300 * 1024 : MAX_IMAGE_BYTES;
 }
+const KEEP_EXISTING_MEDIA = '__keep_existing_media__';
 function validateImageField(value, label = 'Image') {
   const v = String(value ?? '').trim();
   if (!v) return '';
+  // v10.2: edit forms send back our cached /api/media/... reference —
+  // that means "unchanged", never overwrite the stored original with it.
+  if (v.includes('/api/media/')) return KEEP_EXISTING_MEDIA;
   const dataUrl = /^data:image\/[\w.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(v);
   if (dataUrl) {
     const bytes = Buffer.byteLength(dataUrl[1].replace(/\s/g, ''), 'base64');
@@ -423,11 +459,14 @@ function decorateChannel(channel, member, userId) {
     autoProgramming: programmingSettingsOf(channel).enabled,
     hiddenFromStore: !!channel.hiddenFromStore,
     hidden_from_store: !!channel.hiddenFromStore,
-    logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '',
-    logoOverlay: v81.logoOverlayOf(channel),
-    logo_overlay: v81.logoOverlayOf(channel),
-    logoOverlayResolved: v81.resolveLogoOverlay(
-      channel, adminV8.settings().features.logoOverlay),
+    logoUrl: mediaRefs.channelLogo(channel), logo_url: mediaRefs.channelLogo(channel),
+    logoOverlay: (() => { const o = v81.logoOverlayOf(channel);
+      return { ...o, mediaUrl: mediaRefs.channelOverlay(channel, o.mediaUrl) }; })(),
+    logo_overlay: (() => { const o = v81.logoOverlayOf(channel);
+      return { ...o, mediaUrl: mediaRefs.channelOverlay(channel, o.mediaUrl) }; })(),
+    logoOverlayResolved: (() => { const r = v81.resolveLogoOverlay(
+      channel, adminV8.settings().features.logoOverlay);
+      return { ...r, mediaUrl: mediaRefs.channelOverlay(channel, r.mediaUrl) }; })(),
     role, myRole: role, accessRole: role,
     source, memberSource: source,
     isOwner, isMine: isOwner,
@@ -441,7 +480,7 @@ async function emitChannelUpdated(channel, extra = {}) {
   // Broadcast payload is access-neutral (each client reloads its own
   // decorated copy via the API); it still carries logoUrl/logo_url.
   const payload = {
-    channel: channel ? { ...channel, logoUrl: channel.logoUrl || '', logo_url: channel.logoUrl || '' } : null,
+    channel: channel ? { ...channel, logoUrl: mediaRefs.channelLogo(channel), logo_url: mediaRefs.channelLogo(channel), logoOverlay: undefined } : null,
     ...extra,
   };
   const channelId = channel?.id || extra.deletedId || extra.channelId;
@@ -585,8 +624,8 @@ function publicShow(show) {
   const youtubeVideoId = show.youtubeVideoId || '';
   const youtubeUrl = show.youtubeUrl || '';
   const sourceType = show.sourceType || 'youtube';
-  const sourceUrl = show.sourceUrl || '';
-  const posterUrl = show.posterUrl || '';
+  const sourceUrl = mediaRefs.showSource(show);
+  const posterUrl = mediaRefs.showPoster(show);
   const mediaType = show.mediaType || 'show';
   const seasonNumber = show.seasonNumber ?? null;
   const episodeNumber = show.episodeNumber ?? null;
@@ -640,7 +679,9 @@ function commonShowFields(body = {}) {
   }
   const poster = pickField(body, ['poster_url', 'posterUrl', 'poster', 'thumbnail']);
   if (poster !== undefined) {
-    fields.posterUrl = poster === null ? '' : validateImageField(poster, 'Poster');
+    const v = poster === null ? '' : validateImageField(poster, 'Poster');
+    // v10.2 media reference sent back by an edit form = unchanged.
+    if (v !== KEEP_EXISTING_MEDIA) fields.posterUrl = v;
   }
   const mediaType = pickField(body, ['media_type', 'mediaType']);
   if (mediaType !== undefined) {
@@ -714,6 +755,9 @@ function sourceShowFields(body = {}, existing = null) {
   const youtubeUrl = pickField(body, ['youtube_url', 'youtubeUrl']);
   const hasSourceField = SOURCE_FIELD_KEYS.some((k) => body?.[k] !== undefined);
   if (existing && !hasSourceField) return {};
+  // v10.2: our cached media reference sent back = source unchanged.
+  if (existing && [sourceUrl, body.url].some(
+    (v) => typeof v === 'string' && v.includes('/api/media/'))) return {};
 
   const input = {
     sourceType: explicitType, sourceUrl, url: body.url, youtubeVideoId, youtubeUrl,
@@ -1123,20 +1167,124 @@ app.get('/api/ping', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/health', (_req, res) => res.json({
+app.get('/api/health', (_req, res) => res
+  // 503 while DB init/seed is still running so callers wait for ready;
+  // 200 once ready OR degraded (degraded body explains itself).
+  .status(dbReady || dbDegraded() ? 200 : 503)
+  .json({
   ytSyncMinutes: syncIntervalMinutes(),
-  ok: true, mode: store.mode,
+  ok: dbReady && !dbDegraded(), initializing: !dbReady && !dbDegraded(), degraded: dbDegraded(), db: store.dbState(),
+  dbSaver: {
+    enabled: dbSaver.saverEnabled(),
+    jobs: jobScheduler.status(),
+    analytics: analyticsBuffer.status(),
+    neonFree: dbSaver.NEON_FREE,
+  },
+  mode: store.mode,
+  hosting: hostingInfo(),
+  mediaStorage: mediaStorage.status(),
   sourceTypes: SOURCE_TYPES,
   youtubeSearch: !!process.env.YOUTUBE_API_KEY,
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured() },
   stripeConfigured: adminV9.stripeConfigured(),
-  version: '10.1.0', flags: adminV8.flags(),
+  version: VERSION, flags: adminV8.flags(),
   ai: { engine: process.env.OPENAI_API_KEY ? 'builtin+openai' : 'builtin', label: 'SetupBox AI (built-in)' },
   wake: { ...wakeStats, uptimeSec: Math.round(process.uptime()) },
   logoOverlayMode: adminV8.settings().features.logoOverlay,
+}));
+
+/* ---------- v10.2 cached media references (egress saver) ---------- */
+function sendMedia(req, res, value) {
+  if (!value) return res.status(404).json({ error: 'Media not found' });
+  if (!dbSaver.isDataUrl(value)) return res.redirect(302, value);
+  const decoded = dbSaver.decodeDataUrl(value);
+  if (!decoded) return res.status(404).json({ error: 'Media not found' });
+  const etag = `"${mediaRefs.versionOf(value)}-${decoded.buffer.length}"`;
+  res.set({
+    'Content-Type': decoded.contentType,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    ETag: etag, 'Accept-Ranges': 'bytes',
+  });
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (range) {
+    const start = range[1] ? Number(range[1]) : 0;
+    const end = range[2] ? Math.min(Number(range[2]), decoded.buffer.length - 1)
+      : decoded.buffer.length - 1;
+    if (start > end) return res.status(416).end();
+    res.status(206).set({
+      'Content-Range': `bytes ${start}-${end}/${decoded.buffer.length}`,
+      'Content-Length': end - start + 1,
+    });
+    return res.end(decoded.buffer.subarray(start, end + 1));
+  }
+  res.set('Content-Length', decoded.buffer.length);
+  return res.end(decoded.buffer);
+}
+app.get('/api/media/channel/:id/logo', wrap(async (req, res) => {
+  const ch = await store.getChannel(req.params.id);
+  return sendMedia(req, res, ch?.logoUrl || '');
+}));
+app.get('/api/media/channel/:id/overlay', wrap(async (req, res) => {
+  const ch = await store.getChannel(req.params.id);
+  const resolved = ch ? v81.resolveLogoOverlay(ch, adminV8.settings().features.logoOverlay) : null;
+  return sendMedia(req, res, resolved?.mediaUrl || '');
+}));
+app.get('/api/media/user/:id/avatar', wrap(async (req, res) => {
+  const u = await store.findUserById(req.params.id);
+  return sendMedia(req, res, u?.avatarUrl || '');
+}));
+app.get('/api/media/show/:id/poster', wrap(async (req, res) => {
+  const show = await store.getShow(req.params.id);
+  return sendMedia(req, res, show?.posterUrl || '');
+}));
+app.get('/api/media/show/:id/source', wrap(async (req, res) => {
+  const show = await store.getShow(req.params.id);
+  return sendMedia(req, res, show?.sourceUrl || '');
+}));
+app.get('/api/media/generic/:collection/:id/:field', wrap(async (req, res) => {
+  const { collection, id, field } = req.params;
+  const allowed = ['banners', 'staff_messages', 'staff_files', 'global_settings'];
+  if (!allowed.includes(collection)) throw fail(404, 'Media not found');
+  if (!mediaRefs.PUBLIC_COLLECTIONS.has(collection)
+    && !mediaRefs.verifySign(collection, id, field, req.query.t)) {
+    throw fail(403, 'Media link expired or invalid');
+  }
+  const row = await store.v8Get(collection, id);
+  let value = row;
+  for (const part of field.split('.')) value = value?.[part];
+  return sendMedia(req, res, typeof value === 'string' ? value : '');
+}));
+
+/* ---------- v10.2 admin DB quota-saver / storage / cleanup ---------- */
+app.get('/api/admin/db-saver', auth, requirePermission('health.view'), wrap(async (_req, res) => {
+  const storage = await store.storageReport().catch((e) => ({ error: e.friendly || e.message }));
+  res.json({
+    version: VERSION, saverEnabled: dbSaver.saverEnabled(),
+    db: store.dbState(), jobs: jobScheduler.status(),
+    analytics: analyticsBuffer.status(), storage,
+    neonFree: dbSaver.NEON_FREE,
+    guidance: [
+      'Neon free: 100 CU-hours/month, 1GB storage, 5GB egress. Compute suspends when exceeded; data is not deleted.',
+      'Saver mode: background jobs batched, analytics aggregated, pool max 3 with 10s idle close, media served via cached references.',
+      'Keep only this one service always-awake on Render free (750 instance-hours/month).',
+      'If quota is exceeded: Neon console -> check which quota -> upgrade to Launch to restore immediately, or wait for the monthly reset.',
+    ],
+  });
+}));
+app.post('/api/admin/db-saver/cleanup', auth, requirePermission('health.view'), wrap(async (req, res) => {
+  const clampDays = (v, d) => Math.max(1, Math.min(3650, Number(v) || d));
+  const result = await store.cleanupOld({
+    analyticsDays: clampDays(req.body?.analyticsDays, 90),
+    auditDays: clampDays(req.body?.auditDays, 180),
+    announcementDays: clampDays(req.body?.announcementDays, 90),
+    chatAttachmentDays: clampDays(req.body?.chatAttachmentDays, 90),
+  });
+  await logAdmin(req, 'db.cleanup', 'database', 'retention', result).catch(() => {});
+  res.json({ ok: true, result });
 }));
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
@@ -1255,7 +1403,10 @@ app.patch('/api/profile', auth, wrap(async (req, res) => {
     patch.name = String(req.body.name).trim().slice(0, 100);
   }
   const avatar = req.body?.avatar_url !== undefined ? req.body.avatar_url : req.body?.avatarUrl;
-  if (avatar !== undefined && avatar !== null) patch.avatarUrl = validateImageField(avatar, 'Avatar');
+  if (avatar !== undefined && avatar !== null) {
+    patch.avatarUrl = validateImageField(avatar, 'Avatar');
+    if (patch.avatarUrl === KEEP_EXISTING_MEDIA) patch.avatarUrl = req.dbUser.avatarUrl || '';
+  }
   const captions = req.body?.captionsEnabled !== undefined
     ? req.body.captionsEnabled : req.body?.captions_enabled;
   if (captions !== undefined) {
@@ -1708,6 +1859,10 @@ app.post('/api/channels', auth, wrap(async (req, res) => {
   await requireUploader(req);
   if (!req.body?.name) throw fail(400, 'Channel name is required');
   const fields = applyLogoOverlayPatch(validateChannelFields(req.body), null);
+  if (fields.logoUrl === KEEP_EXISTING_MEDIA) fields.logoUrl = '';
+  if (fields.logoOverlay && String(fields.logoOverlay.mediaUrl || '').includes('/api/media/')) {
+    fields.logoOverlay = { ...fields.logoOverlay, mediaUrl: '' };
+  }
   const ownedCount = (await store.listChannelsForUser(req.user.id))
     .filter((c) => c.ownerId === req.user.id).length;
   assertLimit('channels', ownedCount, req);
@@ -1792,6 +1947,11 @@ app.patch('/api/channels/:id', auth, wrap(async (req, res) => {
   const existing = await store.getChannel(req.params.id);
   if (!existing) throw fail(404, 'Channel not found');
   const patch = applyLogoOverlayPatch(validateChannelFields(req.body || {}), existing);
+  if (patch.logoUrl === KEEP_EXISTING_MEDIA) patch.logoUrl = existing.logoUrl || '';
+  if (patch.logoOverlay && String(patch.logoOverlay.mediaUrl || '').includes('/api/media/')) {
+    patch.logoOverlay = { ...patch.logoOverlay,
+      mediaUrl: v81.logoOverlayOf(existing).mediaUrl || '' };
+  }
   if (patch.programmingSettings !== undefined) {
     patch.programmingSettings = normalizeProgramming(
       patch.programmingSettings, existing.programmingSettings,
@@ -2751,6 +2911,23 @@ app.get('/api/share/:code', adminV8.guardFlag('share', 'Channel sharing'), wrap(
 }));
 
 /* ---------- analytics ingest + channel stats ---------- */
+// v10.2: aggregate in memory, flush in batches — no DB write (and no
+// channel/show lookup query) per 30s heartbeat per viewer.
+const analyticsBuffer = dbSaver.createAnalyticsBuffer({
+  flushMs: dbSaver.saverEnabled() ? 5 * 60000 : 30000,
+  flush: async (row) => {
+    // One aggregated row per bucket; count>1 heartbeats fold into seconds
+    // (watch time) and plays stay countable via type rows per hour.
+    await store.createAnalyticsEvent({
+      userId: row.userId, channelId: row.channelId, showId: row.showId,
+      type: row.type,
+      seconds: row.type === 'heartbeat' || row.type === 'watch'
+        ? row.seconds : Math.max(row.seconds, 0),
+      createdAt: row.createdAt,
+      count: row.count,
+    });
+  },
+});
 const analyticsBuckets = new Map();
 function analyticsRateLimit(req, _res, next) {
   const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${req.user?.id || 'anon'}`;
@@ -2778,27 +2955,18 @@ app.post('/api/analytics/events', optionalAuth, analyticsRateLimit, wrap(async (
   }
   const channelId = body.channelId || body.channel_id || null;
   const showId = body.showId || body.show_id || null;
-  if (channelId && !(await store.getChannel(channelId).catch(() => null))) {
-    throw fail(400, 'channelId not found');
-  }
-  if (showId) {
-    const show = await store.getShow(showId).catch(() => null);
-    if (!show) throw fail(400, 'showId not found');
-    if (channelId && show.channelId !== channelId) {
-      throw fail(400, 'showId does not belong to channelId');
-    }
-  }
-  const event = await store.createAnalyticsEvent({
+  // v10.2 saver: no per-event DB validation queries. IDs are length-capped;
+  // unknown IDs simply aggregate into buckets analytics ignores.
+  const capId = (v) => (v ? String(v).slice(0, 80) : null);
+  analyticsBuffer.add({
     userId: req.user?.id || null,
-    channelId: channelId || null,
-    showId: showId || null,
-    type,
-    seconds,
+    channelId: capId(channelId), showId: capId(showId), type, seconds,
   });
-  res.status(201).json({ ok: true, event: { id: event.id, type: event.type } });
+  res.status(202).json({ ok: true, queued: true, event: { type } });
 }));
 
 app.get('/api/channels/:id/stats', auth, wrap(async (req, res) => {
+  await analyticsBuffer.flushNow().catch(() => {});
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const channel = await store.getChannel(req.params.id);
   if (!channel) throw fail(404, 'Channel not found');
@@ -3010,6 +3178,7 @@ app.get('/api/admin/audit', auth, requirePermission('audit.view'), wrap(async (r
 }));
 
 app.get('/api/admin/analytics', auth, requirePermission('analytics.view'), wrap(async (req, res) => {
+  await analyticsBuffer.flushNow().catch(() => {});
   const days = clampDays(req.query.days, 30);
   const since = new Date(Date.now() - Math.max(days, 30) * 86400000);
   const [events, users, channels, shows] = await Promise.all([
@@ -3282,7 +3451,15 @@ io.on('connection', (socket) => {
 /* ---------- background tick: scheduled shows + reminders ---------- */
 let ticking = false;
 async function backgroundTick() {
-  if (ticking) return;
+  if (ticking || dbDegraded()) return;
+  // v10.2 saver: with nobody connected there is nothing to switch on a
+  // screen, so only a 15-minute window touches the DB (reminders, scheduled
+  // announcements, alerts, clock auto-close). This is what lets Neon scale
+  // to zero instead of burning compute 24/7. DB_SAVER=0 restores 20s ticks.
+  const clients = io.engine?.clientsCount || 0;
+  const idleWindowDue = Date.now() - lastIdleJobWindowAt >= 15 * 60000;
+  if (dbSaver.saverEnabled() && clients === 0 && !idleWindowDue) return;
+  if (clients === 0) lastIdleJobWindowAt = Date.now();
   ticking = true;
   try {
     // 1) Scheduled channels: when the programme changes, follow it.
@@ -3357,8 +3534,13 @@ async function backgroundTick() {
       } catch (e) { console.error('reminder tick', e.message); }
     }
     // 3) v8: scheduled announcements + alert evaluation.
-    await adminV8.jobs();
-    await adminV9.jobs(); // auto-close forgotten clock-outs
+    // v10.2 saver: these scan tables, so run them on a 5-minute cadence
+    // (in-memory due check), not on every tick.
+    if (!dbSaver.saverEnabled() || Date.now() - (backgroundTick.lastAdminJobsAt || 0) >= 5 * 60000) {
+      backgroundTick.lastAdminJobsAt = Date.now();
+      await adminV8.jobs();
+      await adminV9.jobs(); // auto-close forgotten clock-outs
+    }
   } catch (e) {
     console.error('background tick', e.message);
   } finally {
@@ -3689,35 +3871,87 @@ async function seedDemo() {
   console.log('Demo login (in-memory mode): demo@example.com / demo1234');
 }
 
-store.init()
-  .then(async () => {
-    // v10 wake stats: count boots (cold starts) across restarts.
-    try {
-      const row = await store.v8Get('global_settings', 'wake');
-      const boots = (row?.boots || 0) + 1;
-      wakeStats.coldStarts = boots;
-      if (row) await store.v8Update('global_settings', 'wake', { boots, lastBootAt: wakeStats.bootAt });
-      else await store.v8Create('global_settings', { id: 'wake', boots, lastBootAt: wakeStats.bootAt });
-    } catch { /* wake stats are best-effort */ }
-  })
-  .then(() => adminV8.loadFlags())
-  .then(seedDemo)
-  .then(promoteAdminEmails)
-  .then(() => server.listen(PORT, () => {
-    console.log(`Set-top-box server on http://localhost:${PORT}  (data: ${store.mode})`);
-    if (store.mode === 'memory') console.log('No DATABASE_URL set — demo/in-memory mode, data resets on restart.');
-    setInterval(backgroundTick, 20000).unref();
-    // YouTube auto-sync: first check shortly after boot, then every
-    // YT_SYNC_MINUTES (default 15). unref so it never holds the process.
-    const ytSyncMs = syncIntervalMinutes() * 60 * 1000;
-    setTimeout(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, 20000).unref();
-    setInterval(() => { if (adminV8.flagOn('autoSync')) ytSync.syncAll().catch((e) => console.error('[yt-sync]', e.message)); }, ytSyncMs).unref();
-    console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min.`);
-    // v10 AI auto-fill top-ups: check hourly, rules decide daily/weekly.
-    setTimeout(() => aiV10.runDueAutofills().catch((e) => console.error('[ai-autofill]', e.message)), 45000).unref();
-    setInterval(() => aiV10.runDueAutofills().catch((e) => console.error('[ai-autofill]', e.message)), 3600000).unref();
-    // v10.1 weekly duplicate/broken auto-check (per channel, 7-day cadence).
-    setTimeout(() => aiV101.runWeeklyLinkChecks().catch((e) => console.error('[ai-link-check]', e.message)), 90000).unref();
-    setInterval(() => aiV101.runWeeklyLinkChecks().catch((e) => console.error('[ai-link-check]', e.message)), 6 * 3600000).unref();
-  }))
-  .catch((e) => { console.error('Failed to start:', e.message); process.exit(1); });
+
+/* ---------- v10.2 boot: listen first, DB second, never crash-loop ----------
+ * Before v10.2 the server only listened after store.init() succeeded, so a
+ * Neon quota suspension ("exceeded the quota") exited the process and
+ * Render restarted it forever — even /api/ping never answered. Now the HTTP
+ * server starts immediately, DB init runs in the background with backoff,
+ * and the app serves ping/health + friendly 503s until the DB returns,
+ * then recovers fully with no restart. */
+let dbReady = false;
+let dbInitAttempt = 0;
+async function initDatabase() {
+  dbInitAttempt += 1;
+  try {
+    await store.init();
+    if (!dbSaver.saverEnabled()) {
+      // Persisted cold-start marker (skipped in saver mode: a DB read+write
+      // on every boot for a vanity stat is exactly what saver mode avoids).
+      try {
+        const row = await store.v8Get('global_settings', 'wake');
+        const boots = (row?.boots || 0) + 1;
+        wakeStats.coldStarts = boots;
+        if (row) await store.v8Update('global_settings', 'wake', { boots, lastBootAt: wakeStats.bootAt });
+        else await store.v8Create('global_settings', { id: 'wake', boots, lastBootAt: wakeStats.bootAt });
+      } catch { /* wake stats are best-effort */ }
+    }
+    await adminV8.loadFlags();
+    await seedDemo();
+    await promoteAdminEmails();
+    const wasDegraded = !dbReady && dbInitAttempt > 1;
+    dbReady = true;
+    console.log(`Database ready (data: ${store.mode})${wasDegraded ? ' — recovered from degraded mode, no restart needed' : ''}`);
+    io.emit('db:recovered', { at: new Date().toISOString() });
+  } catch (e) {
+    dbReady = false;
+    const kind = dbSaver.classifyDbError(e);
+    // Backoff probe: 30s -> 1m -> 2m -> 5m -> 10m cap. A quota-suspended
+    // Neon rejects fast; probing rarely costs nothing and recovers alone.
+    const delay = Math.min(10 * 60000, 30000 * (2 ** Math.min(dbInitAttempt - 1, 5)));
+    console.error(`[db] init failed (${kind || 'error'}): ${e.message} — degraded mode, retrying in ${Math.round(delay / 1000)}s. Server stays up; /api/ping and /api/health answer.`);
+    setTimeout(() => { initDatabase().catch(() => {}); }, delay).unref();
+  }
+}
+
+server.listen(PORT, () => {
+  console.log(`Set-top-box server v${VERSION} on http://localhost:${PORT}  (data: ${store.mode}, dbSaver: ${dbSaver.saverEnabled() ? 'on' : 'off'})`);
+  if (store.mode === 'memory') console.log('No DATABASE_URL set — demo/in-memory mode, data resets on restart.');
+  initDatabase().catch(() => {});
+
+  /* Consolidated background jobs (in-memory due checks only). Saver mode
+   * batches into fewer, longer windows so Neon can scale to zero:
+   *  - schedule/reminder tick: 30s check, DB only when clients connected
+   *    or in the 15-min idle window (see backgroundTick);
+   *  - YouTube auto-sync: hourly by default in saver (YT_SYNC_MINUTES wins);
+   *  - AI auto-fill top-ups: 6-hourly check (rules are daily/weekly);
+   *  - duplicate/broken link checks: daily sweep (per-channel 7-day rule);
+   *  - analytics flush: aggregated buckets every 5 min.
+   * DB_SAVER=0 restores the old aggressive cadences. */
+  const saver = dbSaver.saverEnabled();
+  jobScheduler.register('schedule-tick', saver ? 30000 : 20000,
+    () => backgroundTick(), { critical: true, initialDelayMs: 5000 });
+  jobScheduler.register('youtube-sync', syncIntervalMinutes() * 60000,
+    async () => { if (adminV8.flagOn('autoSync')) await ytSync.syncAll(); },
+    { initialDelayMs: saver ? 5 * 60000 : 20000 });
+  jobScheduler.register('ai-autofill', saver ? 6 * 3600000 : 3600000,
+    () => aiV10.runDueAutofills(), { initialDelayMs: saver ? 10 * 60000 : 45000 });
+  jobScheduler.register('ai-link-check', saver ? 24 * 3600000 : 6 * 3600000,
+    () => aiV101.runWeeklyLinkChecks(), { initialDelayMs: saver ? 15 * 60000 : 90000 });
+  jobScheduler.register('analytics-flush', saver ? 5 * 60000 : 30000,
+    () => analyticsBuffer.flushNow(), { initialDelayMs: saver ? 5 * 60000 : 30000 });
+  jobScheduler.register('retention-cleanup', 7 * 24 * 3600000,
+    async () => {
+      const r = await store.cleanupOld({});
+      console.log('[db-saver] weekly retention cleanup', r);
+    }, { initialDelayMs: 30 * 60000 });
+  jobScheduler.start();
+  analyticsBuffer.start();
+  console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min (saver ${saver ? 'on' : 'off'}).`);
+});
+
+// Last-resort guards: a stray async DB error must never take the server down.
+process.on('unhandledRejection', (e) => {
+  console.error('[unhandledRejection]', e?.message || e);
+});
+

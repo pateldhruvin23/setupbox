@@ -234,3 +234,7 @@ ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_url TEXT NOT NULL DEFAULT ''
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_lang TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS ai_link_checks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_title_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+
+-- v10.2: aggregated analytics buckets carry their event count.
+-- (Server auto-migrates on boot; this file is only a mirror.)
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS event_count INTEGER NOT NULL DEFAULT 1;

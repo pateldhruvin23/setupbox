@@ -16,6 +16,8 @@ const v8 = require('./v8');
 const v81 = require('./v81');
 const v9 = require('./v9');
 const tz = require('./timezone');
+const mediaRefs = require('./mediaRefs');
+const dbSaver = require('./dbSaver');
 
 function createAdminV8(ctx) {
   const {
@@ -185,8 +187,10 @@ function createAdminV8(ctx) {
   });
 
   const publicBanner = (b) => ({
-    id: b.id, title: b.title, text: b.text, imageUrl: b.imageUrl || '',
-    mediaUrl: b.mediaUrl || b.imageUrl || '', mediaType: b.mediaType || 'image',
+    id: b.id, title: b.title, text: b.text,
+    imageUrl: mediaRefs.genericRef('banners', b, 'imageUrl', b.imageUrl || ''),
+    mediaUrl: mediaRefs.genericRef('banners', b, 'mediaUrl', b.mediaUrl || b.imageUrl || ''),
+    mediaType: b.mediaType || 'image',
     linkUrl: b.linkUrl || '', ctaLabel: b.ctaLabel || '',
     bg: b.bg || '#0e7490', fg: b.fg || '#ffffff',
     kind: b.kind || 'banner', audience: b.audience || 'all',
@@ -205,6 +209,12 @@ function createAdminV8(ctx) {
         && v9.offerVisibleTo(b, { premium: false })) : [];
     res.json({
       settings: v81.publicGlobalSettings(settingsCache),
+      dbSaver: {
+        enabled: dbSaver.saverEnabled(),
+        db: (() => { try { return store.dbState(); } catch { return null; } })(),
+        neonFree: dbSaver.NEON_FREE,
+        note: 'Full job schedule + storage report: GET /api/admin/db-saver',
+      },
       flags: flagsCache, maintenance: !!flagsCache.maintenance,
       maintenanceMessage: settingsCache.maintenanceMessage,
       banners: banners.map(publicBanner),
@@ -233,9 +243,16 @@ function createAdminV8(ctx) {
     });
   }
   const onlineIds = () => [...presence.entries()]
-    .filter(([, r]) => r.sockets.size > 0 || Date.now() - r.lastSeen < 90000)
+    .filter(([, r]) => r.sockets.size > 0 || Date.now() - r.lastSeen < 6 * 60000)
     .map(([id]) => id);
-  app.post('/api/presence', auth, wrap(async (req, res) => {
+  // v10.2: presence is in-memory only — verify the JWT without a DB lookup
+  // (auth middleware queried the user row on every 60s beat per viewer).
+  app.post('/api/presence', wrap(async (req, res) => {
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    let payload;
+    try { payload = jwt.verify(token, JWT_SECRET); } catch { throw fail(401, 'Login required'); }
+    if (payload.type === 'guest') throw fail(401, 'Guest token cannot be used here');
+    req.user = { id: payload.sub };
     const row = presence.get(req.user.id) || { sockets: new Set(), lastSeen: Date.now(), channelId: null };
     row.lastSeen = Date.now();
     if (req.body?.channelId !== undefined) row.channelId = req.body.channelId || null;
@@ -928,7 +945,7 @@ function createAdminV8(ctx) {
       }
       return false;
     }).slice(-200);
-    res.json({ messages: visible });
+    res.json({ messages: visible.map((m) => mediaRefs.stripRow('staff_messages', m)) });
   }));
   app.post('/api/admin/chat/messages', auth, anyPerm('chat.use'), wrap(async (req, res) => {
     const me = staffUser(req);
@@ -942,12 +959,13 @@ function createAdminV8(ctx) {
       channelId: req.body.channelId || null, dmUserId: req.body.dmUserId || null,
       senderId: me.id, senderName: me.name || me.email, text, attachments, pinned: false,
     });
-    if (message.channelId) io.to(`staffchat:${message.channelId}`).emit('staff:message', { message });
+    const publicMessage = mediaRefs.stripRow('staff_messages', message);
+    if (message.channelId) io.to(`staffchat:${message.channelId}`).emit('staff:message', { message: publicMessage });
     else {
-      io.to(`user:${message.dmUserId}`).emit('staff:message', { message });
-      io.to(`user:${me.id}`).emit('staff:message', { message });
+      io.to(`user:${message.dmUserId}`).emit('staff:message', { message: publicMessage });
+      io.to(`user:${me.id}`).emit('staff:message', { message: publicMessage });
     }
-    res.status(201).json({ message });
+    res.status(201).json({ message: publicMessage });
   }));
   app.post('/api/admin/chat/messages/:id/pin', auth, anyPerm('chat.use'), wrap(async (req, res) => {
     const message = await store.v8Get('staff_messages', req.params.id);
@@ -1094,11 +1112,16 @@ function createAdminV8(ctx) {
 
   /* ---------- banners (18) ---------- */
   app.get('/api/admin/banners', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (_req, res) => {
-    res.json({ banners: await store.v8List('banners') });
+    res.json({ banners: (await store.v8List('banners')).map((b) => mediaRefs.stripRow('banners', b)) });
   }));
-  const bannerBody = (req) => {
+  const bannerBody = (req, existing = null) => {
     // Media by LINK or UPLOAD FROM DEVICE (image/GIF/short video).
-    const rawMedia = String(req.body?.mediaUrl ?? req.body?.imageUrl ?? '').trim();
+    let rawMedia = String(req.body?.mediaUrl ?? req.body?.imageUrl ?? '').trim();
+    // v10.2: client may send back our /api/media/... reference — keep the
+    // stored original instead of saving the reference as the media.
+    if (existing && rawMedia.includes('/api/media/generic/banners/')) {
+      rawMedia = existing.mediaUrl || existing.imageUrl || '';
+    }
     let mediaUrl = ''; let mediaType = 'image';
     if (rawMedia) {
       try {
@@ -1125,17 +1148,17 @@ function createAdminV8(ctx) {
     const banner = await store.v8Create('banners', { ...data, createdBy: req.user.id });
     await logAdmin(req, 'banner.create', 'banner', banner.id, { title: banner.title });
     io.emit('config:banners', {});
-    res.status(201).json({ banner });
+    res.status(201).json({ banner: mediaRefs.stripRow('banners', banner) });
   }));
   app.patch('/api/admin/banners/:id', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (req, res) => {
     const existing = await store.v8Get('banners', req.params.id);
     if (!existing) throw fail(404, 'Banner not found');
     const banner = await store.v8Update('banners', existing.id,
       req.body?.enabled !== undefined && Object.keys(req.body).length === 1
-        ? { enabled: !!req.body.enabled } : bannerBody(req));
+        ? { enabled: !!req.body.enabled } : bannerBody(req, existing));
     await logAdmin(req, 'banner.update', 'banner', banner.id, { enabled: banner.enabled });
     io.emit('config:banners', {});
-    res.json({ banner });
+    res.json({ banner: mediaRefs.stripRow('banners', banner) });
   }));
   app.delete('/api/admin/banners/:id', auth, anyPerm('banners.manage', 'offers.manage'), wrap(async (req, res) => {
     if (!(await store.v8Delete('banners', req.params.id))) throw fail(404, 'Banner not found');
@@ -1289,7 +1312,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '10.1.0', uptimeSeconds: Math.round(process.uptime()),
+      version: '10.3.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {
@@ -1307,6 +1330,12 @@ function createAdminV8(ctx) {
       keepAlive: { lastPingAt, pingCount, startedAt: startedAt.toISOString(), uptimeSeconds: Math.round(process.uptime()), note: 'Render free tier sleeps after ~15 idle minutes; keep-alive pings every 5 min minimise wake-ups. First load after long idle can take up to a minute.' },
       memory: { rssMb: Math.round(mem.rss / 1048576), heapUsedMb: Math.round(mem.heapUsed / 1048576) },
       onlineNow: onlineIds().length,
+      dbSaver: {
+        enabled: dbSaver.saverEnabled(),
+        db: (() => { try { return store.dbState(); } catch { return null; } })(),
+        neonFree: dbSaver.NEON_FREE,
+        note: 'Full job schedule + storage report: GET /api/admin/db-saver',
+      },
       flags: flagsCache,
       recentErrors: errorLog.slice(-20).reverse(),
     });

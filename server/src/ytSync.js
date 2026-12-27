@@ -35,7 +35,9 @@ const FETCH_LIMIT = 25;
 
 const syncIntervalMinutes = (env = process.env) => {
   const n = Number(env.YT_SYNC_MINUTES);
-  if (!Number.isFinite(n) || n <= 0) return 15;
+  // v10.2 quota-saver: hourly by default so Neon can scale to zero between
+  // checks (15-min checks kept compute awake and burned the free quota).
+  if (!Number.isFinite(n) || n <= 0) return env.DB_SAVER === '0' ? 15 : 60;
   return Math.max(5, Math.min(1440, Math.round(n)));
 };
 

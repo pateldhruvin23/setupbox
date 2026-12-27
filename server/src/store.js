@@ -15,6 +15,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { saverEnabled, classifyDbError, tagDbError, dataUrlBytes } = require('./dbSaver');
+const mediaStorage = require('./mediaStorage');
 
 const id = () => crypto.randomUUID();
 const code = (len = 6) =>
@@ -530,6 +532,55 @@ function memoryStore() {
       assignDefined(row, patch || {}); row.updatedAt = new Date(); return row;
     },
     async v8Delete(collection, rid) { return v8[collection]?.delete(rid) || false; },
+    dbState() { return { state: 'ok', degraded: false, mode: 'memory', saver: saverEnabled(), queries: 0, lastQueryAt: null, lastError: null, degradedSince: null }; },
+    async probe() { return true; },
+    async storageReport() {
+      const bytes = (v) => { try { return JSON.stringify(v)?.length || 0; } catch { return 0; } };
+      const tables = [
+        ['users', [...users.values()]], ['channels', [...channels.values()]],
+        ['shows', [...shows.values()]], ['analytics_events', [...analyticsEvents.values()]],
+        ['admin_audit', [...adminAudit.values()]], ['announcements', [...announcements.values()]],
+        ...Object.entries(v8).map(([k, m]) => [k, [...m.values()]]),
+      ].map(([name, rows]) => ({
+        name, rows: rows.length, sizeBytes: rows.reduce((a, r) => a + bytes(r), 0),
+        dataUrlBytes: rows.reduce((a, r) => a + [...JSON.stringify(r).matchAll(/data:[^"']+/g)]
+          .reduce((x, m) => x + dataUrlBytes(m[0]), 0), 0),
+      })).sort((a, b) => b.sizeBytes - a.sizeBytes);
+      return { mode: 'memory', sizeBytes: tables.reduce((a, t) => a + t.sizeBytes, 0), tables };
+    },
+    async cleanupOld({ analyticsDays = 90, auditDays = 180, announcementDays = 90, chatAttachmentDays = 90 } = {}) {
+      const cut = (d) => Date.now() - d * 86400000;
+      const del = (map, days, field = 'createdAt') => {
+        let n = 0;
+        for (const [k, r] of map) if (new Date(r[field] || 0).getTime() < cut(days)) { map.delete(k); n += 1; }
+        return n;
+      };
+      let chatAttachmentsStripped = 0;
+      for (const m of v8.staff_messages.values()) {
+        if (new Date(m.createdAt || 0).getTime() < cut(chatAttachmentDays)) {
+          for (const k of Object.keys(m)) {
+            if (typeof m[k] === 'string' && m[k].startsWith('data:') && m[k].length > 2048) {
+              m[k] = ''; chatAttachmentsStripped += 1;
+            }
+          }
+          if (Array.isArray(m.attachments)) {
+            m.attachments = m.attachments.map((a) => {
+              if (a && typeof a.url === 'string' && a.url.startsWith('data:')) {
+                chatAttachmentsStripped += 1; return { ...a, url: '', expired: true };
+              } return a;
+            });
+          }
+        }
+      }
+      return {
+        analyticsDeleted: del(analyticsEvents, analyticsDays),
+        auditDeleted: del(adminAudit, auditDays),
+        announcementsDeleted: del(announcements, announcementDays),
+        searchLogsDeleted: del(v8.search_logs, 30),
+        alertsDeleted: del(v8.alerts, 90),
+        chatAttachmentsStripped,
+      };
+    },
     async dbStats() {
       return { mode: 'memory', tables: {
         users: users.size, channels: channels.size, shows: shows.size, tvs: tvs.size,
@@ -752,13 +803,79 @@ CREATE TABLE IF NOT EXISTS uploader_requests (id TEXT PRIMARY KEY, data TEXT NOT
 -- title-fix undo batches.
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_lang TEXT NOT NULL DEFAULT '';
+-- v10.2: aggregated analytics buckets carry their event count.
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS event_count INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS ai_link_checks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_title_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
-  const pool = new Pool({ connectionString });
-  const q = (text, params) => pool.query(text, params).then((r) => r.rows);
+  // v10.2 quota-saver pool: few connections, closed quickly when idle so
+  // Neon compute can scale to zero after ~5 idle minutes instead of being
+  // held awake by an open connection.
+  const saver = saverEnabled();
+  // v10.2 Aiven-ready: Aiven Free PostgreSQL requires SSL
+  // (sslmode=require in the service URI) and has max_connections=20 with
+  // no pooler, so keep our pool small. DATABASE_CA_CERT (optional, PEM
+  // text) enables full verification with Aiven's CA; without it we still
+  // encrypt but do not verify the chain. Works for Neon too.
+  let connString = connectionString;
+  let ssl;
+  try {
+    const u = new URL(connectionString);
+    const wantsSsl = /require|verify/.test(u.searchParams.get('sslmode') || '')
+      || /aivencloud\.com$/i.test(u.hostname)
+      || !!process.env.DATABASE_CA_CERT;
+    if (wantsSsl) {
+      ssl = process.env.DATABASE_CA_CERT
+        ? { ca: process.env.DATABASE_CA_CERT, rejectUnauthorized: true }
+        : { rejectUnauthorized: false };
+      u.searchParams.delete('sslmode'); // explicit ssl option wins, no alias warning
+      connString = u.toString();
+    }
+  } catch { /* non-URL connection string: leave as-is */ }
+  const pool = new Pool({
+    connectionString: connString,
+    ...(ssl ? { ssl } : {}),
+    max: saver ? 3 : 5,
+    idleTimeoutMillis: saver ? 10000 : 30000,
+    connectionTimeoutMillis: 8000,
+    allowExitOnIdle: true,
+  });
+  const dbHealth = {
+    state: 'unknown', degradedSince: null, lastError: null,
+    queries: 0, lastQueryAt: null, lastOkAt: null,
+  };
+  // An idle-client error (Neon suspending compute) must never crash us.
+  pool.on('error', (e) => {
+    const kind = classifyDbError(e);
+    if (kind) {
+      dbHealth.state = kind;
+      dbHealth.degradedSince = dbHealth.degradedSince || new Date().toISOString();
+      dbHealth.lastError = e.message;
+    }
+    console.error('[db pool]', e.message);
+  });
+  const q = async (text, params) => {
+    dbHealth.queries += 1;
+    dbHealth.lastQueryAt = new Date().toISOString();
+    try {
+      const r = await pool.query(text, params);
+      if (dbHealth.state !== 'ok') {
+        dbHealth.state = 'ok'; dbHealth.degradedSince = null; dbHealth.lastError = null;
+      }
+      dbHealth.lastOkAt = new Date().toISOString();
+      return r.rows;
+    } catch (e) {
+      const kind = classifyDbError(e);
+      if (kind) {
+        dbHealth.state = kind;
+        dbHealth.degradedSince = dbHealth.degradedSince || new Date().toISOString();
+        dbHealth.lastError = e.message;
+      }
+      throw tagDbError(e);
+    }
+  };
   const one = async (text, params) => (await q(text, params))[0] || null;
   const user = (r) => r && ({
     id: r.id, email: r.email, name: r.name, passwordHash: r.password_hash, role: r.role,
@@ -882,8 +999,103 @@ function pgStore(connectionString) {
     mode: 'postgres',
     async init() {
       const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
-      await pool.query(sql);
-      await pool.query(MIGRATION_SQL);
+      await q(sql);
+      await q(MIGRATION_SQL);
+    },
+    dbState() {
+      return {
+        state: dbHealth.state,
+        degraded: dbHealth.state === 'quota' || dbHealth.state === 'unreachable',
+        mode: 'postgres', saver, poolMax: saver ? 3 : 5, ssl: !!ssl,
+        queries: dbHealth.queries, lastQueryAt: dbHealth.lastQueryAt,
+        lastOkAt: dbHealth.lastOkAt, lastError: dbHealth.lastError,
+        degradedSince: dbHealth.degradedSince,
+      };
+    },
+    async probe() { await q('SELECT 1 AS ok'); return true; },
+    async storageReport() {
+      const names = ['users','channels','shows','tvs','analytics_events','admin_audit',
+        'announcements', ...Object.values(V8_TABLES)];
+      const tables = [];
+      for (const name of names) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const row = await one(
+            `SELECT COUNT(*)::int AS rows, pg_total_relation_size($1::regclass) AS size FROM ${name}`,
+            [name]);
+          tables.push({ name, rows: Number(row?.rows) || 0, sizeBytes: Number(row?.size) || 0 });
+        } catch { tables.push({ name, rows: null, sizeBytes: null }); }
+      }
+      // Biggest data-URL carriers (egress + storage burners).
+      const carriers = [
+        ['channels.logo_url', `SELECT COALESCE(SUM(octet_length(logo_url)),0) AS n FROM channels WHERE logo_url LIKE 'data:%'`],
+        ['channels.logo_overlay', `SELECT COALESCE(SUM(octet_length(logo_overlay)),0) AS n FROM channels WHERE logo_overlay LIKE '%data:%'`],
+        ['users.avatar_url', `SELECT COALESCE(SUM(octet_length(avatar_url)),0) AS n FROM users WHERE avatar_url LIKE 'data:%'`],
+        ['shows.poster_url', `SELECT COALESCE(SUM(octet_length(poster_url)),0) AS n FROM shows WHERE poster_url LIKE 'data:%'`],
+        ['shows.source_url', `SELECT COALESCE(SUM(octet_length(source_url)),0) AS n FROM shows WHERE source_url LIKE 'data:%'`],
+        ['staff_files.data', `SELECT COALESCE(SUM(octet_length(data)),0) AS n FROM staff_files WHERE data LIKE '%data:%'`],
+        ['staff_messages.data', `SELECT COALESCE(SUM(octet_length(data)),0) AS n FROM staff_messages WHERE data LIKE '%data:%'`],
+        ['banners.data', `SELECT COALESCE(SUM(octet_length(data)),0) AS n FROM banners WHERE data LIKE '%data:%'`],
+      ];
+      const dataUrlFields = [];
+      for (const [field, sql] of carriers) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const row = await one(sql);
+          dataUrlFields.push({ field, bytes: Number(row?.n) || 0 });
+        } catch { dataUrlFields.push({ field, bytes: null }); }
+      }
+      let sizeBytes = null;
+      try { sizeBytes = Number((await one('SELECT pg_database_size(current_database()) AS n'))?.n) || null; } catch { /* ignore */ }
+      return {
+        mode: 'postgres', sizeBytes,
+        tables: tables.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0)),
+        dataUrlFields: dataUrlFields.sort((a, b) => (b.bytes || 0) - (a.bytes || 0)),
+      };
+    },
+    async cleanupOld({ analyticsDays = 90, auditDays = 180, announcementDays = 90, chatAttachmentDays = 90 } = {}) {
+      const del = async (sql, days) => {
+        const rows = await q(sql, [days]);
+        return rows.length;
+      };
+      const analyticsDeleted = await del(
+        `DELETE FROM analytics_events WHERE created_at < now() - ($1 || ' days')::interval RETURNING id`, analyticsDays);
+      const auditDeleted = await del(
+        `DELETE FROM admin_audit WHERE created_at < now() - ($1 || ' days')::interval RETURNING id`, auditDays);
+      const announcementsDeleted = await del(
+        `DELETE FROM announcements WHERE created_at < now() - ($1 || ' days')::interval RETURNING id`, announcementDays);
+      const searchLogsDeleted = await del(
+        `DELETE FROM search_logs WHERE created_at < now() - interval '30 days' RETURNING id`, 30);
+      const alertsDeleted = await del(
+        `DELETE FROM alerts WHERE created_at < now() - interval '90 days' RETURNING id`, 90);
+      // Strip old chat attachment data-URLs, keep the message text.
+      let chatAttachmentsStripped = 0;
+      const old = await q(
+        `SELECT id, data FROM staff_messages
+          WHERE created_at < now() - ($1 || ' days')::interval AND data LIKE '%data:%' LIMIT 500`,
+        [chatAttachmentDays]);
+      for (const row of old) {
+        const data = parseJson(row.data) || {};
+        let changed = false;
+        const scrub = (v) => {
+          if (typeof v === 'string' && v.startsWith('data:') && v.length > 2048) {
+            changed = true; chatAttachmentsStripped += 1; return '';
+          }
+          if (Array.isArray(v)) return v.map(scrub);
+          if (v && typeof v === 'object') {
+            return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
+          }
+          return v;
+        };
+        const next = scrub(data);
+        if (changed) {
+          // eslint-disable-next-line no-await-in-loop
+          await q('UPDATE staff_messages SET data=$2, updated_at=now() WHERE id=$1',
+            [row.id, JSON.stringify(next)]);
+        }
+      }
+      return { analyticsDeleted, auditDeleted, announcementsDeleted,
+        searchLogsDeleted, alertsDeleted, chatAttachmentsStripped };
     },
     async createUser(u) {
       return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta)
@@ -1247,10 +1459,10 @@ function pgStore(connectionString) {
     },
 
     async createAnalyticsEvent(e) {
-      return analyticsEvent(await one(`INSERT INTO analytics_events(id,user_id,channel_id,show_id,type,seconds,created_at)
-        VALUES($1,$2,$3,$4,$5,$6,COALESCE($7, now())) RETURNING *`,
+      return analyticsEvent(await one(`INSERT INTO analytics_events(id,user_id,channel_id,show_id,type,seconds,created_at,event_count)
+        VALUES($1,$2,$3,$4,$5,$6,COALESCE($7, now()),$8) RETURNING *`,
         [id(), e.userId || null, e.channelId || null, e.showId || null, e.type,
-          Number(e.seconds) || 0, e.createdAt || null]));
+          Number(e.seconds) || 0, e.createdAt || null, Math.max(1, Number(e.count) || 1)]));
     },
     async listAnalyticsEvents({ since = null, channelId = null, limit = 50000 } = {}) {
       const capped = Math.max(1, Math.min(50000, limit));
@@ -1355,8 +1567,36 @@ function pgStore(connectionString) {
   return store;
 }
 
+
+/* v10.3: when MEDIA_S3_* is configured, every mutating store call first
+ * offloads big data-URL media to S3/R2 and stores only the link. One
+ * choke point covers channels, shows, avatars, banners, chat, files and
+ * logo overlays in both memory and Postgres modes. Unconfigured = no-op. */
+const OFFLOAD_METHODS = {
+  createUser: 'avatars', updateUser: 'avatars',
+  createChannel: 'channels', updateChannel: 'channels',
+  createShow: 'shows', updateShow: 'shows',
+  v8Create: 'staff', v8Update: 'staff',
+  createAnnouncement: 'announcements',
+};
+function withMediaOffload(store) {
+  if (!mediaStorage.configured()) return store;
+  for (const [method, folder] of Object.entries(OFFLOAD_METHODS)) {
+    const original = store[method];
+    if (typeof original !== 'function') continue;
+    store[method] = async (...args) => {
+      const next = [];
+      for (const arg of args) {
+        next.push(arg && typeof arg === 'object' ? await mediaStorage.offloadDeep(arg, folder) : arg);
+      }
+      return original.apply(store, next);
+    };
+  }
+  return store;
+}
+
 function createStore() {
-  return process.env.DATABASE_URL ? pgStore(process.env.DATABASE_URL) : memoryStore();
+  return withMediaOffload(process.env.DATABASE_URL ? pgStore(process.env.DATABASE_URL) : memoryStore());
 }
 
 module.exports = { createStore, code, memoryStore, normalizePrefs, DEFAULT_NOTIFICATION_PREFS };

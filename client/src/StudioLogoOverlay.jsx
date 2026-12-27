@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import LogoOverlay, { defaultLogoOverlay, overlayKindOf } from './LogoOverlay.jsx';
 import { useGlobalSettings } from './globalConfig.js';
+import { compressImageFile } from './upload.js';
 
 /**
  * Studio → "Logo on video": per-channel TV bug/watermark settings.
@@ -63,6 +64,19 @@ export default function StudioLogoOverlay({ channel, onChanged }) {
         };
         probe.onerror = () => setError(new Error('That video could not be read — try MP4 or WebM.'));
         probe.src = url;
+      } else if (kind === 'image') {
+        // v10.2 quota-saver: compress still logos before saving.
+        compressImageFile(file, { maxDim: 800, targetKb: 300 })
+          .then(({ url: small, bytes, compressed }) => {
+            setError(null);
+            setFileInfo(`${file.name} · ${Math.round(bytes / 1024)}KB${compressed ? ' (compressed)' : ''}`);
+            set({ mediaUrl: small, mediaType: kind, durationSec: null });
+          })
+          .catch(() => {
+            setError(null);
+            setFileInfo(`${file.name} · ${(file.size / 1024).toFixed(0)}KB`);
+            set({ mediaUrl: url, mediaType: kind, durationSec: null });
+          });
       } else {
         setError(null);
         setFileInfo(`${file.name} · ${(file.size / 1024).toFixed(0)}KB`);

@@ -59,7 +59,7 @@ test('attachments: kinds, size cap, count cap', () => {
   assert.equal(v9.validateAttachments([{ url: 'https://x.example/a.pdf' }],
     { kinds: ['image', 'gif', 'video', 'document', 'link'] }).length, 1);
   const big = `data:image/png;base64,${'A'.repeat(8 * 1024 * 1024)}`;
-  assert.throws(() => v9.validateAttachments([{ url: big }]), /max 5MB/);
+  assert.throws(() => v9.validateAttachments([{ url: big }]), /max 1MB upload in database-saver mode/);
   assert.equal(v9.validateAttachments(
     Array.from({ length: 6 }, () => ({ url: 'https://x.example/a.png' }))).length, 5);
 });
@@ -218,7 +218,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.1.0');
+  assert.equal(health.version, '10.3.0');
   assert.equal(health.features.faceClock, true);
   assert.equal(health.features.premium, true);
   assert.equal(health.stripeConfigured, false);

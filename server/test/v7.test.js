@@ -216,7 +216,7 @@ let base;
 let token;
 
 before(async () => {
-  const port = 4100 + Math.floor(Math.random() * 400);
+  const port = 7300 + Math.floor(Math.random() * 400);
   base = `http://127.0.0.1:${port}`;
   serverProc = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'index.js')], {
     env: { ...process.env, PORT: String(port), DATABASE_URL: '' },
@@ -224,8 +224,8 @@ before(async () => {
   });
   for (let i = 0; i < 60; i += 1) {
     try {
-      const r = await fetch(`${base}/api/ping`);
-      if (r.ok) break;
+      const r = await fetch(`${base}/api/health`);
+      if (r.ok && (await r.json()).ok) break; // ping answers before demo seed (v10.2)
     } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 250));
   }

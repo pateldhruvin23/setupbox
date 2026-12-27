@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, API_BASE, getToken } from './api.js';
+import { fileToDataUrl } from './upload.js';
 import {
   loadFaceApi, startCamera, stopCamera, captureDescriptor, captureSamples,
   DEMO_FACE_DESCRIPTOR,
@@ -61,12 +62,23 @@ export function AttachmentField({ value = [], onChange, label = 'Proof (image / 
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setErr(`"${file.name}" is ${(file.size / 1048576).toFixed(1)}MB — max 5MB. Use a link for bigger files.`);
+    // v10.2 quota-saver caps (server enforces the same): images/GIF 1MB
+    // after browser compression, video/documents 2MB. Links unlimited.
+    const isImage = file.type.startsWith('image/') && file.type !== 'image/gif';
+    const cap = isImage || file.type === 'image/gif' ? 1024 * 1024 : 2 * 1024 * 1024;
+    if (!isImage && file.size > cap) {
+      setErr(`"${file.name}" is ${(file.size / 1048576).toFixed(1)}MB — max ${(cap / 1048576).toFixed(0)}MB upload in database-saver mode. Use a link for bigger files.`);
       return;
     }
     setErr('');
-    add({ url: await readFileAsDataUrl(file), name: file.name });
+    try {
+      const { url, bytes } = await fileToDataUrl(file, { maxDim: 1600, targetKb: 700 });
+      if (bytes > cap) {
+        setErr(`"${file.name}" is still ${(bytes / 1048576).toFixed(1)}MB after compression — max ${(cap / 1048576).toFixed(0)}MB. Use a link for bigger files.`);
+        return;
+      }
+      add({ url, name: file.name });
+    } catch { setErr('That file could not be read — try another.'); }
   };
   return (
     <div className="adm-attach">
