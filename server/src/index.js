@@ -41,7 +41,7 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '10.9.1';
+const VERSION = '10.9.2';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -3626,7 +3626,7 @@ const aiV101 = createAiV101({
   resolveYoutubeChannel, sendPushToUsers,
 });
 
-const v109routes = createV109({ app, store, io, auth, optionalAuth, wrap, fail, adminV8, requirePermission, logAdmin, sendPushToUsers, appUrl, requireChannelRole });
+const v109routes = createV109({ app, store, io, auth, optionalAuth, wrap, fail, adminV8, requirePermission, logAdmin, sendPushToUsers, appUrl, requireChannelRole, staffUser, hasPermission });
 /* ---------- demo seed (in-memory mode only) ---------- */
 const hhmm = (offsetMinutes) => {
   // Broadcast-timezone wall time, matching how scheduleTime is read.

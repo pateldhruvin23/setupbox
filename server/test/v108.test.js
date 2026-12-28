@@ -7,13 +7,13 @@ const path = require('node:path');
 const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-test('version 10.9.1 + SW telnexa-shell-v15', () => {
+test('version 10.9.2 + SW telnexa-shell-v16', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '10.9.1', rel);
+    assert.equal(JSON.parse(read(rel)).version, '10.9.2', rel);
     assert.match(JSON.parse(read(rel)).description, /Telnexa/, rel);
   }
-  assert.match(read('server/src/index.js'), /VERSION = '10\.9\.1'/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v15/);
+  assert.match(read('server/src/index.js'), /VERSION = '10\.9\.2'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v16/);
 });
 
 test('manifest, title, meta, OG, boot skeleton say Telnexa with logo', () => {

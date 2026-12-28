@@ -1098,6 +1098,7 @@ export function HealthTab({ setError }) {
           {row('Email', data.email.configured ? `Provider: ${data.email.provider}` : 'Not configured — set BREVO_API_KEY + EMAIL_FROM on Render', data.email.configured)}
           {row('Push notifications', data.push.configured ? 'VAPID keys configured' : 'Not configured — add VAPID keys on Render', data.push.configured)}
           {row('Keep-alive ping', data.keepAlive.lastPingAt ? `Last ping ${fmtDT(data.keepAlive.lastPingAt)}` : data.keepAlive.note, !!data.keepAlive.lastPingAt)}
+          {row('Stripe payments', data.billing?.stripe ? `${data.billing.stripe.configured ? data.billing.stripe.mode + ' mode' : 'Not set up'} · Ads ${data.billing.stripe.adsConfigured ? 'ready' : 'needs STRIPE_SECRET_KEY'} · Premium ${data.billing.stripe.premiumConfigured ? 'ready' : 'needs STRIPE_PRICE_ID'} · Webhook ${data.billing.stripe.webhookUrls.ads}` : 'See Ad campaigns tab', !!data.billing?.stripe?.configured)}
           {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
         </ul>
       </section>

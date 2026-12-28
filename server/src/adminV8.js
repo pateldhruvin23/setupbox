@@ -1312,7 +1312,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '10.9.1', uptimeSeconds: Math.round(process.uptime()),
+      version: '10.9.2', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {
@@ -1322,7 +1322,7 @@ function createAdminV8(ctx) {
       },
       email: { configured: emailConfigured(), provider: emailProvider() },
       push: { configured: pushConfigured() },
-      billing: { stripeConfigured: !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID) },
+      billing: { stripeConfigured: !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRICE_ID), stripe: require('./v109').stripeStatus(process.env, process.env.PUBLIC_API_URL || '') },
       staffClock: {
         clockInRequired: settingsCache.staff?.clockInRequired !== false,
         faceClockRequired: settingsCache.staff?.faceClockRequired !== false,

@@ -67,6 +67,8 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  const upload=e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setMsg('Media max 5MB — use a link for bigger video.');return}const r=new FileReader();r.onload=()=>setF({...f,mediaUrl:r.result,mediaType:file.type.startsWith('video')?'video':'image'});r.readAsDataURL(file)};
  const apply=async e=>{e.preventDefault();try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
  const pay=async ad=>{try{const d=await api(`/api/ads/${ad.id}/checkout`,{method:'POST',body:{}});location.href=d.url}catch(e){setMsg(e.message)}};
+ const canBypass=user?.role==='super_admin'||user?.permissions?.includes('ads.manage');
+ const bypass=async ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" now? No money will be taken.`))return;try{const d=await api(`/api/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
  const per1000=rates?.rates?.per1000ImpressionsGbp??settings?.v109?.adPer1000Gbp??5;
  const perDay=rates?.rates?.perDayGbp??settings?.v109?.adPerDayGbp??10;
  const skipAfter=rates?.skipAfterSec??settings?.v109?.adSkipAfterSec??5;
@@ -124,7 +126,7 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  <label>Impressions<input type="number" value={f.impressions} onChange={e=>setF({...f,impressions:Number(e.target.value)})}/></label><label>Days<input type="number" value={f.days} onChange={e=>setF({...f,days:Number(e.target.value)})}/></label>
  <label>Starts<input type="date" value={f.startsAt} onChange={e=>setF({...f,startsAt:e.target.value})}/></label><label>Ends<input type="date" value={f.endsAt} onChange={e=>setF({...f,endsAt:e.target.value})}/></label>
  {quote&&<strong>Price: {gbp(quote.amountGbp)}</strong>}<button className="adv-btn">Apply for ad</button></form>{msg&&<p className="notice">{msg}</p>}</section>
- <section className="adv-section"><h2>My ads</h2>{mine.length?mine.map(ad=><div key={ad.id} className="panel adv-myad"><b>{ad.title}</b> · {ad.status} · {ad.paymentStatus} · {gbp(ad.amountGbp)} · 👁 {ad.impressionsServed||0} · 🖱 {ad.clicks||0} {ad.paymentStatus!=='paid'&&<button onClick={()=>pay(ad)}>Pay & activate</button>}</div>):<p className="adv-sub">No ads yet — your first campaign will appear here with live views and clicks.</p>}</section>
+ <section className="adv-section"><h2>My ads</h2>{mine.length?mine.map(ad=><div key={ad.id} className="panel adv-myad"><b>{ad.title}</b> · {ad.status} · {ad.paymentStatus} · {gbp(ad.amountGbp)} · 👁 {ad.impressionsServed||0} · 🖱 {ad.clicks||0} {!['paid','paid_bypass'].includes(ad.paymentStatus)&&<><button onClick={()=>pay(ad)}>Pay & activate</button>{canBypass&&<button onClick={()=>bypass(ad)}>👑 Admin: bypass payment & activate</button>}</>}{ad.paymentStatus==='paid_bypass'&&<span> · payment bypassed by admin</span>}</div>):<p className="adv-sub">No ads yet — your first campaign will appear here with live views and clicks.</p>}</section>
  </>:<section className="adv-section adv-final"><h2>Ready to be seen?</h2><p>Log in or create a free account, apply in minutes, and your ad can be on TV today.</p><div className="adv-cta-row">{cta}</div></section>}
 
  <section className="adv-section adv-faq"><h2>Questions</h2>
@@ -147,10 +149,20 @@ export function CricketAdmin(){const[f,setF]=useState({teamA:'India',teamB:'Engl
  <button onClick={()=>upd(m,{scoreA:document.getElementById(`sa-${m.id}`).value,scoreB:document.getElementById(`sb-${m.id}`).value,overs:document.getElementById(`ov-${m.id}`).value,status:'live',ball:{over:document.getElementById(`ov-${m.id}`).value,text:document.getElementById(`ball-${m.id}`).value}})}>Update score</button></div>)}
  <small>Manual update always free. Optional CRICKET_API_URL/KEY for a licensed score API. No pirated streams.</small></section>;}
 
+export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{api('/api/admin/stripe-status').then(d=>setS(d.stripe)).catch(()=>{})},[]);
+ if(!s)return null;const row=(name,e)=><li key={name}><span>{e.set?'✅':'❌'} <code>{name}</code> — {e.neededFor}<br/><small>{e.hint}</small></span></li>;
+ return <section className="panel v109-panel"><h3>💳 Stripe payment setup {s.configured?`— ${s.mode} mode`:'— not set up yet'}</h3>
+ <p>{s.adsConfigured?'✅ Ads checkout ready.':'❌ Ads checkout off — set STRIPE_SECRET_KEY; ads stay pending payment (admin can bypass below).'} {s.premiumConfigured?'✅ Premium checkout ready.':'❌ Premium checkout needs STRIPE_PRICE_ID too.'}</p>
+ <ul>{Object.entries(s.env).map(([n,e])=>row(n,e))}</ul>
+ <p>Webhook URLs (Stripe Dashboard → Developers → Webhooks):<br/><code>{s.webhookUrls.ads}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.ads)}>Copy ads webhook</button><br/><code>{s.webhookUrls.premium}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.premium)}>Copy premium webhook</button></p>
+ <small>{s.note} After adding env on Lightsail, create a new deployment. Test with sk_test_ key first.</small></section>;}
+
 export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(load,[]);
  const act=(ad,status)=>api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(load).catch(e=>setMsg(e.message));
- return <section className="panel v109-panel"><h3>📣 Ad campaigns</h3>{msg&&<p>{msg}</p>}{ads.map(ad=><div key={ad.id}><b>{ad.title}</b> {ad.business} · {ad.status}/{ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)} · 👁{ad.impressionsServed||0} 🖱{ad.clicks||0}
- {['active','paused','rejected','refund_flagged'].map(s=><button key={s} onClick={()=>act(ad,s)}>{s}</button>)}</div>)}{!ads.length&&<p>No ad applications yet.</p>}</section>;}
+ const bypass=ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
+ return <><StripeStatusCard/><section className="panel v109-panel"><h3>📣 Ad campaigns</h3>{msg&&<p>{msg}</p>}{ads.map(ad=><div key={ad.id}><b>{ad.title}</b> {ad.business} · {ad.status}/{ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' (bypassed £0)':''} · 👁{ad.impressionsServed||0} 🖱{ad.clicks||0}
+ {!['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>bypass(ad)}>👑 Bypass payment & activate</button>}
+ {['active','paused','rejected','refund_flagged'].map(s=><button key={s} onClick={()=>act(ad,s)}>{s}</button>)}</div>)}{!ads.length&&<p>No ad applications yet.</p>}</section></>;}
 
 export function previewThumb(show,sec){if(show?.youtubeVideoId){const n=Math.floor((sec||0)/30)%4;return `https://i.ytimg.com/vi/${show.youtubeVideoId}/${n===0?'hqdefault':n}.jpg`}return show?.posterUrl||show?.poster_url||show?.thumbnail||''}
 export const fmtSec=s=>{s=Math.max(0,Math.floor(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};

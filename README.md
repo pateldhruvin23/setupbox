@@ -28,6 +28,25 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.9.2 — Admin ad-payment bypass + Stripe setup helper
+
+Includes all of v10.9.1 — push this one instead. No manual SQL. SW cache
+`telnexa-shell-v16`.
+
+- **Admin bypass:** Admin → Ad campaigns → **Bypass payment & activate**
+  on a pending-payment ad (super admin / `ads.manage` only; non-admin
+  gets 403). Marks `paid_bypass`, £0 paid with the bypassed amount
+  recorded, audit-logged, advertiser notified (push + in-app). Admins
+  also see the same button on their own ads in My ads.
+- **Stripe setup helper:** Admin → Ad campaigns shows a Stripe card and
+  System health shows a Stripe row: configured or not, test/live mode
+  (from key prefix, key never shown), exact env names —
+  `STRIPE_SECRET_KEY` (ads + premium), `STRIPE_PRICE_ID` (premium),
+  `STRIPE_WEBHOOK_SECRET` (optional) — plus copyable webhook URLs
+  (`/api/ads/webhook`, `/api/premium/webhook`). Add env on Lightsail,
+  then create a new deployment. Premium grant/revoke already existed
+  (Admin → Premium & billing).
+
 ## v10.9.1 — Advertise landing page
 
 Includes all of v10.9.0 — push this one instead. No manual SQL, no new
