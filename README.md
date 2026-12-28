@@ -28,10 +28,10 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
-## v10.11.0 — AI Employees (Admin → AI TEAM)
+## v10.11.1 — AI Employees (Admin → AI TEAM)
 
 Includes all of v10.10.0 — push this one instead. No manual SQL, no new
-required env vars. SW cache `telnexa-shell-v18`. After pushing, create a
+required env vars. SW cache `telnexa-shell-v19`. After pushing, create a
 **new Lightsail deployment** (Lightsail does not auto-pull `:latest`);
 the Vercel frontend updates first, so do the backend deployment straight
 after or the AI TEAM panel will 404 against the old backend.

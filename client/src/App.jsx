@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
@@ -16,7 +16,8 @@ import SharePage from './SharePage.jsx';
 import LogoOverlay from './LogoOverlay.jsx';
 import StudioLogoOverlay from './StudioLogoOverlay.jsx';
 import { useGlobalConfig, useGlobalSettings } from './globalConfig.js';
-import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
+const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
+const ChannelStats = lazy(() => import('./AdminPanel.jsx').then((m) => ({ default: m.ChannelStats })));
 import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
 import { HomeOffers, PremiumPanel } from './Premium.jsx';
 import {
@@ -79,7 +80,6 @@ const I = {
   sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z|M12 2v2|M12 20v2|M4.9 4.9l1.4 1.4|M17.7 17.7l1.4 1.4|M2 12h2|M20 12h2|M4.9 19.1l1.4-1.4|M17.7 6.3l1.4-1.4',
   moon: 'M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z',
   heart: 'M12 20s-7-4.3-9.3-8.6C1 8 3 4.5 6.6 4.5c2 0 3.4 1.1 4.4 2.6l1 1.5 1-1.5c1-1.5 2.4-2.6 4.4-2.6C21 4.5 23 8 21.3 11.4 19 15.7 12 20 12 20z',
-  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6',
   qr: 'M4 4h6v6H4z|M14 4h6v6h-6z|M4 14h6v6H4z|M14 14h3v3h-3z|M20 14h.01|M14 20h.01|M20 20h.01',
   download: 'M12 3v12|M7 10l5 5 5-5|M4 21h16',
   calendar: 'M4 6h16v14H4z|M4 10h16|M8 3v4|M16 3v4',
@@ -4386,7 +4386,7 @@ function Studio({ user, setUser }) {
             </div>
 
             )}
-            {myRole === 'owner' && <ChannelStats channelId={selected.channel.id} />}
+            {myRole === 'owner' && <Suspense fallback={null}><ChannelStats channelId={selected.channel.id} /></Suspense>}
             {canEdit && studioTab === 'settings' && (
               <form className="form inset" onSubmit={act(async () => {
                 const d = await api(`/api/channels/${selected.channel.id}`,
@@ -5329,7 +5329,7 @@ export default function App() {
         <Route path="/store" element={<Store user={user} />} />
         <Route path="/advertise" element={<AdvertisePage user={user} />} />
         <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
-        <Route path="/admin" element={<AdminPanel user={user} />} />
+        <Route path="/admin" element={<Suspense fallback={<PageSkeleton variant="admin" label="Loading admin" />}><AdminPanel user={user} /></Suspense>} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Routes>)}

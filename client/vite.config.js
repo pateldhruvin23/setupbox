@@ -5,6 +5,20 @@ import react from '@vitejs/plugin-react';
 // so phones/TVs on your Wi-Fi only need this one address in dev.
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('qrcode')) return 'vendor-qr';
+            if (id.includes('hls.js')) return undefined; // keep lazy hls chunk separate
+            return 'vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

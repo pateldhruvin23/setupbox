@@ -222,7 +222,7 @@ test('integration: v10.1 AI features end to end', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.11.0');
+  assert.equal(health.version, '10.11.1');
   for (const flag of ['aiWhatToWatch', 'aiSubtitles', 'aiChannelHealth', 'aiBestTime',
     'aiTitleFixer', 'aiLinkChecker', 'aiPlaylistChannels', 'aiStaffScheduler']) {
     assert.equal(health.features[flag], true, flag);

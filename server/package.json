@@ -20,7 +20,7 @@
     "vapid": "node scripts/generate-vapid.js"
   },
   "type": "commonjs",
-  "version": "10.11.0",
+  "version": "10.11.1",
   "engines": {
     "node": ">=20"
   },
