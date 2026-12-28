@@ -206,6 +206,14 @@ const defaultGlobalSettings = () => ({
   uploader: {
     approvalRequired: false, // false = instant self-serve opt-in
   },
+  // v10.9 cricket/takeover/trailer/ads/background/info.
+  v109: {
+    cricket: true, takeover: true, trailerMaker: true, ads: true,
+    catchupPreviews: true, backgroundPlay: true, liveInfoBox: true,
+    premiumAdFree: true, adApprovalRequired: false,
+    adPer1000Gbp: 5, adPerDayGbp: 10, adFrequencyCapPerHour: 3,
+    adSkipAfterSec: 5,
+  },
 });
 
 const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
@@ -228,6 +236,7 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const premium = { ...b.premium, ...(src.premium || {}) };
   const ai = { ...b.ai, ...(src.ai || {}) };
   const uploader = { ...b.uploader, ...(src.uploader || {}) };
+  const v109 = { ...b.v109, ...(src.v109 || {}) };
   return {
     site: {
       // v10.8 rebrand: stored exact old default migrates; admin-customised names respected.
@@ -310,6 +319,19 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
     },
     uploader: {
       approvalRequired: boolOr(uploader.approvalRequired, false),
+    },
+    v109: {
+      cricket: boolOr(v109.cricket, true), takeover: boolOr(v109.takeover, true),
+      trailerMaker: boolOr(v109.trailerMaker, true), ads: boolOr(v109.ads, true),
+      catchupPreviews: boolOr(v109.catchupPreviews, true),
+      backgroundPlay: boolOr(v109.backgroundPlay, true),
+      liveInfoBox: boolOr(v109.liveInfoBox, true),
+      premiumAdFree: boolOr(v109.premiumAdFree, true),
+      adApprovalRequired: boolOr(v109.adApprovalRequired, false),
+      adPer1000Gbp: clampNum(v109.adPer1000Gbp, 0, 1000, 5),
+      adPerDayGbp: clampNum(v109.adPerDayGbp, 0, 1000, 10),
+      adFrequencyCapPerHour: Math.round(clampNum(v109.adFrequencyCapPerHour, 0, 60, 3)),
+      adSkipAfterSec: Math.round(clampNum(v109.adSkipAfterSec, 0, 30, 5)),
     },
     maintenanceMessage: (() => { const m = cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,

@@ -44,6 +44,7 @@ export const DEFAULT_SETTINGS = {
     playlistChannels: true, staffScheduler: true,
   },
   uploader: { approvalRequired: false },
+  v109: { cricket:true,takeover:true,trailerMaker:true,ads:true,catchupPreviews:true,backgroundPlay:true,liveInfoBox:true,premiumAdFree:true,adApprovalRequired:false,adPer1000Gbp:5,adPerDayGbp:10,adFrequencyCapPerHour:3,adSkipAfterSec:5 },
 };
 
 let cache = null;
@@ -67,6 +68,7 @@ function publish(config) {
       premium: { ...DEFAULT_SETTINGS.premium, ...(config.settings?.premium || {}) },
       ai: { ...DEFAULT_SETTINGS.ai, ...(config.settings?.ai || {}) },
       uploader: { ...DEFAULT_SETTINGS.uploader, ...(config.settings?.uploader || {}) },
+      v109: { ...DEFAULT_SETTINGS.v109, ...(config.settings?.v109 || {}) },
     },
   };
   for (const fn of listeners) fn(cache);

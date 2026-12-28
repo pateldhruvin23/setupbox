@@ -101,6 +101,7 @@ function memoryStore() {
     'ai_autofill_rules','ai_batches','uploader_requests',
     // v10.1: link-check reports + title-fix undo batches.
     'ai_link_checks','ai_title_batches','ai_refresh_history',
+    'cricket_matches','cricket_follows','takeovers','channel_trailers','ad_campaigns','ad_events',
     ];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
@@ -808,7 +809,13 @@ ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_lang TEXT NOT NULL DEFAULT '
 ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS event_count INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS ai_link_checks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_title_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS ai_refresh_history (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS ai_refresh_history (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS cricket_matches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS cricket_follows (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS takeovers (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS channel_trailers (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ad_campaigns (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -991,6 +998,7 @@ function pgStore(connectionString) {
     ai_autofill_rules: 'ai_autofill_rules', ai_batches: 'ai_batches',
     uploader_requests: 'uploader_requests',
     ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches', ai_refresh_history: 'ai_refresh_history',
+    cricket_matches:'cricket_matches',cricket_follows:'cricket_follows',takeovers:'takeovers',channel_trailers:'channel_trailers',ad_campaigns:'ad_campaigns',ad_events:'ad_events',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,

@@ -38,6 +38,7 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
+import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin } from './V109.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 
 /* ------------------------------------------------------------------ */
@@ -395,6 +396,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
     ['/search', 'Search', I.search],
     ...(settings.features.store ? [['/store', 'Store', I.store]] : []),
     ...(user?.isUploader ? [['/studio', 'Studio', I.sliders]] : []),
+    ['/advertise', 'Advertise', I.spark],
     ...(['super_admin','admin','employee'].includes(user?.role) ? [['/admin', 'Admin', I.shield]] : []),
   ];
   const logout = () => { setToken(''); setUser(null); resetSocket(); setMenuOpen(false); navigate('/'); };
@@ -708,7 +710,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
         </div>
       </section>
 
-      <HomeRows user={user} />
+      <CricketCard /><HomeRows user={user} />
       <HomeLiveRows user={user} />
       <WhatToWatchChat user={user} />
       <AiHome user={user} />
@@ -1751,7 +1753,7 @@ function TvScreen({ user }) {
           A tap only unlocks sound and wakes our controls/screensaver. */}
       <button
         className="tv-shield" aria-label="Wake TV controls"
-        onClick={() => { setSoundOn(true); wake(); }}
+        onClick={() => { setSoundOn(true); wake(); setOsdOn(v=>!v); clearTimeout(osdTimer.current); osdTimer.current=setTimeout(()=>setOsdOn(false),5000); }}
       />
       {show && <LogoOverlay channel={state?.channel} />}
 
@@ -1908,6 +1910,7 @@ function TvScreen({ user }) {
         <span className="tv-controls-vol">{volumeLabel(playback)}</span>
         <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.vol} size={18} />+</button>
         <i className="tv-controls-sep" />
+        <button onClick={() => { setOsdOn(v=>!v); clearTimeout(osdTimer.current); osdTimer.current=setTimeout(()=>setOsdOn(false),5000); }} aria-label="Channel info">ⓘ Info</button>
         <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">CH−</button>
         <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">CH+</button>
         <i className="tv-controls-sep" />
@@ -2358,6 +2361,7 @@ function Remote({ user, theme, onTheme }) {
           <div className="remote-row">
             <button className="rbtn" onClick={toggleGuide} aria-expanded={guideOn}><Icon d={I.guide} size={19} /><small>GUIDE</small></button>
             <button className="rbtn" onClick={() => command({ type: 'previousChannel' })}><Icon d={I.back} size={19} /><small>BACK</small></button>
+            <button className="rbtn" onClick={() => setNotice(now?.channel?`ⓘ ${chanLabel(now.channel)} — Now: ${nowShow?.title||'—'} · Next: ${entryShow(now?.schedule?.next)?.title||'—'}`:'No channel selected')}><Icon d={I.guide} size={19} /><small>INFO</small></button>
             <button className="rbtn" onClick={() => navigate('/')}><Icon d={I.home} size={19} /><small>HOME</small></button>
             <button className="rbtn" onClick={() => navigate(user?.isUploader ? '/studio' : '/store')} aria-label={user?.isUploader ? 'Channel studio' : 'Channel store'}>
               <Icon d={user?.isUploader ? I.sliders : I.store} size={19} /><small>{user?.isUploader ? 'STUDIO' : 'STORE'}</small>
@@ -4355,8 +4359,8 @@ function Studio({ user, setUser }) {
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
             {canEdit && studioTab === 'settings' && (
-              <ChannelAutoSync channel={selected.channel}
-                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+              <><TrailerMaker channel={selected.channel} shows={selected.shows} /><TakeoverStudio /><ChannelAutoSync channel={selected.channel}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} /></>
             )}
             {canEdit && studioTab === 'ai' && (
               <AiAutoFillPanel channel={selected.channel}
@@ -4667,6 +4671,7 @@ function Profile({ user, setUser, theme, onTheme }) {
       </section>
 
       <PremiumPanel user={user} setUser={setUser} />
+      <section className="panel"><h3>▶️ Background play</h3><p>Premium: keep playing with screen off / app backgrounded (browser/PWA limits apply, iOS may stop YouTube). Free: pauses with Premium upsell. PiP is Premium.</p><label><input type="checkbox" defaultChecked={localStorage.getItem('stb_background_play')!=='off'} onChange={e=>localStorage.setItem('stb_background_play',e.target.checked?'on':'off')} /> Background play (Premium)</label></section>
 
       <section className="panel" aria-label="Playback">
         <h2>Playback</h2>
@@ -5232,7 +5237,7 @@ export default function App() {
   return (
     <>
       <ScrollToTop />
-      <Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
+      <TakeoverOverlay /><Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
       <DbDegradedScreen />
       <AdminBanners user={user} />
@@ -5253,6 +5258,7 @@ export default function App() {
         <Route path="/guide" element={<GuidePage user={user} />} />
         <Route path="/search" element={<SearchPage user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
+        <Route path="/advertise" element={<AdvertisePage user={user} />} />
         <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
         <Route path="/admin" element={<AdminPanel user={user} />} />
         <Route path="/c/:code" element={<SharePage user={user} />} />

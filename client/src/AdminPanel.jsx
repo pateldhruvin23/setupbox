@@ -13,6 +13,7 @@ import {
   PayrollTab, OnboardingTab, KbTab, MeetingsTab, FilesTab,
   AttendanceControlTab, OffersTab, ClockGate, FaceClockButton,
 } from './AdminV9.jsx';
+import { AdsAdmin, CricketAdmin } from './V109.jsx';
 import { AdminChannelHealth, AiSchedulerAdmin, AvailabilityEditor } from './AiV101.jsx';
 import './admin.css';
 
@@ -1043,6 +1044,8 @@ const SECTIONS = [
   ['banners', 'Banners & notices', I.mega, 'banners.manage', 'Communication'],
   ['chat', 'Internal chat', I.mail, 'chat.use', 'Communication'],
   ['offers', 'Homepage offers', I.mega, 'offers.manage', 'Communication'],
+  ['ads', 'Ad campaigns', I.mega, 'ads.manage', 'Money'],
+  ['cricket', 'Cricket live', I.tv, 'cricket.manage', 'Content'],
   ['kb', 'Knowledge base', I.list, 'kb.view', 'Communication'],
   ['meetings', 'Meetings', I.clock, 'meetings.view', 'Communication'],
   ['files', 'Staff files', I.list, 'files.view', 'Communication'],
@@ -1087,6 +1090,8 @@ const TITLES = {
   billing: ['Premium & billing', 'Premium users, Stripe checkout and invoices.'],
   promo: ['Promo codes', 'Free premium days and % off codes with campaign usage.'],
   payroll: ['Payroll', 'Monthly payslips from attendance, overtime and rates.'],
+  ads: ['Ad campaigns','Advertiser applications, payment status, pause/reject.'],
+  cricket: ['Cricket live','Matches and live score updates.'],
   offers: ['Homepage offers', 'Ads, offers and announcements on the user homepage.'],
   kb: ['Knowledge base', 'Staff SOPs and guides.'],
   meetings: ['Meetings', 'Book meetings, minutes and action items that become tasks.'],
@@ -1367,6 +1372,8 @@ export default function AdminPanel({ user }) {
             {tab === 'promo' && can('promo.manage') && <PromoTab setError={setError} setNotice={setNotice} />}
             {tab === 'payroll' && <PayrollTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'offers' && can('offers.manage') && <OffersTab setError={setError} setNotice={setNotice} />}
+            {tab === 'ads' && can('ads.manage') && <AdsAdmin />}
+            {tab === 'cricket' && can('cricket.manage') && <CricketAdmin />}
             {tab === 'kb' && (can('kb.view') || can('kb.edit')) && <KbTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'meetings' && <MeetingsTab setError={setError} setNotice={setNotice} />}
             {tab === 'files' && (can('files.view') || can('files.manage')) && <FilesTab setError={setError} setNotice={setNotice} me={me} />}

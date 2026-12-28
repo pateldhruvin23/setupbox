@@ -19,6 +19,6 @@
     "preview": "vite preview"
   },
   "type": "module",
-  "version": "10.8.0",
+  "version": "10.9.0",
   "description": "Telnexa web client"
 }

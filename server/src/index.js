@@ -34,13 +34,14 @@ const v10 = require('./v10');
 const { createAiV10 } = require('./aiV10');
 const v105 = require('./v105');
 const { createAiV101 } = require('./aiV101');
+const { createV109 } = require('./v109routes');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
 const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '10.8.0';
+const VERSION = '10.9.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -1205,7 +1206,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -3625,6 +3626,7 @@ const aiV101 = createAiV101({
   resolveYoutubeChannel, sendPushToUsers,
 });
 
+const v109routes = createV109({ app, store, io, auth, optionalAuth, wrap, fail, adminV8, requirePermission, logAdmin, sendPushToUsers, appUrl, requireChannelRole });
 /* ---------- demo seed (in-memory mode only) ---------- */
 const hhmm = (offsetMinutes) => {
   // Broadcast-timezone wall time, matching how scheduleTime is read.

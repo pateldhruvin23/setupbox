@@ -7,6 +7,7 @@ import {
   useSubtitleLang, SubtitleOverlay, applyYouTubeSubtitleLang, SUBTITLE_LANGS,
 } from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
+import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, previewThumb, fmtSec, isPremiumUser } from './V109.jsx';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
@@ -198,6 +199,7 @@ export default function MobileTv({ user }) {
   const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
   const [lastChannelId, setLastChannelId] = useState('');
   const [gestureHint, setGestureHint] = useState('');
+  const [adDone,setAdDone]=useState(false); const [infoOn,setInfoOn]=useState(false); const [preview,setPreview]=useState(null); const midAdRef=useRef(false); const [midAd,setMidAd]=useState(false);
   const [mode, setMode] = useState(MODE_LIVE); // 'live' (like TV) | 'catchup' (seekable)
   const [pausedLive, setPausedLive] = useState(false);
   const [captionsOn, setCaptionsOn] = useCaptions(user); // OFF by default
@@ -393,6 +395,8 @@ export default function MobileTv({ user }) {
     }
     pokeControls();
   }, [pause, play, pokeControls, liveEdgeSec, seekTo, showToast]);
+  const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show)});
+  useEffect(()=>{if(!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
   const userSeek = useCallback((seconds) => {
     if (!canSeek(modeRef.current)) {
       showToast('LIVE — you can\'t seek on a live channel');
@@ -753,6 +757,7 @@ export default function MobileTv({ user }) {
     if (videoRef.current) videoRef.current.playbackRate = rate;
   };
   const togglePip = async () => {
+    if(!isPremiumUser(user)){showToast('Picture-in-picture is Premium — upgrade in Profile');return}
     const video = videoRef.current;
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
@@ -934,7 +939,7 @@ export default function MobileTv({ user }) {
       {/* Click shield: our UI only, never the native/YouTube controls. */}
       <button type="button" className="mtv-shield" aria-label={controlsOn ? 'Hide controls' : 'Show controls'}
         onPointerDown={onShieldPointerDown} onPointerMove={onShieldPointerMove}
-        onPointerUp={onShieldPointerUp} onPointerCancel={onShieldPointerUp} />
+        onPointerUp={onShieldPointerUp} onPointerCancel={onShieldPointerUp} onClick={()=>{if(live){setInfoOn(v=>!v);setTimeout(()=>setInfoOn(false),5000)}}} />
       {show && channel && <LogoOverlay channel={channel} />}
       {show && <SubtitleOverlay show={show} posSec={pos} lang={subtitleLang} />}
       {ripple && (
@@ -949,6 +954,10 @@ export default function MobileTv({ user }) {
         </div>
       )}
 
+      {!adDone && show && <AdPlayer placement="preroll" channelId={channel?.id} category={channel?.category} onDone={()=>setAdDone(true)} />}
+      {midAd && <AdPlayer placement="midroll" channelId={channel?.id} category={channel?.category} onDone={()=>setMidAd(false)} />}
+      {bg.notice}<TakeoverOverlay channelId={channel?.id} />
+      {infoOn && live && channel && <div className="tv-info-banner" role="status">{channel.logoUrl&&<img src={channel.logoUrl} alt="" width="54" height="54"/>}<div><strong>{channel.channelNumber} · {channel.name} <span className="mtv-live-badge"><i/>LIVE</span></strong><div>Now: {show?.title} {liveProgramme?`${fmtClock(liveProgramme.startsAt)}–${fmtClock(liveProgramme.endsAt)}`:''}</div><div>Next: {entryShow(channel.schedule?.next)?.title||'—'}</div><div className="mtv-live-progress"><i style={{width:`${progress}%`}}/></div></div></div>}
       {toast && <div className="mtv-toast" role="status">{toast}</div>}
       {!playing && show && !showRotate && (
         <>
@@ -1103,7 +1112,7 @@ export default function MobileTv({ user }) {
                 {live
                   ? 'LIVE, just like TV — seeking is off. Use Catch up in the guide to watch from the start. '
                   : 'Catch-up viewing — seek and speed are on. '}
-                Personal viewing on this phone — your television is not affected.
+                Premium: background/screen-off play + PiP. Free: pauses when screen off. Personal viewing on this phone — your television is not affected.
                 Brightness here is in-app only.
                 {type === 'embed' ? ' This embed source may limit seek/volume control.' : ''}
               </p>
@@ -1159,8 +1168,11 @@ export default function MobileTv({ user }) {
                 value={Math.min(Math.floor(pos), Math.max(1, Math.floor(dur)))}
                 aria-label="Seek"
                 style={{ '--fill': `${progress}%` }}
-                onChange={(e) => userSeek(Number(e.target.value))} />
+                onChange={(e) => userSeek(Number(e.target.value))}
+                onPointerMove={(e)=>{const r=e.currentTarget.getBoundingClientRect();const sec=Math.max(0,Math.min(dur,(e.clientX-r.left)/r.width*dur));setPreview({sec,x:e.clientX-r.left})}}
+                onPointerLeave={()=>setPreview(null)} onPointerUp={()=>setPreview(null)} />
             )}
+            {preview&&!live&&<span className="mtv-preview-bubble" style={{left:preview.x+90}}>{previewThumb(show,preview.sec)&&<img src={previewThumb(show,preview.sec)} alt=""/>}{fmtSec(preview.sec)}</span>}
             <span className="mtv-time">
               {live
                 ? (barDur ? `-${fmtTime(Math.max(0, barDur - barPos))}` : '--:--')

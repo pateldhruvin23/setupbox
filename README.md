@@ -28,6 +28,50 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.9.0 — Cricket, takeover, trailer, ads, background play
+
+Includes all of v10.8.0 — push this one instead. **No manual SQL**
+(new tables auto-migrate), **no new required env vars**. SW cache
+`telnexa-shell-v14`. Optional: existing `STRIPE_SECRET_KEY` for ad
+payments (dynamic amount, no price id needed for ads), optional
+licensed `CRICKET_API_URL` + `CRICKET_API_KEY` (manual score update
+always free; no pirated streams/scraping).
+
+- **Cricket Live Companion:** Admin → Cricket live (permission
+  `cricket.manage`) add match + quick score/ball update; score card
+  home/guide, fan reactions realtime, follow = lock-screen media
+  controls score (Media Session) + big-moment notifications. True
+  iOS Live Activities need a native app.
+- **Birthday/Festival Takeover:** Studio schedule themed fullscreen
+  animated greeting (confetti CSS), photo/message/window, preview by
+  scheduling, dismiss/snooze; all-users needs `takeover.manage`.
+- **Channel Trailer:** Studio settings one-tap 15s animated preview,
+  WebM download where MediaRecorder supported, WhatsApp share.
+- **Catch-up timeline previews:** hover/drag seek bar thumbnail +
+  time bubble (YouTube thumbnail variants / poster fallback). Live
+  stays locked, no seek.
+- **Ad system:** `/advertise` apply (business/contact/media upload
+  or link/CTA/targeting/dates/impressions-days, price from Global
+  Settings rates), Stripe Checkout dynamic amount, webhook/confirm
+  re-verifies payment; verified pay auto-activates (or approval if
+  admin toggle on), unpaid never plays/fake-paid. Pre-roll + mid-roll
+  (catch-up halfway; live channel start via mobile player), frequency
+  cap, impression/click/skip tracking, advertiser dashboard, Admin
+  → Ad campaigns (`ads.manage`) pause/reject/refund-flag, house ads
+  from homepage offers fallback. **Skip Ad after 5s** like YouTube,
+  6s non-skippable bumper option, premium ad-free default, mute/CTA/
+  why-this-ad/progress.
+- **Background play Premium only:** Media Session metadata/controls;
+  premium keeps playing screen-off/backgrounded as far as browser/PWA
+  allows (HTML5 best, YouTube iframe best-effort, iOS may stop);
+  free pauses with Premium upsell; PiP premium; Profile toggle.
+- **Live TV info box:** click/tap TV or mobile live screen (or Info
+  button / remote INFO) shows channel logo/number/name/now-next/
+  times/progress/LIVE for 5s, click again hides; never unlocks
+  pause/seek/YouTube controls.
+- Global Settings v10.9 toggles + ad rates/cap/skip seconds;
+  per-employee permissions ads/cricket/takeover.
+
 ## v10.8.0 — Telnexa rebrand
 
 Includes all of v10.7.0 — push this one instead.

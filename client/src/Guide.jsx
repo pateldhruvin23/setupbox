@@ -6,6 +6,7 @@ import { trackEvent } from './v6.js';
 import { useGlobalSettings } from './globalConfig.js';
 import { ChannelBell } from './AiV10.jsx';
 import { EmptyState, PageSkeleton } from './UiV106.jsx';
+import { CricketCard } from './V109.jsx';
 
 /**
  * v7 advanced guide — organised for desktop/TV and mobile:
@@ -196,7 +197,7 @@ export default function GuidePage({ user }) {
 
   if (!user) {
     return (
-      <main className="page narrow center page-in">
+      <main className="page narrow center page-in"><CricketCard compact />
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
           <h1>TV guide</h1>

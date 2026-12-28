@@ -71,6 +71,9 @@ const PERMISSION_DEFS = [
   { key: 'files.manage', group: 'Communication', label: 'Manage staff files', hint: 'Folders and folder permissions' },
   { key: 'offers.manage', group: 'Communication', label: 'Homepage offers & ads', hint: 'Ads / offers / announcements on the user homepage' },
   { key: 'face.manage', group: 'System', label: 'Face clock admin', hint: 'Reset employee face, grant one-time clock bypass' },
+  { key: 'ads.manage', group: 'Money', label: 'Ad campaigns', hint: 'Approve, pause, reject advertiser campaigns and see stats' },
+  { key: 'cricket.manage', group: 'Content', label: 'Cricket live', hint: 'Create matches and update live scores' },
+  { key: 'takeover.manage', group: 'Content', label: 'Birthday / festival takeover', hint: 'Schedule celebration takeovers' },
   { key: 'rota.ai', group: 'People', label: 'AI staff scheduler', hint: 'Generate weekly rota with AI (publish approval-gated)' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);

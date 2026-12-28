@@ -1310,7 +1310,18 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
         </p>
       </section>
 
-      <section className="adm-card">
+      <section className="adm-card"><h3>v10.9 Cricket / Takeover / Ads / Background</h3>
+{toggle('Cricket Live Companion','Score card, reactions, follow','v109','cricket')}
+{toggle('Birthday / festival takeover','Fullscreen celebrations','v109','takeover')}
+{toggle('Channel trailer maker','Studio 15s trailer','v109','trailerMaker')}
+{toggle('Ad system','Advertiser apply/pay/rotation','v109','ads')}
+{toggle('Catch-up timeline previews','Hover/drag thumbnails','v109','catchupPreviews')}
+{toggle('Premium background play','Screen-off play for premium','v109','backgroundPlay')}
+{toggle('Live TV info box on click','Tap screen shows channel info','v109','liveInfoBox')}
+{toggle('Premium ad-free','Premium users see no ads','v109','premiumAdFree')}
+{toggle('Ad approval required after payment','Off = auto-live after verified payment','v109','adApprovalRequired')}
+<div className="adm-form-grid">{field('Ad £ per 1000 impressions','v109','adPer1000Gbp',{type:'number'})}{field('Ad £ per day','v109','adPerDayGbp',{type:'number'})}{field('Ad frequency cap / hour','v109','adFrequencyCapPerHour',{type:'number'})}{field('Skip ad after seconds','v109','adSkipAfterSec',{type:'number'})}</div></section>
+<section className="adm-card">
         <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">
           AI works with no AI key (built-in smart engine). Optional GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY
