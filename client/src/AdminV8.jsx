@@ -1059,12 +1059,13 @@ export function FlagsTab({ setError, setNotice, can }) {
 export function HealthTab({ setError }) {
   const { data, reload } = useLoad('/api/admin/health', setError);
   const [saver, setSaver] = useState(null);
+  const [wa, setWa] = useState(null); // v10.4 WhatsApp OTP status + masked audit
   const [cleanupMsg, setCleanupMsg] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const loadSaver = useCallback(() => {
     api('/api/admin/db-saver').then(setSaver).catch(() => {});
   }, []);
-  useEffect(() => { loadSaver(); }, [loadSaver]);
+  useEffect(() => { loadSaver(); api('/api/admin/whatsapp-otp').then(setWa).catch(() => {}); }, [loadSaver]);
   useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t); }, [reload]);
   const runCleanup = async () => {
     if (!window.confirm('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
@@ -1099,6 +1100,9 @@ export function HealthTab({ setError }) {
           {row('Push notifications', data.push.configured ? 'VAPID keys configured' : 'Not configured — add VAPID keys on Render', data.push.configured)}
           {row('Keep-alive ping', data.keepAlive.lastPingAt ? `Last ping ${fmtDT(data.keepAlive.lastPingAt)}` : data.keepAlive.note, !!data.keepAlive.lastPingAt)}
           {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
+          {wa && row('WhatsApp OTP', wa.status.configured
+            ? `Provider: ${wa.status.provider}${wa.status.demo ? ' (demo — codes shown in UI, no real send)' : ''} · Global Settings ${wa.status.globalEnabled ? 'ON' : 'OFF'}`
+            : 'Not configured — set WA_OTP_GATEWAY_URL + WA_OTP_API_KEY (OpenWA-OTP) or Meta WhatsApp env on the server', wa.status.configured && wa.status.globalEnabled)}
         </ul>
       </section>
       <section className="adm-card"><h3>Database tables</h3>
@@ -1141,6 +1145,16 @@ export function HealthTab({ setError }) {
           <ul className="adm-mini">{(saver.guidance || []).map((g) => (
             <li key={g}><span className="grow">{g}</span></li>
           ))}</ul>
+        </section>
+      )}
+      {wa && (
+        <section className="adm-card"><h3>WhatsApp OTP sends (masked)</h3>
+          {wa.audit.length === 0 ? <p className="adm-muted">No OTP sends yet.</p> : (
+            <ul className="adm-mini">{wa.audit.slice(0, 30).map((r) => (
+              <li key={r.id}><span className="grow">{r.phoneMasked}<small>{r.purpose} · {r.provider} · {fmtDT(r.at)}</small></span>
+                <strong>{r.result}</strong></li>
+            ))}</ul>
+          )}
         </section>
       )}
       <section className="adm-card"><h3>Recent server errors</h3>

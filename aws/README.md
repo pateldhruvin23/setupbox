@@ -275,3 +275,56 @@ Vercel's `VITE_API_URL` at the Render backend (or Amplify's at Render),
 set Render `CLIENT_ORIGIN` to the frontend URL, redeploy both, and
 delete the AWS container service/Amplify app so billing stops. The
 database and media bucket are external either way, so no data moves.
+
+
+## v10.4 WhatsApp OTP — deploy the OpenWA-OTP gateway separately
+
+SetupBox does **not** embed Baileys/WhatsApp session code. It is a
+client of a separately deployed
+[OpenWA-OTP](https://github.com/UmangSattawan/OpenWA-OTP) gateway,
+which needs a persistent WhatsApp session (`auth_info/` + `data/`)
+and a **secondary number** (Baileys = unofficial WhatsApp Web
+protocol; ban risk — never use your main/personal number).
+
+Recommended shape — **second Lightsail container service** (separate
+from `setupbox-server`, so a gateway restart/ban never takes SetupBox
+down, and each scales/deploys independently):
+
+1. Lightsail → Containers → Create container service → London
+   (eu-west-2) → **Micro ×1** → name e.g. `setupbox-wa-otp`.
+   Cost: another ~**$10/month** (covered by the $100 free credits
+   while they last; ~$20/month total for both services after).
+   Running the gateway inside the existing SetupBox container is
+   **not** supported: one image/one process, no persistent volume for
+   the WhatsApp session, and a session loss would need re-pairing.
+   A cheaper home/small-VPS host for the gateway also works — it only
+   needs HTTPS reachability from the SetupBox backend.
+2. Deploy the OpenWA-OTP image/code there (Node 20+, `pnpm install`,
+   `pnpm build && pnpm start`, port 3000). Set a strong
+   `ADMIN_PASSWORD` in its env. ⚠️ Lightsail Containers storage is
+   ephemeral — if the service is redeployed/replaced, `auth_info/`
+   is lost and you must re-pair the number (8-digit pairing in its
+   dashboard). Keep its dashboard private/strong-password; it can
+   send WhatsApp messages as your secondary number.
+3. Open the gateway dashboard → **Auth**: link the secondary number
+   with 8-digit pairing. → **Apps**: create app slug `setupbox`.
+   Copy its endpoint (`https://<gateway-domain>/api/v1/apps/setupbox`)
+   and API key (`wa_live_...`, shown once — keep it secret, never
+   screenshot/paste it in chat or frontend code).
+4. SetupBox backend: Lightsail → `setupbox-server` → Deployments →
+   create new deployment from current → add env vars
+   `WA_OTP_GATEWAY_URL=https://<gateway-domain>/api/v1/apps/setupbox`
+   and `WA_OTP_API_KEY=wa_live_...` (keep all existing env vars) →
+   Save and deploy. Env changes need a new deployment to take effect.
+5. Verify: `GET /api/health` on the backend shows
+   `whatsappOtp: {provider:"gateway", configured:true, enabled:true}`
+   and version `10.4.0`. Then on the site: Login → WhatsApp OTP tab →
+   your number → code arrives on WhatsApp → login. Admin → System
+   health shows masked OTP sends. Global Settings → WhatsApp OTP
+   login toggle can disable it live.
+6. Production alternative: skip the gateway and use official Meta
+   WhatsApp Cloud API instead — set `WHATSAPP_PROVIDER=meta`,
+   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`,
+   `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANG` on the SetupBox
+   backend (approved authentication template required). No ban risk,
+   per-message Meta pricing applies.

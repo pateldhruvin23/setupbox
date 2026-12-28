@@ -10,6 +10,7 @@ const FEATURE_FLAGS = [
   { key: 'push', label: 'Push notifications', hint: 'Web push delivery' },
   { key: 'guestMode', label: 'Guest remote mode', hint: 'Guest codes / PIN remote access' },
   { key: 'share', label: 'Channel sharing', hint: 'Share links, preview cards and join codes' },
+  { key: 'whatsappOtp', label: 'WhatsApp OTP login', hint: 'Phone-number login/register via WhatsApp code (needs WA_OTP gateway or Meta env on server)' },
   { key: 'maintenance', label: 'Maintenance mode', hint: 'Normal users see a maintenance page; staff bypass' },
 ];
 const FLAG_KEYS = FEATURE_FLAGS.map((f) => f.key);

@@ -138,7 +138,7 @@ test('integration: DB unreachable -> server stays up, ping/health answer, 503 db
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
   assert.equal(child.exitCode, null, 'server must NOT crash-loop');
-  assert.equal(health.version, '10.3.1');
+  assert.equal(health.version, '10.4.0');
   assert.equal(health.degraded, true);
   assert.equal(health.db.state, 'unreachable');
   assert.equal(health.dbSaver.enabled, true);
@@ -164,7 +164,7 @@ test('integration: media refs, analytics queue, db-saver admin, cleanup', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.3.1');
+  assert.equal(health.version, '10.4.0');
   assert.equal(health.degraded, false);
   assert.equal(health.features.dbQuotaSaver, true);
   assert.ok(health.dbSaver.jobs.some((j) => j.name === 'youtube-sync'

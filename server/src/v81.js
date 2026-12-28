@@ -159,6 +159,7 @@ const defaultGlobalSettings = () => ({
     registrations: true, store: true, autoSync: true, voice: true,
     catchup: true, push: true, guestMode: true, maintenance: false,
     share: true,
+    whatsappOtp: true, // v10.4 WhatsApp OTP login (needs gateway/Meta env too)
     logoOverlay: 'on', // on | force-on | force-off
   },
   defaults: {
@@ -243,6 +244,7 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       guestMode: boolOr(features.guestMode, true),
       maintenance: boolOr(features.maintenance, false),
       share: boolOr(features.share, true),
+      whatsappOtp: boolOr(features.whatsappOtp, true),
       logoOverlay: pickOr(features.logoOverlay, LOGO_OVERLAY_MODES, 'on'),
     },
     defaults: {
@@ -317,6 +319,7 @@ const flagsFromSettings = (settings) => {
     registrations: f.registrations, store: f.store, autoSync: f.autoSync,
     voice: f.voice, catchup: f.catchup, push: f.push,
     guestMode: f.guestMode, maintenance: f.maintenance, share: f.share,
+    whatsappOtp: f.whatsappOtp,
   };
 };
 

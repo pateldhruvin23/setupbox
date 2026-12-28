@@ -2457,3 +2457,15 @@ video.overlay-media-thumb{object-fit:cover}
   .wtw-pop{bottom:204px}
   .subtitle-overlay{bottom:18%}
 }
+
+/* v10.4 WhatsApp OTP */
+.wa-auth-tabs{display:flex;gap:8px;justify-content:center;margin:14px 0 4px}
+.wa-auth-tabs .tab{border:1px solid var(--border,rgba(255,255,255,.16));background:transparent;color:inherit;
+  padding:8px 16px;border-radius:999px;cursor:pointer;font-weight:700}
+.wa-auth-tabs .tab.on{background:rgba(94,234,212,.18);border-color:rgba(94,234,212,.65);color:#5eead4}
+.wa-phone-row{display:flex;gap:8px;min-width:0}
+.wa-phone-row select{flex:0 0 auto;max-width:42%}
+.wa-phone-row input{flex:1 1 auto;min-width:0}
+.wa-otp-actions{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
+.wa-otp-form .notice{margin:0}
+@media(max-width:420px){.wa-phone-row{flex-direction:column}.wa-phone-row select{max-width:100%}}
