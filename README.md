@@ -9,6 +9,17 @@ and feels like the real thing.
 - **Database:** PostgreSQL on **Neon**
 - **Video:** YouTube player + optional YouTube search API
 
+## v10.11.2 — blank-screen fix
+
+Root cause: the TV pre-roll/ping/cursor state was declared in the Nav
+component but used in TvScreen, so opening /tv crashed React to a blank
+dark screen. State moved into TvScreen, plus a global ErrorBoundary
+(Reload / Clear cache & reload / Home), boot-skeleton 12s timeout with
+clear-cache, TV connecting/error/empty states with buttons, auth loading
+8s timeout (only 401 clears the token), ad-gate loading placeholder with
+8s timeout, null-data guards, and service-worker update reload-once
+(cache telnexa-shell-v20). No manual SQL, no new env vars.
+
 ## How it works
 
 | Screen | Address | What it does |
@@ -28,10 +39,10 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
-## v10.11.1 — AI Employees (Admin → AI TEAM)
+## v10.11.2 — AI Employees (Admin → AI TEAM)
 
 Includes all of v10.10.0 — push this one instead. No manual SQL, no new
-required env vars. SW cache `telnexa-shell-v19`. After pushing, create a
+required env vars. SW cache `telnexa-shell-v20`. After pushing, create a
 **new Lightsail deployment** (Lightsail does not auto-pull `:latest`);
 the Vercel frontend updates first, so do the backend deployment straight
 after or the AI TEAM panel will 404 against the old backend.

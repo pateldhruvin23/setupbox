@@ -105,7 +105,7 @@ export function ChannelCard106({ channel, favourite, onFavourite, onOpen, badge 
   return (
     <article className="channel-card-v106">
       <button type="button" className="channel-card-main" onClick={() => onOpen?.(channel)}
-        aria-label={`Watch ${channel.name}${show ? `, now ${show.title}` : ''}`}>
+        aria-label={`Watch ${channel?.name || 'channel'}${show ? `, now ${show.title}` : ''}`}>
         <span className="channel-card-poster">
           {poster ? <img src={poster} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} /> : <Icon d={I.tv} size={34} />}
           <span className="channel-card-shade" />
@@ -153,7 +153,7 @@ export function HomeLiveRows({ user }) {
   const navigate = useNavigate();
   const load = useCallback(() => {
     if (!user) return;
-    api('/api/epg').then((d) => { setChannels(d.channels || []); setError(''); })
+    api('/api/epg').then((d) => { setChannels((Array.isArray(d?.channels) ? d.channels : []).filter(Boolean)); setError(''); })
       .catch((e) => { setChannels((c) => c || []); setError(e.message); });
   }, [user?.id]); // eslint-disable-line
   useEffect(load, [load]);

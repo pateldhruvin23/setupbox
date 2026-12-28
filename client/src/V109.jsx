@@ -51,12 +51,12 @@ export function TrailerMaker({channel,shows}){const[plan,setPlan]=useState(null)
 
 export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const done=useRef(false);const serveRef=useRef({});const countedRef=useRef(false);
  const sendEvent=(type,extra={})=>{if(!ad)return;api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type,deviceId:getDeviceId(),serveToken:serveRef.current.serveToken,variant:serveRef.current.variant,watchSec:elapsed,visible:document.visibilityState==='visible',...extra}}).catch(()=>{})};
- useEffect(()=>{api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){serveRef.current={serveToken:d.serveToken,variant:d.variant};setAd(d.ad);setSkipAfter(d.skipAfterSec??5)}else onDone?.()}).catch(()=>onDone?.())},[]);
+ useEffect(()=>{const t=setTimeout(()=>{if(!done.current){done.current=true;onDone?.()}},8000);api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){serveRef.current={serveToken:d.serveToken,variant:d.variant};setAd(d.ad);setSkipAfter(d.skipAfterSec??5)}else onDone?.()}).catch(()=>onDone?.()).finally(()=>clearTimeout(t));return()=>clearTimeout(t)},[]);
  // Viewable impression only: player visible for at least 2 seconds.
  useEffect(()=>{if(!ad||countedRef.current||elapsed<2)return;if(document.visibilityState!=='visible')return;countedRef.current=true;sendEvent('impression',{watchSec:elapsed,visible:true})},[ad,elapsed]);
  useEffect(()=>{if(!ad)return;const iv=setInterval(()=>setElapsed(e=>e+1),1000);return()=>clearInterval(iv)},[ad]);
  const finish=(type)=>{if(done.current)return;done.current=true;sendEvent(type);onDone?.()};
- if(!ad)return null;const bumper=ad.format==='bumper';const canSkip=!bumper&&elapsed>=skipAfter;const dur=bumper?6:30;
+ if(!ad)return <div className="v109-ad v109-ad-loading" role="status" aria-busy="true"><div className="v109-ad-house">Loading…<br/><strong>Your video will start in a moment</strong></div></div>;const bumper=ad.format==='bumper';const canSkip=!bumper&&elapsed>=skipAfter;const dur=bumper?6:30;
  if(elapsed>=dur)setTimeout(()=>finish('complete'),0);
  const remaining=Math.max(0,Math.ceil(dur-elapsed));
  return <div className="v109-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first"><div className="v109-ad-media">{ad.mediaType==='video'?<video src={ad.mediaUrl} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')}/>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>

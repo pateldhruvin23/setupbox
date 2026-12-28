@@ -65,14 +65,14 @@ const progressOf = (p, now) => {
 
 function ChannelLogo({ channel, size = 40 }) {
   const [broken, setBroken] = useState(false);
-  const logo = channel.logoUrl || channel.logo_url;
+  const logo = channel?.logoUrl || channel?.logo_url;
   if (logo && !broken) {
     return <img className="guide-logo" src={logo} alt="" width={size} height={size}
       style={{ width: size, height: size }} onError={() => setBroken(true)} />;
   }
   return (
     <span className="guide-logo guide-logo--fallback" style={{ width: size, height: size }}>
-      {(channel.name || '?').slice(0, 1).toUpperCase()}
+      {(channel?.name || '?').slice(0, 1).toUpperCase()}
     </span>
   );
 }
@@ -149,7 +149,7 @@ export default function GuidePage({ user }) {
     return () => clearInterval(t);
   }, [user, dayOffset, load]);
 
-  const channels = data?.channels || [];
+  const channels = (Array.isArray(data?.channels) ? data.channels : []).filter(Boolean);
   const categories = useMemo(() => {
     const set = new Set();
     for (const c of channels) {

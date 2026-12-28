@@ -139,9 +139,12 @@ const useUser = () => {
   }, []);
   useEffect(() => {
     if (!getToken()) { setAuthReady(true); return; }
-    api('/api/auth/me').then((d) => setUser(d.user))
-      .catch(() => { setToken(''); setUser(null); })
-      .finally(() => setAuthReady(true));
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) setAuthReady(true); }, 8000);
+    api('/api/auth/me').then((d) => { settled = true; setUser(d?.user || null); })
+      .catch((e) => { settled = true; if (e?.status === 401) { setToken(''); setUser(null); } })
+      .finally(() => { clearTimeout(timer); setAuthReady(true); });
+    return () => clearTimeout(timer);
   }, [setUser]);
   return [user, setUser, authReady];
 };
@@ -354,15 +357,6 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   const [menuOpen, setMenuOpen] = useState(false);
   const [reminders, setReminders] = useState([]);
   const [toast, setToast] = useState('');
-  const [pingFlash, setPingFlash] = useState(null);
-  // v10.10 pre-roll sequencing on TV: ad finishes/skips before the
-  // main video loads/plays. Premium owner = instant start.
-  const [adDone, setAdDone] = useState(false);
-  const adGateOpen = isPremiumUser(user) || adDone;
-  const adGateRef = useRef(false); adGateRef.current = adGateOpen;
-  const adChannelRef = useRef(null);
-  const [tvCursor, setTvCursor] = useState(null);
-  const [tvSearch, setTvSearch] = useState('');
   const toastTimer = useRef(null);
 
   const loadReminders = useCallback(() => {
@@ -1157,6 +1151,15 @@ function TvScreen({ user }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fsDismissed, setFsDismissed] = useState(false);
   const [cursorHidden, setCursorHidden] = useState(false);
+  const [tvError, setTvError] = useState('');
+  const [pingFlash, setPingFlash] = useState(null);
+  const [tvCursor, setTvCursor] = useState(null);
+  const [tvSearch, setTvSearch] = useState('');
+  // v10.10 pre-roll sequencing on TV (v10.11.2: these states live in
+  // TvScreen — they were mistakenly declared in Nav, crashing /tv blank).
+  const [adDone, setAdDone] = useState(false);
+  const adGateOpen = isPremiumUser(user) || adDone;
+  const adGateRef = useRef(false); adGateRef.current = adGateOpen;
   const clock = useClock();
   const weather = useWeather(saverCfg.showWeather ? saverCfg.city : '');
   const tvIdRef = useRef(localStorage.getItem('stb_tv_id') || '');
@@ -1200,6 +1203,12 @@ function TvScreen({ user }) {
   }, [captionsOn]);
 
   const playback = state?.playback;
+  const adChannelRef = useRef(null);
+  useEffect(() => {
+    const cid = playback?.channelId || state?.channel?.id || null;
+    if (cid && adChannelRef.current && adChannelRef.current !== cid) setAdDone(false);
+    if (cid) adChannelRef.current = cid;
+  }, [playback?.channelId, state?.channel?.id]);
   const show = state?.shows?.find((s) => s.id === playback?.showId)
     || entryShow(state?.schedule?.now) || state?.shows?.[0];
   const sourceType = show ? showSourceType(show) : 'youtube';
@@ -1294,7 +1303,7 @@ function TvScreen({ user }) {
   /* Join TV room, load current state */
   useEffect(() => {
     let cleanup = () => {};
-    (async () => {
+    (async () => { try {
       let tvId = tvIdRef.current;
       if (tvId) {
         try { setState(await api(`/api/tvs/${tvId}/now`)); } catch { tvId = ''; }
@@ -1341,6 +1350,7 @@ function TvScreen({ user }) {
       socket.on('remote:search-text', onSearch);
       socket.on('remote:scene', onScene);
       socket.emit('remote:presence', { tvId, role: 'tv' });
+      setTvError('');
       cleanup = () => {
         socket.off('playback:change', onPlayback);
         socket.off('tv:claimed', onClaimed);
@@ -1352,6 +1362,7 @@ function TvScreen({ user }) {
         socket.off('remote:search-text', onSearch);
         socket.off('remote:scene', onScene);
       };
+      } catch (e) { setTvError(e?.message || 'Could not connect this TV.'); }
     })();
     wake();
     return () => cleanup();
@@ -1807,7 +1818,31 @@ function TvScreen({ user }) {
       />
       {show && <LogoOverlay channel={state?.channel} />}
 
-      {!show && (
+      {!state && !tvError && (
+        <div className="tv-idle" role="status" aria-busy="true">
+          <img src="/telnexa-logo.png" alt="Telnexa" style={{ width: 'min(420px,80vw)', borderRadius: 18 }} />
+          <h1>Connecting your TV…</h1>
+          <p className="tv-idle-sub">Loading channels and pairing code. If this stays here, check your connection and retry.</p>
+          <div className="tv-empty-actions">
+            <button className="btn btn-primary" onClick={() => window.location.reload()}>Retry</button>
+            <button className="btn btn-glass" onClick={() => navigate('/')}>Home</button>
+            <button className="btn btn-glass" onClick={() => navigate('/guide')}>Guide</button>
+          </div>
+        </div>
+      )}
+      {tvError && !show && (
+        <div className="tv-idle" role="alert">
+          <img src="/telnexa-logo.png" alt="Telnexa" style={{ width: 'min(420px,80vw)', borderRadius: 18 }} />
+          <h1>TV could not connect</h1>
+          <p className="tv-idle-sub">{tvError}</p>
+          <div className="tv-empty-actions">
+            <button className="btn btn-primary" onClick={() => window.location.reload()}>Retry</button>
+            <button className="btn btn-glass" onClick={() => navigate('/')}>Home</button>
+            <button className="btn btn-glass" onClick={() => navigate('/remote')}>Remote</button>
+          </div>
+        </div>
+      )}
+      {state && !show && (
         <div className="tv-idle">
           <div className="tv-idle-glow" aria-hidden="true" />
           <img src="/telnexa-logo.png" alt="Telnexa" style={{ width: "min(420px,80vw)", borderRadius: 18 }} />
@@ -1824,6 +1859,11 @@ function TvScreen({ user }) {
           )}
           <p className="tv-idle-sub">Or on your phone: login → Remote → enter this code.<br />Then choose a channel and press play.</p>
           </>) : <p className="tv-idle-sub">Choose a channel from your phone remote and press play.</p>}
+          <div className="tv-empty-actions">
+            <button className="btn btn-primary" onClick={() => navigate('/guide')}>Open guide</button>
+            <button className="btn btn-glass" onClick={() => navigate('/remote')}>Phone remote</button>
+            <button className="btn btn-glass" onClick={() => navigate('/')}>Home</button>
+          </div>
         </div>
       )}
 
@@ -1838,7 +1878,7 @@ function TvScreen({ user }) {
         </div>
       )}
 
-      {saverOn && (
+      {saverOn && state && !tvError && (
         <div className={`tv-saver saver-style-${saverCfg.photoStyle || 'slideshow'}`} aria-hidden="true">
           {saverCfg.showPhotos && saverImgOk && (
             <img key={saverSeed} className="tv-saver-img" alt=""
@@ -1898,7 +1938,7 @@ function TvScreen({ user }) {
         </button>
       )}
 
-      {!isFullscreen && !fsDismissed && (
+      {!isFullscreen && !fsDismissed && state && !tvError && (
         <div className="tv-fullscreen-prompt">
           <button className="tv-fullscreen-prompt-main"
             onClick={() => { fsTriedRef.current = true; setSoundOn(true); wake(); enterFullscreen(); }}>
@@ -4386,7 +4426,7 @@ function Studio({ user, setUser }) {
             </div>
 
             )}
-            {myRole === 'owner' && <Suspense fallback={null}><ChannelStats channelId={selected.channel.id} /></Suspense>}
+            {myRole === 'owner' && <Suspense fallback={<p className="muted" role="status">Loading channel stats…</p>}><ChannelStats channelId={selected.channel.id} /></Suspense>}
             {canEdit && studioTab === 'settings' && (
               <form className="form inset" onSubmit={act(async () => {
                 const d = await api(`/api/channels/${selected.channel.id}`,

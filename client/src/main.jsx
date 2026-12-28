@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import { API_BASE } from './api.js';
 import './styles.css';
 import './ui-v106.css';
@@ -15,16 +16,41 @@ try { fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {}); } ca
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </ErrorBoundary>
   </React.StrictMode>,
 );
 
 // PWA: register the service worker in production builds only, so local
 // dev never serves stale assets.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      reg.update().catch(() => {});
+      // New SW takes over (skipWaiting + clients.claim in sw.js):
+      // reload once so stale JS/CSS can never blank the screen.
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading) return;
+        try {
+          if (sessionStorage.getItem('stb_sw_reloaded') === '10.11.2') return;
+          sessionStorage.setItem('stb_sw_reloaded', '10.11.2');
+        } catch { /* ignore */ }
+        reloading = true;
+        window.location.reload();
+      });
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        worker?.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            worker.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+    } catch { /* SW is an enhancement; app works without it */ }
   });
 }

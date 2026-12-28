@@ -44,3 +44,10 @@
 .ad-chart-col{flex:0 0 44px}
 .ad-moderation .ad-mod-row button{background:#0e7490;color:#fff;border-color:#0e7490}
 .ad-moderation .ad-mod-row button:hover{background:#155e75}
+
+/* v10.11.2 blank-screen safety: TV empty/loading actions always visible */
+.tv-empty-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:22px;position:relative;z-index:5}
+.tv-idle .tv-empty-actions .btn{min-width:150px}
+.v109-ad-loading{display:grid;place-items:center;text-align:center}
+.tv-idle{z-index:5}
+.tv-idle .tv-empty-actions{pointer-events:auto}

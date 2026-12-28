@@ -61,13 +61,25 @@
           <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
           <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
         </section>
-        <p class="boot-slow" id="boot-slow" role="status">Still loading — the server may be waking up.<button type="button" onclick="window.location.reload()">Retry</button></p>
+        <p class="boot-slow" id="boot-slow" role="status"><span id="boot-slow-text">Still loading — the server may be waking up.</span><button type="button" onclick="window.location.reload()">Retry</button><button type="button" id="boot-clear">Clear cache &amp; reload</button></p>
         <noscript><p>Telnexa needs JavaScript enabled to load your TV.</p></noscript>
       </div>
     </div>
     <script>
       if (location.pathname === '/login') document.getElementById('boot-skeleton')?.classList.add('boot-login');
       setTimeout(function () { var el = document.getElementById('boot-slow'); if (el) el.style.display = 'block'; }, 6000);
+      setTimeout(function () {
+        var el = document.getElementById('boot-slow'); var t = document.getElementById('boot-slow-text');
+        if (el && document.getElementById('boot-skeleton')) {
+          el.style.display = 'block';
+          if (t) t.textContent = 'Telnexa is taking too long to start. Retry, or clear the app cache if an old version is stuck.';
+        }
+      }, 12000);
+      document.getElementById('boot-clear')?.addEventListener('click', async function () {
+        try { if ('caches' in window) { var ks = await caches.keys(); await Promise.all(ks.map(function (k) { return caches.delete(k); })); } } catch (e) {}
+        try { if ('serviceWorker' in navigator) { var rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(function (r) { return r.unregister(); })); } } catch (e) {}
+        window.location.reload();
+      });
     </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
