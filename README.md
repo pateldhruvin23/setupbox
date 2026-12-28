@@ -28,6 +28,22 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.6.1 — Current free AI model defaults
+
+Includes all of v10.6.0 UI Polish — push this one instead.
+**No manual SQL, no new env vars.**
+
+- Default `GEMINI_MODEL` is now `gemini-3.8-flash` (current free-tier
+  Flash, `generateContent` endpoint) and default `GROQ_MODEL` is now
+  `openai/gpt-oss-120b` (current Groq free model), replacing the
+  retired `gemini-2.0-flash` / `llama-3.3-70b-versatile` defaults.
+- Both stay optional and overridable: set only `GEMINI_API_KEY`
+  and/or `GROQ_API_KEY` on the server to use the defaults, or set
+  `GEMINI_MODEL` / `GROQ_MODEL` to pin another model. If you already
+  set the old model names in your host env, update or remove them.
+- `/api/health` reports the active provider + model (never the key);
+  no key / failure / rate-limit still falls back to built-in AI.
+
 ## v10.6.0 — UI Polish + Loading Skeletons
 
 Includes all previous versions (WhatsApp OTP stays removed) — push
@@ -67,7 +83,8 @@ this one instead. **No manual SQL, no new required env vars.**
 
 - **Real AI brain (pick 1):** optional free `GEMINI_API_KEY`
   (Google AI Studio) and/or `GROQ_API_KEY` (Groq console), models via
-  `GEMINI_MODEL` / `GROQ_MODEL`, server-only, 7s timeout
+  `GEMINI_MODEL` (default `gemini-3.8-flash`) /
+  `GROQ_MODEL` (default `openai/gpt-oss-120b`), server-only, 7s timeout
   (`AI_TIMEOUT_MS`), JSON plan: audience, language mix,
   categories/dayparts queries, names, description, tags, Premium
   suggestion from an English/Hinglish idea. No key / failure /

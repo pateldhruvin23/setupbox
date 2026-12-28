@@ -17,19 +17,29 @@ test('brain: no key -> null fallback; status never exposes key', async () => {
   assert.equal(st.geminiConfigured, true); assert.equal(st.engine, 'builtin+gemini');
   assert.equal(JSON.stringify(st).includes('secret123'), false);
   assert.equal(v105.aiStatus({}).engine, 'builtin');
+  assert.equal(v105.DEFAULT_GEMINI_MODEL, 'gemini-3.8-flash');
+  assert.equal(v105.DEFAULT_GROQ_MODEL, 'openai/gpt-oss-120b');
+  assert.deepEqual(st.providers.map(p => p.model), ['gemini-3.8-flash', 'openai/gpt-oss-120b']);
+  const over = v105.aiStatus({ GEMINI_API_KEY: 'k', GEMINI_MODEL: 'custom-flash', GROQ_API_KEY: 'g', GROQ_MODEL: 'custom-groq' });
+  assert.deepEqual(over.providers.map(p => p.model), ['custom-flash', 'custom-groq']);
 });
 
 test('brain: Gemini JSON plan parsed; failure falls to Groq then null', async () => {
-  const gemini = async () => ({ ok: true, json: async () => ({
+  let geminiUrl = ''; const gemini = async (url) => { geminiUrl = url; return ({ ok: true, json: async () => ({
     candidates: [{ content: { parts: [{ text: JSON.stringify({
       name: 'Hasna Mana Hai', nameOptions: ['Hasna Mana Hai', 'Comedy Tadka'],
       tagline: 'Roz hasi', description: 'Hindi comedy', category: 'Comedy',
       audience: 'Family', languageMix: { Hindi: 80, English: 20 },
       queries: ['hindi comedy episode'], dayparts: [{ key: 'evening', label: 'Evening', queries: ['comedy'] }],
       tags: ['comedy'], premium: { recommended: true, priceLabel: '£3.99/month', planDays: 30, freePreviewShows: 3, reason: 'Strong niche' },
-    }) }] } }] }) });
+    }) }] } }] }) }); };
   const brain = await v105.callAiBrain('hindi comedy', {}, { env: { GEMINI_API_KEY: 'k' }, fetchImpl: gemini });
   assert.equal(brain._provider, 'gemini'); assert.equal(brain.name, 'Hasna Mana Hai');
+  assert.match(geminiUrl, /models\/gemini-3\.8-flash:generateContent/);
+  let groqBody = null;
+  const groq = async (url, opts) => { groqBody = JSON.parse(opts.body); return ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ name: 'Groq Channel' }) } }] }) }); };
+  const gb = await v105.callAiBrain('comedy', {}, { env: { GROQ_API_KEY: 'g' }, fetchImpl: groq });
+  assert.equal(gb._provider, 'groq'); assert.equal(groqBody.model, 'openai/gpt-oss-120b');
   const fail = async () => ({ ok: false, status: 429, json: async () => ({}) });
   assert.equal(await v105.callAiBrain('x', {}, { env: { GEMINI_API_KEY: 'k', GROQ_API_KEY: 'g' }, fetchImpl: fail }), null);
 });
@@ -125,7 +135,7 @@ test('server: health ai, logo/name endpoints, premium preview lock, refresh sett
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, log.slice(-500));
-    assert.equal(health.version, '10.6.0');
+    assert.equal(health.version, '10.6.1');
     assert.equal(health.features.smartAiChannel, true);
     assert.equal(health.ai.engine, 'builtin');
 

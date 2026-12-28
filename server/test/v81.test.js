@@ -91,7 +91,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.6.0');
+  assert.equal(health.version, '10.6.1');
   assert.equal(health.features.logoOverlay, true);
   assert.equal(health.features.globalSettings, true);
   const call = async (method, url, { token, body } = {}) => {

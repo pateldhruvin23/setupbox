@@ -6,13 +6,15 @@
 const v10 = require('./v10');
 const { clean, clampInt, titleCase } = v10;
 
+const DEFAULT_GEMINI_MODEL='gemini-3.8-flash';
+const DEFAULT_GROQ_MODEL='openai/gpt-oss-120b';
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const arr = (v, max=10) => Array.isArray(v) ? v.map(x=>clean(x,120)).filter(Boolean).slice(0,max) : [];
 
 function aiProviders(env=process.env){
   const providers=[];
-  if(env.GEMINI_API_KEY) providers.push({id:'gemini',label:'Gemini',model:env.GEMINI_MODEL||'gemini-2.0-flash',configured:true});
-  if(env.GROQ_API_KEY) providers.push({id:'groq',label:'Groq',model:env.GROQ_MODEL||'llama-3.3-70b-versatile',configured:true});
+  if(env.GEMINI_API_KEY) providers.push({id:'gemini',label:'Gemini',model:env.GEMINI_MODEL||DEFAULT_GEMINI_MODEL,configured:true});
+  if(env.GROQ_API_KEY) providers.push({id:'groq',label:'Groq',model:env.GROQ_MODEL||DEFAULT_GROQ_MODEL,configured:true});
   if(env.OPENAI_API_KEY) providers.push({id:'openai',label:'OpenAI',model:env.OPENAI_MODEL||'gpt-4o-mini',configured:true});
   return providers;
 }
@@ -35,7 +37,7 @@ async function callAiBrain(idea,opts={},deps={}){
  const prompt=BRAIN_PROMPT(idea,opts), timeout=clampInt(env.AI_TIMEOUT_MS,2000,20000,7000);
  // Gemini first (free tier), then Groq, then OpenAI-compatible.
  if(env.GEMINI_API_KEY){
-  try{const model=env.GEMINI_MODEL||'gemini-2.0-flash';
+  try{const model=env.GEMINI_MODEL||DEFAULT_GEMINI_MODEL;
    const data=await fetchJson(fetchImpl,`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.7,responseMimeType:'application/json'}})},timeout);
    const parsed=parseJsonText(data.candidates?.[0]?.content?.parts?.map(p=>p.text).join(''));
@@ -45,7 +47,7 @@ async function callAiBrain(idea,opts={},deps={}){
  if(env.GROQ_API_KEY){
   try{const data=await fetchJson(fetchImpl,'https://api.groq.com/openai/v1/chat/completions',
    {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.GROQ_API_KEY}`},
-    body:JSON.stringify({model:env.GROQ_MODEL||'llama-3.3-70b-versatile',temperature:.7,response_format:{type:'json_object'},messages:[{role:'system',content:'Reply JSON only.'},{role:'user',content:prompt}]})},timeout);
+    body:JSON.stringify({model:env.GROQ_MODEL||DEFAULT_GROQ_MODEL,temperature:.7,response_format:{type:'json_object'},messages:[{role:'system',content:'Reply JSON only.'},{role:'user',content:prompt}]})},timeout);
    const parsed=parseJsonText(data.choices?.[0]?.message?.content);if(parsed)return{...parsed,_provider:'groq'};
   }catch{/* fallback */}
  }
@@ -209,5 +211,5 @@ function refreshPlan(existing=[],candidates=[],opts={}){
 const refreshDue=(rule,now=new Date())=>!!rule&&rule.enabled!==false&&rule.refreshEnabled!==false
  &&(!rule.lastRefreshAt||now-new Date(rule.lastRefreshAt)>=7*86400000);
 
-module.exports={aiProviders,aiStatus,callAiBrain,parseJsonText,logoStyle,logoStyles,nameOptions,
+module.exports={DEFAULT_GEMINI_MODEL,DEFAULT_GROQ_MODEL,aiProviders,aiStatus,callAiBrain,parseJsonText,logoStyle,logoStyles,nameOptions,
  premiumSuggestion,enhancePlan,detectSeries,scoreShow,orderSeries,rankSmart,refreshPlan,refreshDue};
