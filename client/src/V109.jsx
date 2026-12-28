@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, getSocket } from './api.js';
+import { api, getSocket, getDeviceId } from './api.js';
+import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
 import { useGlobalSettings } from './globalConfig.js';
 
 export const isPremiumUser=(u)=>!!(u?.isPremium||u?.premium?.active||(u?.premium?.until&&new Date(u.premium.until)>new Date()));
@@ -31,7 +32,7 @@ export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[
  <button onClick={()=>setHide(true)}>Continue watching</button><button className="ghost" onClick={()=>{sessionStorage.setItem(`takeover-${t.id}`,'1');setHide(true)}}>Don't show again</button></div>;}
 
 export function TakeoverStudio(){const[f,setF]=useState({title:'Happy Birthday!',person:'',message:'Wishing you a wonderful day 🎉',theme:'birthday',startsAt:new Date().toISOString().slice(0,16),endsAt:new Date(Date.now()+86400000).toISOString().slice(0,16),scope:'mine',photoUrl:''});const[msg,setMsg]=useState('');const[list,setList]=useState([]);
- const load=()=>api('/api/takeovers').then(d=>setList(d.takeovers||[])).catch(()=>{});useEffect(load,[]);
+ const load=()=>api('/api/takeovers').then(d=>setList(d.takeovers||[])).catch(()=>{});useEffect(()=>{load()},[]);
  const submit=async e=>{e.preventDefault();try{await api('/api/takeovers',{method:'POST',body:{...f,startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg('Takeover scheduled 🎉 It will appear fullscreen on your TV/mobile in its time window.');load()}catch(err){setMsg(err.message)}};
  return <section className="panel v109-panel"><h3>🎂 Birthday / Festival Takeover</h3><form onSubmit={submit} className="v109-form">
  <input value={f.title} onChange={e=>setF({...f,title:e.target.value})} placeholder="Title"/><input value={f.person} onChange={e=>setF({...f,person:e.target.value})} placeholder="Person / event"/>
@@ -48,24 +49,29 @@ export function TrailerMaker({channel,shows}){const[plan,setPlan]=useState(null)
  {plan&&<><button onClick={download}>⬇ Download WebM</button> <a target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`▶️ ${channel.name} on Telnexa — ${plan.tagline}`)}`}>Share WhatsApp</a> <button onClick={()=>navigator.clipboard?.writeText(`${channel.name} on Telnexa`)}>Copy</button></>}
  <canvas ref={canvasRef} width="1280" height="720" hidden/>{msg&&<p>{msg}</p>}</section>;}
 
-export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const done=useRef(false);
- useEffect(()=>{api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){setAd(d.ad);setSkipAfter(d.skipAfterSec??5);api(`/api/ads/${d.ad.id}/event`,{method:'POST',body:{type:'impression'}}).catch(()=>{})}else onDone?.()}).catch(()=>onDone?.())},[]);
+export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const done=useRef(false);const serveRef=useRef({});const countedRef=useRef(false);
+ const sendEvent=(type,extra={})=>{if(!ad)return;api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type,deviceId:getDeviceId(),serveToken:serveRef.current.serveToken,variant:serveRef.current.variant,watchSec:elapsed,visible:document.visibilityState==='visible',...extra}}).catch(()=>{})};
+ useEffect(()=>{api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){serveRef.current={serveToken:d.serveToken,variant:d.variant};setAd(d.ad);setSkipAfter(d.skipAfterSec??5)}else onDone?.()}).catch(()=>onDone?.())},[]);
+ // Viewable impression only: player visible for at least 2 seconds.
+ useEffect(()=>{if(!ad||countedRef.current||elapsed<2)return;if(document.visibilityState!=='visible')return;countedRef.current=true;sendEvent('impression',{watchSec:elapsed,visible:true})},[ad,elapsed]);
  useEffect(()=>{if(!ad)return;const iv=setInterval(()=>setElapsed(e=>e+1),1000);return()=>clearInterval(iv)},[ad]);
- const finish=(type)=>{if(done.current)return;done.current=true;if(ad)api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type}}).catch(()=>{});onDone?.()};
+ const finish=(type)=>{if(done.current)return;done.current=true;sendEvent(type);onDone?.()};
  if(!ad)return null;const bumper=ad.format==='bumper';const canSkip=!bumper&&elapsed>=skipAfter;const dur=bumper?6:30;
  if(elapsed>=dur)setTimeout(()=>finish('complete'),0);
- return <div className="v109-ad" role="dialog" aria-label="Advertisement"><div className="v109-ad-media">{ad.mediaType==='video'?<video src={ad.mediaUrl} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')}/>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>
- <div className="v109-ad-bar"><span>Ad · {ad.title} <small title="Shown because this advertiser targeted this channel/category/audience">Why this ad?</small></span>
- <button onClick={()=>setMuted(!muted)}>{muted?'🔇':'🔊'}</button>{ad.ctaUrl&&<a href={ad.ctaUrl} target="_blank" rel="noreferrer" onClick={()=>api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type:'click'}}).catch(()=>{})}>{ad.ctaText||'Learn more'} ↗</a>}
+ const remaining=Math.max(0,Math.ceil(dur-elapsed));
+ return <div className="v109-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first"><div className="v109-ad-media">{ad.mediaType==='video'?<video src={ad.mediaUrl} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')}/>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>
+ <div className="v109-ad-bar"><span>Ad · {ad.title} <small title="Shown because this advertiser targeted this channel/category/audience">Why this ad?</small><br/><strong>Your video will start after ad · {remaining}s</strong></span>
+ <button onClick={()=>setMuted(!muted)}>{muted?'🔇':'🔊'}</button>{ad.ctaUrl&&<a href={ad.ctaUrl} target="_blank" rel="noreferrer" onClick={()=>sendEvent('click')}>{ad.ctaText||'Learn more'} ↗</a>}
  {canSkip?<button className="v109-skip" onClick={()=>finish('skip')}>Skip Ad ⏭</button>:<span>{bumper?'Ad ends soon':`Skip in ${Math.max(0,skipAfter-elapsed)}s`}</span>}</div>
  <div className="v109-ad-progress"><i style={{width:`${Math.min(100,elapsed/dur*100)}%`}}/></div></div>;}
 
-export function AdvertisePage({user}){const settings=useGlobalSettings();const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');const[rates,setRates]=useState(null);
+export function AdvertisePage({user}){const settings=useGlobalSettings();const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',dailyBudgetGbp:'',dailyCapImpressions:'',pacing:'asap',dayparts:'',creativeBUrl:'',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');const[rates,setRates]=useState(null);
  const load=()=>{if(user)api('/api/ads/mine').then(d=>setMine(d.ads||[])).catch(()=>{})};
  useEffect(()=>{load();api('/api/ads/rates').then(d=>setRates(d)).catch(()=>{});const q=new URLSearchParams(location.search);if(user&&q.get('ad')==='success'&&q.get('session_id'))api('/api/ads/confirm',{method:'POST',body:{sessionId:q.get('session_id')}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))},[]);
  useEffect(()=>{if(user)api('/api/ads/quote',{method:'POST',body:f}).then(d=>setQuote(d.quote)).catch(()=>{})},[f.impressions,f.days,f.format]);
  const upload=e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setMsg('Media max 5MB — use a link for bigger video.');return}const r=new FileReader();r.onload=()=>setF({...f,mediaUrl:r.result,mediaType:file.type.startsWith('video')?'video':'image'});r.readAsDataURL(file)};
- const apply=async e=>{e.preventDefault();try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
+ const apply=async e=>{e.preventDefault();try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,dailyBudgetGbp:Number(f.dailyBudgetGbp)||0,dailyCapImpressions:Number(f.dailyCapImpressions)||0,dayparts:f.dayparts.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean),creativeB:f.creativeBUrl?{mediaUrl:f.creativeBUrl,mediaType:'image'}:null,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message+(d.warnings?.length?' ⚠️ '+d.warnings.join(' '):''));load()}catch(err){setMsg(err.message)}};
+ const saveDraft=async()=>{try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,draft:true,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
  const pay=async ad=>{try{const d=await api(`/api/ads/${ad.id}/checkout`,{method:'POST',body:{}});location.href=d.url}catch(e){setMsg(e.message)}};
  const canBypass=user?.role==='super_admin'||user?.permissions?.includes('ads.manage');
  const bypass=async ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" now? No money will be taken.`))return;try{const d=await api(`/api/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
@@ -125,8 +131,13 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  <label>Placement<select value={f.placement} onChange={e=>setF({...f,placement:e.target.value})}><option value="both">Pre + mid-roll</option><option value="preroll">Pre-roll</option><option value="midroll">Mid-roll</option></select></label>
  <label>Impressions<input type="number" value={f.impressions} onChange={e=>setF({...f,impressions:Number(e.target.value)})}/></label><label>Days<input type="number" value={f.days} onChange={e=>setF({...f,days:Number(e.target.value)})}/></label>
  <label>Starts<input type="date" value={f.startsAt} onChange={e=>setF({...f,startsAt:e.target.value})}/></label><label>Ends<input type="date" value={f.endsAt} onChange={e=>setF({...f,endsAt:e.target.value})}/></label>
- {quote&&<strong>Price: {gbp(quote.amountGbp)}</strong>}<button className="adv-btn">Apply for ad</button></form>{msg&&<p className="notice">{msg}</p>}</section>
- <section className="adv-section"><h2>My ads</h2>{mine.length?mine.map(ad=><div key={ad.id} className="panel adv-myad"><b>{ad.title}</b> · {ad.status} · {ad.paymentStatus} · {gbp(ad.amountGbp)} · 👁 {ad.impressionsServed||0} · 🖱 {ad.clicks||0} {!['paid','paid_bypass'].includes(ad.paymentStatus)&&<><button onClick={()=>pay(ad)}>Pay & activate</button>{canBypass&&<button onClick={()=>bypass(ad)}>👑 Admin: bypass payment & activate</button>}</>}{ad.paymentStatus==='paid_bypass'&&<span> · payment bypassed by admin</span>}</div>):<p className="adv-sub">No ads yet — your first campaign will appear here with live views and clicks.</p>}</section>
+ <label>Daily budget £ (pacing cap, optional)<input type="number" min="0" step="0.5" value={f.dailyBudgetGbp} onChange={e=>setF({...f,dailyBudgetGbp:e.target.value})} placeholder="e.g. 2"/></label>
+ <label>Daily view cap (optional)<input type="number" min="0" value={f.dailyCapImpressions} onChange={e=>setF({...f,dailyCapImpressions:e.target.value})}/></label>
+ <label>Pacing<select value={f.pacing} onChange={e=>setF({...f,pacing:e.target.value})}><option value="asap">As fast as possible</option><option value="even">Even through the day</option></select></label>
+ <label>Dayparts (morning, afternoon, evening, night)<input value={f.dayparts} onChange={e=>setF({...f,dayparts:e.target.value})} placeholder="evening, night"/></label>
+ <label>Creative B link for A/B test (optional)<input value={f.creativeBUrl} onChange={e=>setF({...f,creativeBUrl:e.target.value})} placeholder="https://…"/></label>
+ {quote&&<strong>Price: {gbp(quote.amountGbp)}</strong>}<button className="adv-btn">Apply for ad</button><button type="button" className="adv-btn ghost" onClick={saveDraft}>Save draft</button></form>{msg&&<p className="notice">{msg}</p>}</section>
+ <section className="adv-section"><h2>Advertiser dashboard</h2><AdvertiserDashboard mine={mine} reload={load} pay={pay} bypass={bypass} canBypass={canBypass} setMsg={setMsg}/></section>
  </>:<section className="adv-section adv-final"><h2>Ready to be seen?</h2><p>Log in or create a free account, apply in minutes, and your ad can be on TV today.</p><div className="adv-cta-row">{cta}</div></section>}
 
  <section className="adv-section adv-faq"><h2>Questions</h2>
@@ -140,7 +151,7 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
 
 
 export function CricketAdmin(){const[f,setF]=useState({teamA:'India',teamB:'England',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',summary:'',venue:''});const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');
- const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(e=>setMsg(e.message));useEffect(load,[]);
+ const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
  const create=async()=>{try{await api('/api/cricket/matches',{method:'POST',body:f});load()}catch(e){setMsg(e.message)}};
  const upd=async(m,patch)=>{try{await api(`/api/cricket/matches/${m.id}`,{method:'PATCH',body:patch});load()}catch(e){setMsg(e.message)}};
  return <section className="panel v109-panel"><h3>🏏 Cricket Live Companion</h3><div className="v109-form">{['teamA','teamB','scoreA','scoreB','overs','summary','venue'].map(k=><input key={k} placeholder={k} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/>)}
@@ -157,10 +168,10 @@ export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{a
  <p>Webhook URLs (Stripe Dashboard → Developers → Webhooks):<br/><code>{s.webhookUrls.ads}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.ads)}>Copy ads webhook</button><br/><code>{s.webhookUrls.premium}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.premium)}>Copy premium webhook</button></p>
  <small>{s.note} After adding env on Lightsail, create a new deployment. Test with sk_test_ key first.</small></section>;}
 
-export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(load,[]);
+export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
  const act=(ad,status)=>api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(load).catch(e=>setMsg(e.message));
  const bypass=ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
- return <><StripeStatusCard/><section className="panel v109-panel"><h3>📣 Ad campaigns</h3>{msg&&<p>{msg}</p>}{ads.map(ad=><div key={ad.id}><b>{ad.title}</b> {ad.business} · {ad.status}/{ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' (bypassed £0)':''} · 👁{ad.impressionsServed||0} 🖱{ad.clicks||0}
+ return <><StripeStatusCard/><AdsModeration/><section className="panel v109-panel"><h3>📣 Ad campaigns</h3>{msg&&<p>{msg}</p>}{ads.map(ad=><div key={ad.id}><b>{ad.title}</b> {ad.business} · {ad.status}/{ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' (bypassed £0)':''} · 👁{ad.impressionsServed||0} 🖱{ad.clicks||0}
  {!['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>bypass(ad)}>👑 Bypass payment & activate</button>}
  {['active','paused','rejected','refund_flagged'].map(s=><button key={s} onClick={()=>act(ad,s)}>{s}</button>)}</div>)}{!ads.length&&<p>No ad applications yet.</p>}</section></>;}
 

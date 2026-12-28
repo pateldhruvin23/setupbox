@@ -214,6 +214,14 @@ const defaultGlobalSettings = () => ({
     adPer1000Gbp: 5, adPerDayGbp: 10, adFrequencyCapPerHour: 3,
     adSkipAfterSec: 5,
   },
+  // v10.10 advanced remote access.
+  v1010: {
+    advancedRemote: true, deviceManager: true, remotePermissions: true,
+    lockModes: true, multiTv: true, scenes: true, findRemote: true,
+    touchpad: true, remoteHealth: true, remoteSecurity: true,
+  },
+  // v10.11 AI Employees.
+  v1011: { aiEmployees: true, dailyBriefing: true, briefingHour: 9 },
 });
 
 const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
@@ -237,6 +245,8 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const ai = { ...b.ai, ...(src.ai || {}) };
   const uploader = { ...b.uploader, ...(src.uploader || {}) };
   const v109 = { ...b.v109, ...(src.v109 || {}) };
+  const v1010 = { ...b.v1010, ...(src.v1010 || {}) };
+  const v1011 = { ...b.v1011, ...(src.v1011 || {}) };
   return {
     site: {
       // v10.8 rebrand: stored exact old default migrates; admin-customised names respected.
@@ -332,6 +342,23 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       adPerDayGbp: clampNum(v109.adPerDayGbp, 0, 1000, 10),
       adFrequencyCapPerHour: Math.round(clampNum(v109.adFrequencyCapPerHour, 0, 60, 3)),
       adSkipAfterSec: Math.round(clampNum(v109.adSkipAfterSec, 0, 30, 5)),
+    },
+    v1010: {
+      advancedRemote: boolOr(v1010.advancedRemote, true),
+      deviceManager: boolOr(v1010.deviceManager, true),
+      remotePermissions: boolOr(v1010.remotePermissions, true),
+      lockModes: boolOr(v1010.lockModes, true),
+      multiTv: boolOr(v1010.multiTv, true),
+      scenes: boolOr(v1010.scenes, true),
+      findRemote: boolOr(v1010.findRemote, true),
+      touchpad: boolOr(v1010.touchpad, true),
+      remoteHealth: boolOr(v1010.remoteHealth, true),
+      remoteSecurity: boolOr(v1010.remoteSecurity, true),
+    },
+    v1011: {
+      aiEmployees: boolOr(v1011.aiEmployees, true),
+      dailyBriefing: boolOr(v1011.dailyBriefing, true),
+      briefingHour: Math.round(clampNum(v1011.briefingHour, 0, 23, 9)),
     },
     maintenanceMessage: (() => { const m = cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,

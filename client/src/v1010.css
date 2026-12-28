@@ -1,0 +1,46 @@
+/* v10.10 advanced remote */
+.advanced-remote .adv-block{margin-top:18px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
+.advanced-remote h4{margin:0 0 10px}
+.remote-health{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem;opacity:.92}
+.health-dot{width:10px;height:10px;border-radius:50%;background:#f59e0b;display:inline-block}
+.health-dot.on{background:#22c55e}.health-dot.off{background:#ef4444}
+.tv-switcher,.scene-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tv-switcher button,.scene-btn{background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:10px 14px;cursor:pointer;text-align:left}
+.tv-switcher button.on,.scene-btn.on{border-color:#22d3ee;background:rgba(34,211,238,.14)}
+.scene-btn small{display:block;opacity:.75;margin-top:2px}
+.scene-btn-wrap{display:inline-flex;flex-direction:column;gap:2px;align-items:flex-start}
+.inline-check{display:inline-flex;gap:6px;align-items:center}
+.perm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}
+.guest-qr{width:180px;height:180px;border-radius:12px;background:#fff;padding:6px}
+.touchpad{border:1.5px dashed rgba(34,211,238,.55);border-radius:18px;padding:34px 16px;text-align:center;touch-action:none;user-select:none;background:rgba(34,211,238,.06);margin-bottom:10px}
+.cursor-pad{display:grid;grid-template-columns:repeat(3,56px);gap:6px;justify-content:center;margin:8px 0 12px}
+.cursor-pad button{padding:12px 0;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:inherit;cursor:pointer}
+.audit-list p{margin:4px 0}
+.tv-ping-flash{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(8,47,73,.94);color:#fff;text-align:center;animation:pingFlash 1s ease-in-out infinite alternate}
+.tv-ping-flash strong{font-size:clamp(4rem,14vw,10rem);letter-spacing:.12em;line-height:1}
+.tv-ping-flash span{font-size:clamp(1.1rem,3vw,2rem)}
+@keyframes pingFlash{from{background:rgba(8,47,73,.94)}to{background:rgba(124,58,237,.94)}}
+.tv-cursor-dot{position:fixed;z-index:80;width:26px;height:26px;border-radius:50%;border:3px solid #22d3ee;background:rgba(34,211,238,.25);pointer-events:none;transform:translate(-50%,-50%);transition:left .12s,top .12s}
+.tv-search-overlay{position:fixed;left:50%;top:8%;transform:translateX(-50%);z-index:80;background:rgba(2,6,23,.92);color:#fff;border:1px solid rgba(34,211,238,.6);border-radius:16px;padding:14px 22px;font-size:clamp(1.2rem,3vw,2rem);max-width:90vw}
+@media (prefers-reduced-motion:reduce){.tv-ping-flash{animation:none}}
+/* v10.10 strong ads dashboard/moderation */
+.ad-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:12px 0}
+.ad-kpis div{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:10px}
+.ad-kpis strong{display:block;font-size:1.25rem}.ad-kpis span{opacity:.75;font-size:.82rem}
+.ad-chart{display:flex;align-items:flex-end;gap:6px;height:110px;margin:10px 0}
+.ad-chart-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px}
+.ad-chart-col i{display:block;width:100%;max-width:34px;background:linear-gradient(180deg,#22d3ee,#7c3aed);border-radius:6px 6px 0 0}
+.ad-chart-col span{font-size:.68rem;opacity:.7}
+.ad-status{border-radius:999px;padding:2px 10px;background:rgba(34,211,238,.16);text-transform:capitalize}
+.ad-status.st-active{background:rgba(34,197,94,.2)}.ad-status.st-rejected{background:rgba(239,68,68,.2)}
+.ad-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ad-mod-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.ad-mod-row input{flex:1;min-width:160px}
+.ad-invoice{margin-top:14px}
+@media print{body *{visibility:hidden}#ad-invoice,#ad-invoice *{visibility:visible}#ad-invoice{position:absolute;inset:0}}
+.ad-actions button,.ad-mod-row button,.ad-invoice button{background:rgba(34,211,238,.14);color:#e0f7ff;border:1px solid rgba(34,211,238,.45);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600}
+.ad-actions button:hover,.ad-mod-row button:hover{background:rgba(34,211,238,.28)}
+.ad-chart{justify-content:flex-start;max-width:560px}
+.ad-chart-col{flex:0 0 44px}
+.ad-moderation .ad-mod-row button{background:#0e7490;color:#fff;border-color:#0e7490}
+.ad-moderation .ad-mod-row button:hover{background:#155e75}

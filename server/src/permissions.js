@@ -74,6 +74,10 @@ const PERMISSION_DEFS = [
   { key: 'ads.manage', group: 'Money', label: 'Ad campaigns', hint: 'Approve, pause, reject advertiser campaigns and see stats' },
   { key: 'cricket.manage', group: 'Content', label: 'Cricket live', hint: 'Create matches and update live scores' },
   { key: 'takeover.manage', group: 'Content', label: 'Birthday / festival takeover', hint: 'Schedule celebration takeovers' },
+  { key: 'remote.manage', group: 'System', label: 'Advanced remote access', hint: 'See remote devices, grants and audit across TVs' },
+  { key: 'ai_team.view', group: 'AI Team', label: 'View AI Team', hint: 'See AI employees, tasks, reports and approvals' },
+  { key: 'ai_team.manage', group: 'AI Team', label: 'Manage AI Team', hint: 'Give AI employees tasks and edit their profiles' },
+  { key: 'ai_team.approve', group: 'AI Team', label: 'Approve AI actions', hint: 'Approve major actions from the AI Approval Inbox' },
   { key: 'rota.ai', group: 'People', label: 'AI staff scheduler', hint: 'Generate weekly rota with AI (publish approval-gated)' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);
@@ -98,7 +102,7 @@ const PRESETS = {
   manager: {
     label: 'Manager',
     hint: 'Almost everything except roles, security, flags, global settings, billing and payroll rates',
-    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage', 'billing.manage', 'payroll.manage'].includes(k)),
+    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage', 'billing.manage', 'payroll.manage', 'ai_team.approve'].includes(k)),
   },
 };
 

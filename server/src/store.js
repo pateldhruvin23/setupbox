@@ -102,6 +102,8 @@ function memoryStore() {
     // v10.1: link-check reports + title-fix undo batches.
     'ai_link_checks','ai_title_batches','ai_refresh_history',
     'cricket_matches','cricket_follows','takeovers','channel_trailers','ad_campaigns','ad_events',
+    'remote_devices','remote_grants','remote_scenes','remote_audit','remote_requests','tv_remote_settings',
+    'ai_employees','ai_tasks','ai_approvals','ai_activity','ai_team_state',
     ];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
@@ -328,6 +330,7 @@ function memoryStore() {
     },
     async listAllTvs() { return [...tvs.values()]; },
     async addRemotePermission(tvId, userId) { remotePerms.add(`${tvId}:${userId}`); },
+    async removeRemotePermission(tvId, userId) { remotePerms.delete(`${tvId}:${userId}`); },
     async hasRemotePermission(tvId, userId) {
       const tv = tvs.get(tvId);
       return !!tv && (tv.ownerId === userId || remotePerms.has(`${tvId}:${userId}`));
@@ -815,7 +818,19 @@ CREATE TABLE IF NOT EXISTS cricket_follows (id TEXT PRIMARY KEY, data TEXT NOT N
 CREATE TABLE IF NOT EXISTS takeovers (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS channel_trailers (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ad_campaigns (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v10.10 advanced remote access generic tables.
+CREATE TABLE IF NOT EXISTS remote_devices (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS remote_grants (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS remote_scenes (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS remote_audit (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS remote_requests (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS tv_remote_settings (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_employees (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_approvals (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_activity (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS ai_team_state (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -999,6 +1014,8 @@ function pgStore(connectionString) {
     uploader_requests: 'uploader_requests',
     ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches', ai_refresh_history: 'ai_refresh_history',
     cricket_matches:'cricket_matches',cricket_follows:'cricket_follows',takeovers:'takeovers',channel_trailers:'channel_trailers',ad_campaigns:'ad_campaigns',ad_events:'ad_events',
+    remote_devices:'remote_devices',remote_grants:'remote_grants',remote_scenes:'remote_scenes',remote_audit:'remote_audit',remote_requests:'remote_requests',tv_remote_settings:'tv_remote_settings',
+    ai_employees:'ai_employees',ai_tasks:'ai_tasks',ai_approvals:'ai_approvals',ai_activity:'ai_activity',ai_team_state:'ai_team_state',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -1331,8 +1348,8 @@ function pgStore(connectionString) {
       const cur = await store.getTv(tid); if (!cur) return null;
       const n = { ...cur };
       for (const [k, v] of Object.entries(patch || {})) if (v !== undefined) n[k] = v;
-      return tv(await one('UPDATE tvs SET owner_id=$2, name=$3, remote_locked=$4 WHERE id=$1 RETURNING *',
-        [tid, n.ownerId || null, n.name, !!n.remoteLocked]));
+      return tv(await one('UPDATE tvs SET owner_id=$2, name=$3, remote_locked=$4, pairing_code=$5 WHERE id=$1 RETURNING *',
+        [tid, n.ownerId || null, n.name, !!n.remoteLocked, n.pairingCode]));
     },
     async listTvsForUser(uid) {
       return (await q(`SELECT t.* FROM tvs t LEFT JOIN remote_permissions r ON r.tv_id=t.id
@@ -1341,6 +1358,9 @@ function pgStore(connectionString) {
     async listAllTvs() { return (await q('SELECT * FROM tvs')).map(tv); },
     async addRemotePermission(tvId, userId) {
       await q('INSERT INTO remote_permissions(tv_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [tvId, userId]);
+    },
+    async removeRemotePermission(tvId, userId) {
+      await q('DELETE FROM remote_permissions WHERE tv_id=$1 AND user_id=$2', [tvId, userId]);
     },
     async hasRemotePermission(tvId, userId) {
       return !!(await one(`SELECT 1 FROM tvs t LEFT JOIN remote_permissions r ON r.tv_id=t.id AND r.user_id=$2

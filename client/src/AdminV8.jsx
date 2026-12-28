@@ -1322,6 +1322,22 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
 {toggle('Premium ad-free','Premium users see no ads','v109','premiumAdFree')}
 {toggle('Ad approval required after payment','Off = auto-live after verified payment','v109','adApprovalRequired')}
 <div className="adm-form-grid">{field('Ad £ per 1000 impressions','v109','adPer1000Gbp',{type:'number'})}{field('Ad £ per day','v109','adPerDayGbp',{type:'number'})}{field('Ad frequency cap / hour','v109','adFrequencyCapPerHour',{type:'number'})}{field('Skip ad after seconds','v109','adSkipAfterSec',{type:'number'})}</div></section>
+<section className="adm-card"><h3>v10.10 Advanced remote access</h3>
+{toggle('Advanced remote (master)','Devices, permissions, locks, scenes, security','v1010','advancedRemote')}
+{toggle('Device manager','Paired TVs/phones, rename, revoke, sessions','v1010','deviceManager')}
+{toggle('Remote permissions','Per person/guest channel/volume/guide/premium/kids','v1010','remotePermissions')}
+{toggle('Lock modes','Owner / kids PIN / party / approve-request','v1010','lockModes')}
+{toggle('Multi-TV','Switcher, send channel, all TVs sync','v1010','multiTv')}
+{toggle('Remote scenes','Movie Night / Kids / News + scheduled scenes','v1010','scenes')}
+{toggle('Find my TV / ping','Big flashing code + ping back','v1010','findRemote')}
+{toggle('Touchpad + cursor','Swipe, air-mouse cursor, type to TV search','v1010','touchpad')}
+{toggle('Remote health','Latency, quality, last ack, reconnect','v1010','remoteHealth')}
+{toggle('Remote security','Rotating pairing code, rate limits, alerts, audit','v1010','remoteSecurity')}
+</section><section className="adm-card"><h3>AI Employees (v10.11)</h3>
+{toggle('AI TEAM','8 AI employees in Admin — reports, drafts, flags, Approval Inbox','v1011','aiEmployees')}
+{toggle('Daily AI briefing','Operations briefing once a day (piggybacks, DB-saver friendly)','v1011','dailyBriefing')}
+<div className="adm-form-grid">{field('Briefing hour (London, 0-23)','v1011','briefingHour',{type:'number'})}</div>
+</section>
 <section className="adm-card">
         <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">

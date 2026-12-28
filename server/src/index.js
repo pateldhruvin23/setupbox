@@ -35,13 +35,15 @@ const { createAiV10 } = require('./aiV10');
 const v105 = require('./v105');
 const { createAiV101 } = require('./aiV101');
 const { createV109 } = require('./v109routes');
+const { createRemoteAccess } = require('./v1010routes');
+const { createAiTeam } = require('./aiTeamRoutes');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
 const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '10.9.2';
+const VERSION = '10.11.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -377,6 +379,16 @@ const adminV8 = createAdminV8({
 adminV9 = createAdminV9({
   app, store, io, auth, optionalAuth, wrap, fail, logAdmin, publicUser,
   staffUser, adminV8, appUrl,
+});
+/* v10.10 advanced remote access (devices/grants/locks/scenes/security) */
+const remoteAccess = createRemoteAccess({
+  store, io, fail, adminV8, sendPushToUsers, bcrypt, code,
+});
+/* v10.11 AI Employees (Admin → AI TEAM) */
+const aiTeam = createAiTeam({
+  app, store, io, auth, wrap, fail, adminV8, requirePermission,
+  logAdmin, sendPushToUsers, staffUser, isSuperAdmin,
+  version: VERSION, searchYoutube,
 });
 
 function requireVerified(req) {
@@ -1023,11 +1035,12 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     }
   }
 
-  // Owner can lock the remote: only the owner (and the TV screen itself)
-  // may control the TV while locked. Guests are blocked too.
-  if (tv.remoteLocked && !opts.tvLocal && (opts.guest || userId !== tv.ownerId)) {
-    throw fail(403, 'Remote is locked by the owner');
-  }
+  // v10.10: lock modes (owner/kids/party/approve) + per-person
+  // permissions (channel/volume/guide/playback/premium/kids-only).
+  // Owner + TV screen always pass; locked TV rules unchanged.
+  await remoteAccess.authorizeCommand({
+    tv, userId, guest: opts.guest, tvLocal: opts.tvLocal, cmd,
+  });
 
   const current = (await store.getPlayback(tvId))
     || { playing: true, volume: 50, muted: false, channelId: null, showId: null, previousChannelId: null };
@@ -1172,6 +1185,13 @@ async function applyRemoteCommand(userId, tvId, cmd = {}, opts = {}) {
     patch.lastAction = action;
   }
   await store.setPlayback(tvId, patch);
+  if (!preserveActor) {
+    await remoteAccess.audit({
+      tvId, actorId: updatedBy || null, actorName,
+      guestId: opts.guest ? (opts.guest.guestId || opts.guest.id) : null,
+      action, command: cmd.type, kind: 'command',
+    });
+  }
   return emitPlayback(tvId);
 }
 
@@ -1206,7 +1226,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -2486,10 +2506,28 @@ app.get('/api/tvs', auth, wrap(async (req, res) => res.json({ tvs: await store.l
 
 // Phone claims a TV by the code shown on the TV screen.
 app.post('/api/tvs/claim', auth, wrap(async (req, res) => {
+  const attemptKey = `pair:${req.ip || 'ip'}:${req.user.id}`;
+  if (remoteAccess.limiter.blocked(attemptKey)) {
+    throw fail(429, 'Too many pairing attempts — wait 10 minutes and try the fresh code on the TV');
+  }
   const tv = await store.findTvByPairingCode(String(req.body?.pairingCode || '').trim().toUpperCase());
-  if (!tv) throw fail(404, 'Pairing code not found — check the code on the TV');
+  if (!tv) {
+    const r = remoteAccess.limiter.fail(attemptKey);
+    if (r.suspicious) console.warn('[remote] suspicious pairing attempts from', req.ip);
+    throw fail(404, 'Pairing code not found — check the code on the TV');
+  }
+  remoteAccess.limiter.clear(attemptKey);
   if (!tv.ownerId) await store.updateTv(tv.id, { ownerId: req.user.id });
   else if (tv.ownerId !== req.user.id) await store.addRemotePermission(tv.id, req.user.id); // extra remote user
+  // v10.10 security: pairing code rotates after every successful claim,
+  // so a photographed/old code cannot be reused.
+  await store.updateTv(tv.id, { pairingCode: code(6) });
+  await remoteAccess.registerDevice({
+    tvId: tv.id, userId: req.user.id, name: req.body?.deviceName,
+    userAgent: req.headers['user-agent'],
+    sessionExpiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
+  }).catch(() => {});
+  await remoteAccess.audit({ tvId: tv.id, actorId: req.user.id, action: 'paired a remote phone (code rotated)', kind: 'pairing' });
   const claimed = await store.getTv(tv.id);
   io.to(`tv:${tv.id}`).emit('tv:claimed', { tv: claimed });
   await emitPlayback(tv.id);
@@ -2533,7 +2571,7 @@ app.post('/api/tvs/:id/guest', auth, wrap(async (req, res) => {
   const tv = await requireTvOwner(req);
   const pin = String(req.body?.pin || '');
   if (!/^\d{4,8}$/.test(pin)) throw fail(400, 'Guest PIN must be 4-8 digits');
-  const hours = Math.max(1, Math.min(24, Number(req.body?.hours) || 6));
+  const hours = Math.max(1, Math.min(24 * 30, Number(req.body?.hours) || 6));
   let guestCode = code(6);
   while (await store.getGuestByCode(guestCode)) guestCode = code(6);
   const session = await store.createGuestSession({
@@ -2542,7 +2580,19 @@ app.post('/api/tvs/:id/guest', auth, wrap(async (req, res) => {
     name: String(req.body?.name || '').trim().slice(0, 60),
     expiresAt: new Date(Date.now() + hours * 60 * 60 * 1000),
   });
-  res.status(201).json({ guest: publicGuest(session), pin });
+  // v10.10: optional per-guest permissions stored as a grant.
+  let grant = null;
+  if (req.body?.permissions || req.body?.preset) {
+    const v1010 = require('./v1010');
+    grant = await store.v8Create('remote_grants', {
+      tvId: tv.id, userId: null, guestId: session.id,
+      name: session.name || 'Guest',
+      permissions: v1010.normalizePerms(req.body.permissions),
+      preset: req.body.preset || 'custom',
+      expiresAt: new Date(session.expiresAt).toISOString(), revoked: false,
+    }).catch(() => null);
+  }
+  res.status(201).json({ guest: publicGuest(session), pin, grant, link: `/remote?guest=${session.guestCode}` });
 }));
 
 app.get('/api/tvs/:id/guests', auth, wrap(async (req, res) => {
@@ -2560,9 +2610,25 @@ app.delete('/api/tvs/:id/guests/:guestId', auth, wrap(async (req, res) => {
 
 // Guest claims access with the code + PIN the owner gave them.
 app.post('/api/guest/claim', adminV8.guardFlag('guestMode', 'Guest remote mode'), wrap(async (req, res) => {
-  const session = await store.getGuestByCode(String(req.body?.guestCode || '').trim().toUpperCase());
-  if (!session) throw fail(404, 'Guest code not found — check the code from the TV owner');
-  if (!(await bcrypt.compare(String(req.body?.pin || ''), session.pinHash))) throw fail(401, 'Wrong PIN');
+  const guestCodeIn = String(req.body?.guestCode || '').trim().toUpperCase();
+  const attemptKey = `guest:${req.ip || 'ip'}:${guestCodeIn}`;
+  if (remoteAccess.limiter.blocked(attemptKey)) {
+    throw fail(429, 'Too many guest attempts — wait 10 minutes or ask the owner for a new link');
+  }
+  const session = await store.getGuestByCode(guestCodeIn);
+  if (!session) {
+    remoteAccess.limiter.fail(attemptKey);
+    throw fail(404, 'Guest code not found — check the code from the TV owner');
+  }
+  if (!(await bcrypt.compare(String(req.body?.pin || ''), session.pinHash))) {
+    const r = remoteAccess.limiter.fail(attemptKey);
+    if (r.suspicious) {
+      const tv0 = await store.getTv(session.tvId).catch(() => null);
+      if (tv0) await remoteAccess.alertOwner(tv0, '⚠️ Suspicious remote attempt', `Repeated wrong guest PIN for ${tv0.name || 'your TV'}.`);
+    }
+    throw fail(401, 'Wrong PIN');
+  }
+  remoteAccess.limiter.clear(attemptKey);
   assertGuestUsable(session);
   const tv = await store.getTv(session.tvId);
   if (!tv) throw fail(404, 'TV not found');
@@ -2573,10 +2639,17 @@ app.post('/api/guest/claim', adminV8.guardFlag('guestMode', 'Guest remote mode')
     { type: 'guest', guestId: session.id, tvId: tv.id, name },
     JWT_SECRET, { expiresIn },
   );
+  await remoteAccess.registerDevice({
+    tvId: tv.id, guestId: session.id, name: name || req.body?.deviceName,
+    userAgent: req.headers['user-agent'],
+    sessionExpiresAt: new Date(session.expiresAt).toISOString(),
+  }).catch(() => {});
+  await remoteAccess.audit({ tvId: tv.id, guestId: session.id, actorName: name || 'Guest', action: 'guest remote connected', kind: 'guest' });
+  const grant = await remoteAccess.grantFor({ guestId: session.id }).catch(() => null);
   const channels = tv.ownerId
     ? (await store.listChannelsForUser(tv.ownerId)).map((c) => decorateChannel(c, null, tv.ownerId))
     : [];
-  res.json({ token, tv, channels });
+  res.json({ token, tv, channels, permissions: grant?.permissions || null, expiresAt: session.expiresAt });
 }));
 
 app.get('/api/guest/channels', guestAuth, wrap(async (req, res) => {
@@ -2604,6 +2677,11 @@ app.get('/api/tvs/:id/playback', auth, wrap(async (req, res) => {
 
 app.post('/api/tvs/:id/remote', auth, wrap(async (req, res) => {
   res.json(await applyRemoteCommand(req.user.id, req.params.id, req.body || {}));
+}));
+// v10.10: guest HTTP command (socket remains primary; same authorization).
+app.post('/api/tvs/:id/guest-command', guestAuth, wrap(async (req, res) => {
+  if (req.guest.tvId !== req.params.id) throw fail(403, 'Guest session is for a different TV');
+  res.json(await applyRemoteCommand(null, req.params.id, req.body || {}, { guest: req.guest }));
 }));
 
 /* ---------- YouTube search: videos + channels (server-side key only) ---------- */
@@ -3436,6 +3514,7 @@ io.use(async (socket, next) => {
 
 io.on('connection', (socket) => {
   adminV8.presenceSocket(socket);
+  remoteAccess.socketHandlers(socket);
   if (socket.userId) socket.join(`user:${socket.userId}`); // reminder notifications
   // TV screen + every phone remote for that TV join the same room,
   // so 3 phones logged in at once all control (and see) the same TV.
@@ -3580,7 +3659,14 @@ async function backgroundTick() {
       backgroundTick.lastAdminJobsAt = Date.now();
       await adminV8.jobs();
       await adminV9.jobs(); // auto-close forgotten clock-outs
+      // AI daily briefing piggybacks on this 5-min admin tick (DB saver).
+      await aiTeam.maybeDaily('jobs').catch(() => null);
+      await aiTeam.runQueued().catch(() => 0);
     }
+    // 4) v10.10 scheduled remote scenes (London wall clock, once/minute;
+    // rides the existing tick — no extra DB polling job).
+    backgroundTick.lastSceneKey = await remoteAccess.runDueScenes(
+      tz.zonedParts(new Date()), backgroundTick.lastSceneKey);
   } catch (e) {
     console.error('background tick', e.message);
   } finally {
@@ -3627,6 +3713,8 @@ const aiV101 = createAiV101({
 });
 
 const v109routes = createV109({ app, store, io, auth, optionalAuth, wrap, fail, adminV8, requirePermission, logAdmin, sendPushToUsers, appUrl, requireChannelRole, staffUser, hasPermission });
+remoteAccess.setRunner(applyRemoteCommand, emitPlayback);
+remoteAccess.registerRoutes({ app, auth, optionalAuth, wrap, requireVerified });
 /* ---------- demo seed (in-memory mode only) ---------- */
 const hhmm = (offsetMinutes) => {
   // Broadcast-timezone wall time, matching how scheduleTime is read.

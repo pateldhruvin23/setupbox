@@ -14,6 +14,7 @@ import {
   AttendanceControlTab, OffersTab, ClockGate, FaceClockButton,
 } from './AdminV9.jsx';
 import { AdsAdmin, CricketAdmin } from './V109.jsx';
+import AiTeamTab from './AiTeam.jsx';
 import { AdminChannelHealth, AiSchedulerAdmin, AvailabilityEditor } from './AiV101.jsx';
 import './admin.css';
 
@@ -1024,6 +1025,7 @@ const SECTIONS = [
   ['advanced', 'Advanced analytics', I.chart, 'analytics.advanced', 'Dashboard'],
   ['users', 'Users', I.users, 'users.view', 'People'],
   ['employees', 'Employees', I.briefcase, null, 'People'],
+  ['ai-team', 'AI TEAM', I.briefcase, 'ai_team.view', 'People'],
   ['roles', 'Custom roles', I.shield, 'roles.manage', 'People'],
   ['activity', 'Employee activity', I.clock, 'activity.view', 'People'],
   ['tasks', 'Tasks', I.list, 'tasks.view', 'People'],
@@ -1064,6 +1066,7 @@ const TITLES = {
   advanced: ['Advanced analytics', 'Retention, funnel, searches, devices and countries.'],
   users: ['Users', 'Accounts, verification and bans.'],
   employees: ['Employees', 'Staff access with per-feature toggle switches.'],
+  'ai-team': ['AI TEAM', '8 AI employees operate Telnexa — major actions wait for your approval.'],
   roles: ['Custom roles', 'Build roles once, assign them to employees.'],
   activity: ['Employee activity', 'Who is online and what staff have done.'],
   tasks: ['Tasks', 'Assign work, track progress and deadlines.'],
@@ -1373,6 +1376,7 @@ export default function AdminPanel({ user }) {
             {tab === 'payroll' && <PayrollTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'offers' && can('offers.manage') && <OffersTab setError={setError} setNotice={setNotice} />}
             {tab === 'ads' && can('ads.manage') && <AdsAdmin />}
+            {tab === 'ai-team' && can('ai_team.view') && <AiTeamTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'cricket' && can('cricket.manage') && <CricketAdmin />}
             {tab === 'kb' && (can('kb.view') || can('kb.edit')) && <KbTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'meetings' && <MeetingsTab setError={setError} setNotice={setNotice} />}

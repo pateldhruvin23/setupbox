@@ -25,11 +25,11 @@ test('desktop wide layout, compact hero, EPG guide, remote side panel', () => {
   assert.match(css, /@media \(min-width:1920px\)/);
 });
 
-test('version 10.9.2 + SW v16, WhatsApp OTP still removed', () => {
+test('version 10.11.0 + SW v16, WhatsApp OTP still removed', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '10.9.2', rel);
+    assert.equal(JSON.parse(read(rel)).version, '10.11.0', rel);
   }
-  assert.match(read('server/src/index.js'), /VERSION = '10\.9\.2'/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v16/);
+  assert.match(read('server/src/index.js'), /VERSION = '10\.11\.0'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v18/);
   assert.equal(fs.existsSync(path.join(root, 'client/src/WhatsAppOtp.jsx')), false);
 });

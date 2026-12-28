@@ -28,6 +28,126 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.11.0 — AI Employees (Admin → AI TEAM)
+
+Includes all of v10.10.0 — push this one instead. No manual SQL, no new
+required env vars. SW cache `telnexa-shell-v18`. After pushing, create a
+**new Lightsail deployment** (Lightsail does not auto-pull `:latest`);
+the Vercel frontend updates first, so do the backend deployment straight
+after or the AI TEAM panel will 404 against the old backend.
+
+- **8 AI employees** operate Telnexa: Operations Manager (briefing,
+  routing, approval summary), Content Manager (channel health, gaps,
+  duplicates, broken shows, title proposals), YouTube Discovery (legal
+  proposals only), Creative & Thumbnail (banner/offer/trailer drafts),
+  Instagram & Social (captions, reel scripts, 7-day calendar — drafts
+  only, never auto-posts), Ads Manager (pacing, CTR/CPM/skip, fraud
+  flags, moderation), Support & Moderation (triage, reply drafts,
+  flags), Revenue & System Watch (premium, churn risk, promo usage,
+  health/DB/version alerts).
+- **Editable profiles:** name, role, avatar colour, on-duty, shift
+  (always or London hours), autonomy (Suggest / Approval / Auto-safe),
+  permission scopes, tasks, activity and performance from real records.
+- **Give-task box** in English or Hinglish — assign to the Operations
+  Manager (auto-routes) or a specific employee. Lifecycle:
+  queued → working → waiting/done/failed. Reports use real Telnexa
+  data; empty data is said plainly, never invented.
+- **Guardrails:** major actions (publish, post, send, delete, ban,
+  refund, price change, approve ad) ALWAYS wait in the Approval Inbox,
+  whatever the autonomy. Safe auto work is report/draft/flag only.
+  Approved items execute exactly where a safe payload exists (offer
+  publish, duplicate delete, ban, refund flag, price, message);
+  otherwise they are marked approved-manual with where to do it.
+  Social posting stays draft/manual — no Instagram account is
+  connected inside Telnexa. Every action/decision is audited.
+- **AI brain optional:** existing `GROQ_API_KEY` / `GEMINI_API_KEY` /
+  `OPENAI_API_KEY` only polish report summaries; built-in fallback
+  works with no key. YouTube live discovery needs `YOUTUBE_API_KEY`.
+- **DB-saver friendly:** daily Operations briefing piggybacks on
+  admin-open and the existing 5-minute admin jobs tick — no new
+  polling. Global Settings → AI Employees toggles + briefing hour.
+  Staff permissions: `ai_team.view` / `ai_team.manage` /
+  `ai_team.approve` (super admin has all; Manager preset excludes
+  approve). New collections auto-migrate in memory + Postgres.
+
+## v10.10.0 — Advanced remote access + strong ads
+
+Includes all of v10.9.2 — push this one instead. No manual SQL, no new
+required env vars. SW cache `telnexa-shell-v17`. After pushing, create a
+**new Lightsail deployment** (Lightsail does not auto-pull `:latest`);
+the Vercel frontend updates first, so do the backend deployment straight
+after or new panels will 404 against the old backend.
+
+### Remote audit (what was weak before v10.10)
+- Pairing code was static forever, claim attempts were not rate-limited,
+  and Postgres TV updates never persisted a new pairing code.
+- Guest PIN access had no per-guest permissions, no link/QR, no activity
+  log; only one owner-lock existed (no kids/party/approve modes).
+- No device list, online/last-seen, rename/revoke, session expiry,
+  multi-TV send, scenes, find-my-TV, touchpad/cursor, health, or audit.
+
+### Advanced remote (Remote page → Advanced remote)
+- **Device manager:** paired TVs + remote phones with online dot, last
+  seen, session expiry; rename TV (Living Room/Bedroom), revoke one
+  device, revoke all (also rotates pairing code).
+- **Permissions per person/guest:** change channel / volume only /
+  guide only / play-pause / no premium channels / kids-safe only, with
+  1 hour / tonight / 7 days expiry, guest link + QR (`/remote?guest=CODE`),
+  grants list + revoke, guest activity in the audit log.
+- **Lock modes:** owner only, kids lock (PIN to unlock, rate-limited),
+  party mode (guests channel+volume only), approve-request (guest asks,
+  owner approves/denies in-app + push).
+- **Multi-TV:** switcher, send channel to a specific TV, all-TVs sync.
+- **Scenes:** Movie Night / Kids Time / News Morning one tap
+  (channel category + exact volume + quality + subtitle note + lights
+  placeholder), custom scenes, daily scheduled scenes (London time,
+  rides the existing background tick — no extra DB polling).
+- **Find my TV:** big flashing code on TV + optional sound, TV pings
+  back, phone vibrates. **Touchpad:** swipe channel/volume, air-mouse
+  cursor pad for guide navigation, type from phone to TV search.
+- **Remote health:** live latency ms, quality label, last ack time,
+  reconnect status. **Security:** pairing code rotates after every
+  successful claim, claim/guest/kids-PIN attempts rate-limited with
+  suspicious-attempt alerts to the owner, full audit log
+  (who changed what, when). Global Settings toggles under
+  Admin → Global Settings → v10.10; staff permission `remote.manage`.
+- Locked TV rules, exact integer volume and unified live sync unchanged.
+  Honest limits: lights is a placeholder toast (no smart-home link yet);
+  phone vibration/sound depend on browser/PWA support; online presence
+  is socket-based on the single backend instance.
+
+### Strong ads (extra real)
+- **Lifecycle:** draft → pending_payment → pending_approval → active →
+  paused/completed/rejected, with illegal transitions blocked, owner
+  pause/resume, auto-complete on end date or booked views reached.
+- **Budget pacing:** daily budget £ and/or daily view cap, even pacing
+  through the day; start/end scheduling enforced at serve time.
+- **Viewable impressions only:** counted after the player is visible
+  for 2s+, matched to a one-time serve token; skip/complete/click
+  tracked separately. **Click-fraud protection:** one counted click
+  per user/device per ad per hour, impression dedupe, event rate limit.
+- **Targeting:** category, channel, audience, placement, daypart
+  (morning/afternoon/evening/night, London time), per-user frequency cap.
+- **A/B creatives:** optional Creative B, split delivery, auto winner
+  by CTR after 100 viewable views each. House-ad fallback by priority.
+- **Creative validation:** https/data media, 5MB upload cap, bumper
+  ≤6s, skippable ≤60s, TV aspect-ratio check, broken-link HEAD check.
+- **Advertiser dashboard:** viewable views, clicks, CTR, effective CPM,
+  skip rate, view-through rate, spent/remaining, per-day chart, A/B
+  results, CSV export, printable invoice/receipt page.
+- **Admin moderation queue:** waiting campaigns first, approve/pause/
+  reject with reason (advertiser notified), refund/credit-note flag
+  with amount + reason. Low-budget (90%) and ending-soon notifications.
+- **Pre-roll sequencing:** any video (TV, mobile live, catch-up, watch)
+  starts only after the ad completes — or after Skip (5s, skippable
+  format). Main video does not load/play behind the ad, no audio
+  overlap, "Your video will start after ad · Ns" countdown shown, then
+  playback auto-starts at the live edge (live) or resume point
+  (catch-up). Premium ad-free starts instantly. Mid-roll pauses the
+  main video and resumes after.
+- **Payments hardened:** Stripe webhook event dedupe + checkout-session
+  idempotence, so retries/return-URL confirms never double-activate.
+
 ## v10.9.2 — Admin ad-payment bypass + Stripe setup helper
 
 Includes all of v10.9.1 — push this one instead. No manual SQL. SW cache

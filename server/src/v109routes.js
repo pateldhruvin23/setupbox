@@ -22,24 +22,400 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
  app.delete('/api/takeovers/:id',auth,wrap(async(req,res)=>{const t=await store.v8Get('takeovers',req.params.id);if(!t||(t.ownerId!==req.user.id&&req.dbUser?.role!=='super_admin'))throw fail(404,'Takeover not found');await store.v8Delete('takeovers',t.id);res.json({ok:true})}));
  /* trailer */
  app.post('/api/channels/:id/trailer',auth,wrap(async(req,res)=>{guard('trailerMaker');await requireChannelRole(req.user.id,req.params.id,'editor');const ch=await store.getChannel(req.params.id);const shows=await store.listShows(req.params.id);const plan=v109.trailerPlan(ch,shows);const saved=await store.v8Create('channel_trailers',{channelId:ch.id,ownerId:req.user.id,plan,settings:req.body||{}});res.status(201).json({trailer:saved,plan,shareText:`▶️ ${ch.name} on Telnexa — ${plan.tagline}`})}));
- /* ads */
- app.get('/api/ads/rates',wrap(async(req,res)=>{res.json({rates:rates(),skipAfterSec:S().adSkipAfterSec??5,premiumAdFree:S().premiumAdFree!==false,approvalRequired:!!S().adApprovalRequired,stripeConfigured:!!stripeKey()})}));
- app.post('/api/ads/quote',wrap(async(req,res)=>{res.json({quote:v109.adPrice(req.body||{},rates())})}));
- app.post('/api/ads/apply',auth,wrap(async(req,res)=>{guard('ads');const ad=v109.normalizeAd(req.body||{},{},rates());if(!ad.business||!ad.title||!ad.mediaUrl)throw fail(400,'Business, ad title and media (upload or link) are required');if(ad.ctaUrl&&!/^https?:\/\//i.test(ad.ctaUrl)&&!ad.ctaUrl.startsWith('/'))throw fail(400,'CTA link must start with https:// or /');const saved=await store.v8Create('ad_campaigns',{...ad,ownerId:req.user.id,status:'pending_payment',paymentStatus:'unpaid'});res.status(201).json({ad:saved,message:'Ad saved. Pay to activate — after verified payment it is added automatically'+(S().adApprovalRequired?' after admin approval.':'.')})}));
- app.get('/api/ads/mine',auth,wrap(async(req,res)=>{const all=await store.v8List('ad_campaigns');res.json({ads:all.filter(a=>a.ownerId===req.user.id)})}));
- app.post('/api/ads/:id/checkout',auth,wrap(async(req,res)=>{const ad=await store.v8Get('ad_campaigns',req.params.id);if(!ad||ad.ownerId!==req.user.id)throw fail(404,'Ad not found');if(['paid','paid_bypass'].includes(ad.paymentStatus))throw fail(400,'Already paid / bypassed');const session=await stripe('/checkout/sessions',{mode:'payment',success_url:`${appUrl()}/advertise?ad=success&session_id={CHECKOUT_SESSION_ID}`,cancel_url:`${appUrl()}/advertise?ad=cancelled`,'line_items[0][quantity]':1,'line_items[0][price_data][currency]':'gbp','line_items[0][price_data][unit_amount]':ad.amountPence,'line_items[0][price_data][product_data][name]':`Telnexa ad: ${ad.title}`,'metadata[adId]':ad.id,'metadata[userId]':req.user.id});await store.v8Update('ad_campaigns',ad.id,{stripeSessionId:session.id});res.json({url:session.url})}));
- async function confirmAdSession(sessionId){const s=await stripe(`/checkout/sessions/${encodeURIComponent(sessionId)}`,{},'GET');const adId=s.metadata?.adId;if(!adId)throw fail(400,'Checkout is not linked to an ad');const ad=await store.v8Get('ad_campaigns',adId);if(!ad)throw fail(404,'Ad not found');if(!(s.payment_status==='paid'||s.status==='complete'))throw fail(402,'Payment not completed yet — ad not activated');if(ad.paymentStatus==='paid')return ad;return activateAd(ad,s.id)}
- app.post('/api/ads/confirm',auth,wrap(async(req,res)=>{const ad=await confirmAdSession(req.body?.sessionId);res.json({ad,message:ad.status==='active'?'Payment verified — your ad is live in rotation 🎉':'Payment verified — waiting admin approval.'})}));
- app.post('/api/ads/webhook',wrap(async(req,res)=>{const type=req.body?.type,id=req.body?.data?.object?.id;if(type==='checkout.session.completed'&&id&&stripeKey())await confirmAdSession(id).catch(e=>console.error('[ad webhook]',e.message));res.json({received:true})}));
- app.get('/api/ads/serve',optionalAuth,wrap(async(req,res)=>{guard('ads');const premium=req.dbUser?v9.isPremium(req.dbUser):false;const recent=req.user?(await store.v8List('ad_events')).filter(e=>e.userId===req.user.id&&e.type==='impression').map(e=>({adId:e.adId,at:new Date(e.createdAt||e.at).getTime()})):[];const ctx={premium,premiumAdFree:S().premiumAdFree!==false,channelId:req.query.channelId||null,category:req.query.category||null,placement:req.query.placement||'preroll',frequencyCapPerHour:S().adFrequencyCapPerHour??3,recent};const ads=(await store.v8List('ad_campaigns')).filter(a=>v109.adEligible(a,ctx));let ad=ads.sort((a,b)=>(a.impressionsServed||0)-(b.impressionsServed||0))[0]||null;let house=false;if(!ad){const offers=(await store.v8List('banners')).filter(b=>['ad','offer','announcement'].includes(b.kind)&&b.enabled!==false);const o=offers[0];if(o&&!premium){ad={id:`house:${o.id}`,title:o.title,mediaUrl:o.mediaUrl||'',mediaType:o.mediaType||'image',ctaUrl:o.ctaUrl||'/profile',ctaText:o.ctaText||'Open',format:'skippable',house:true};house=true}}res.json({ad,house,premium,skipAfterSec:S().adSkipAfterSec??5})}));
- app.post('/api/ads/:id/event',optionalAuth,wrap(async(req,res)=>{const type=['impression','click','skip','complete'].includes(req.body?.type)?req.body.type:'impression';await store.v8Create('ad_events',{adId:req.params.id,userId:req.user?.id||null,type,at:new Date().toISOString()});if(!String(req.params.id).startsWith('house:')){const ad=await store.v8Get('ad_campaigns',req.params.id);if(ad)await store.v8Update('ad_campaigns',ad.id,{impressionsServed:(ad.impressionsServed||0)+(type==='impression'?1:0),clicks:(ad.clicks||0)+(type==='click'?1:0)})}res.json({ok:true})}));
- const canBypass=req=>!!(hasPermission&&staffUser&&hasPermission(staffUser(req),'ads.manage'));
- async function bypassAd(req,ad){if(!ad)throw fail(404,'Ad not found');if(ad.paymentStatus==='paid'||ad.paymentStatus==='paid_bypass')throw fail(400,'Ad already paid / bypassed');if(ad.status==='rejected')throw fail(400,'Rejected ad cannot be activated — un-reject first');const u=await store.v8Update('ad_campaigns',ad.id,v109.bypassPatch(ad,req.dbUser||req.user,req.body?.reason));await logAdmin(req,'ads.bypass_payment','ad',ad.id,{title:ad.title,business:ad.business,bypassedAmountGbp:ad.amountGbp,ownerId:ad.ownerId}).catch(()=>{});io.emit('ads:updated',{});io.to(`user:${ad.ownerId}`).emit('notification',{title:'📣 Your ad is live',body:`"${ad.title}" was activated by admin (payment bypassed).`,url:'/advertise'});if(ad.ownerId&&ad.ownerId!==req.user.id)sendPushToUsers([ad.ownerId],{title:'📣 Your ad is live',body:`"${ad.title}" was activated by admin (payment bypassed).`,url:'/advertise'},'announcements');return u}
- app.post('/api/admin/ads/:id/bypass-payment',auth,requirePermission('ads.manage'),wrap(async(req,res)=>{const ad=await store.v8Get('ad_campaigns',req.params.id);const u=await bypassAd(req,ad);res.json({ad:u,message:'Payment bypassed — ad is live in rotation 🎉'})}));
- app.post('/api/ads/:id/bypass-payment',auth,wrap(async(req,res)=>{if(!canBypass(req))throw fail(403,'Only an admin with Ad campaigns permission can bypass payment','permission_denied');const ad=await store.v8Get('ad_campaigns',req.params.id);if(!ad||ad.ownerId!==req.user.id)throw fail(404,'Ad not found');const u=await bypassAd(req,ad);res.json({ad:u,message:'Payment bypassed — your ad is live 🎉'})}));
- app.get('/api/admin/stripe-status',auth,wrap(async(req,res)=>{const ok=hasPermission&&staffUser&&['ads.manage','billing.view','billing.manage','health.view'].some(k=>hasPermission(staffUser(req),k));if(!ok)throw fail(403,'You do not have permission: ads.manage','permission_denied');res.json({stripe:v109.stripeStatus(process.env,process.env.PUBLIC_API_URL||'')})}));
- app.get('/api/admin/ads',auth,requirePermission('ads.manage'),wrap(async(req,res)=>{res.json({ads:await store.v8List('ad_campaigns')})}));
- app.patch('/api/admin/ads/:id',auth,requirePermission('ads.manage'),wrap(async(req,res)=>{const ad=await store.v8Get('ad_campaigns',req.params.id);if(!ad)throw fail(404,'Ad not found');const status=['active','paused','rejected','pending_approval','refund_flagged'].includes(req.body?.status)?req.body.status:ad.status;if(status==='active'&&!['paid','paid_bypass'].includes(ad.paymentStatus))throw fail(400,'Cannot activate unpaid ad');const u=await store.v8Update('ad_campaigns',ad.id,{status,adminNote:String(req.body?.adminNote||'').slice(0,300)});await logAdmin(req,'ads.'+status,'ad',ad.id,{title:ad.title}).catch(()=>{});res.json({ad:u})}));
+ /* ads — v10.10 strong: lifecycle/pacing/viewable/fraud/stats */
+ const adsx = require('./ads1010');
+ const crypto = require('crypto');
+ async function adStats(ad) {
+   const events = await store.v8List('ad_events');
+   return adsx.statsFor(ad, events);
+ }
+ async function refreshLifecycle(ad) {
+   if (!ad || ad.status !== 'active') return ad;
+   const done = adsx.completionCheck(ad, await adStats(ad));
+   if (!done) return ad;
+   const u = await store.v8Update('ad_campaigns', ad.id,
+     { status: 'completed', completedAt: new Date().toISOString() });
+   notifyOwner(u, '📣 Ad completed', `"${u.title}" finished (${u.impressionsServed || 0} views).`);
+   return u;
+ }
+ function notifyOwner(ad, title, body) {
+   io.to(`user:${ad.ownerId}`).emit('notification', { title, body, url: '/advertise' });
+   if (ad.ownerId) sendPushToUsers([ad.ownerId], { title, body, url: '/advertise' }, 'announcements');
+ }
+ async function maybeNotifyLow(ad) {
+   const stats = await adStats(ad);
+   const patch = {};
+   if (ad.impressions && stats.impressions >= ad.impressions * 0.9 && !ad.notifiedLowBudget) {
+     patch.notifiedLowBudget = true;
+     notifyOwner(ad, '⚠️ Ad budget nearly used',
+       `"${ad.title}" has used 90% of its ${ad.impressions} views.`);
+   }
+   if (ad.endsAt && new Date(ad.endsAt) - Date.now() < 86400000
+     && new Date(ad.endsAt) > Date.now() && !ad.notifiedEnding) {
+     patch.notifiedEnding = true;
+     notifyOwner(ad, '⏰ Ad ending soon', `"${ad.title}" ends within 24 hours.`);
+   }
+   if (Object.keys(patch).length) await store.v8Update('ad_campaigns', ad.id, patch);
+ }
+ async function checkMediaLink(url) {
+   if (!url || url.startsWith('data:')) return null;
+   try {
+     const ctrl = new AbortController();
+     const t = setTimeout(() => ctrl.abort(), 4000);
+     const r = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' });
+     clearTimeout(t);
+     if (r.status >= 400) return `Media link returned ${r.status} — check the link works`;
+   } catch { return null; } // network hiccup: warn-free, creative check still applies
+   return null;
+ }
+ function normalizeAdStrong(body, base = {}) {
+   const ad = v109.normalizeAd(body || {}, base, rates());
+   ad.dailyBudgetGbp = Math.max(0, Number(body?.dailyBudgetGbp ?? base.dailyBudgetGbp) || 0);
+   ad.dailyCapImpressions = Math.max(0, Math.floor(Number(body?.dailyCapImpressions ?? base.dailyCapImpressions) || 0));
+   ad.pacing = ['even', 'asap'].includes(body?.pacing) ? body.pacing : (base.pacing || 'asap');
+   ad.dayparts = (Array.isArray(body?.dayparts) ? body.dayparts : base.dayparts || [])
+     .filter((d) => adsx.DAYPARTS[d]);
+   ad.frequencyCapPerHour = Math.max(1, Math.min(20,
+     Number(body?.frequencyCapPerHour ?? base.frequencyCapPerHour) || (S().adFrequencyCapPerHour ?? 3)));
+   ad.creativeMeta = body?.creativeMeta || base.creativeMeta || {};
+   ad.creativeB = body?.creativeB?.mediaUrl ? {
+     mediaUrl: String(body.creativeB.mediaUrl).slice(0, 3000000),
+     mediaType: body.creativeB.mediaType === 'video' ? 'video' : 'image',
+     title: String(body.creativeB.title || '').slice(0, 120),
+     ctaUrl: String(body.creativeB.ctaUrl || '').slice(0, 2048),
+   } : (base.creativeB || null);
+   ad.priority = Math.max(0, Math.min(100, Number(body?.priority ?? base.priority) || 0));
+   return ad;
+ }
+ app.get('/api/ads/rates', wrap(async (req, res) => {
+   res.json({ rates: rates(), skipAfterSec: S().adSkipAfterSec ?? 5,
+     premiumAdFree: S().premiumAdFree !== false,
+     approvalRequired: !!S().adApprovalRequired, stripeConfigured: !!stripeKey(),
+     lifecycle: Object.keys(adsx.LIFECYCLE) });
+ }));
+ app.post('/api/ads/quote', wrap(async (req, res) => {
+   res.json({ quote: v109.adPrice(req.body || {}, rates()),
+     dailyCap: adsx.dailyCap(normalizeAdStrong(req.body || {}), rates()) });
+ }));
+ app.post('/api/ads/apply', auth, wrap(async (req, res) => {
+   guard('ads');
+   const ad = normalizeAdStrong(req.body || {});
+   if (!ad.business || !ad.title || !ad.mediaUrl) {
+     throw fail(400, 'Business, ad title and media (upload or link) are required');
+   }
+   if (ad.ctaUrl && !/^https?:\/\//i.test(ad.ctaUrl) && !ad.ctaUrl.startsWith('/')) {
+     throw fail(400, 'CTA link must start with https:// or /');
+   }
+   const check = adsx.validateCreative(ad);
+   if (!check.ok) throw fail(400, check.errors.join('. '), 'creative_invalid');
+   const broken = await checkMediaLink(ad.mediaUrl);
+   if (broken) throw fail(400, broken, 'creative_broken_link');
+   const draft = !!req.body?.draft;
+   const saved = await store.v8Create('ad_campaigns', {
+     ...ad, ownerId: req.user.id,
+     status: draft ? 'draft' : 'pending_payment', paymentStatus: 'unpaid',
+     creativeWarnings: check.warnings,
+   });
+   res.status(201).json({ ad: saved, warnings: check.warnings,
+     message: draft ? 'Draft saved — submit when ready.'
+       : 'Ad saved. Pay to activate — after verified payment it is added automatically'
+         + (S().adApprovalRequired ? ' after admin approval.' : '.') });
+ }));
+ app.patch('/api/ads/:id', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   if (!['draft', 'pending_payment', 'rejected'].includes(ad.status)) {
+     throw fail(400, `A ${ad.status} campaign cannot be edited — pause it or create a new one`);
+   }
+   const next = normalizeAdStrong({ ...ad, ...(req.body || {}) }, ad);
+   const check = adsx.validateCreative(next);
+   if (!check.ok) throw fail(400, check.errors.join('. '), 'creative_invalid');
+   const u = await store.v8Update('ad_campaigns', ad.id,
+     { ...next, status: ad.status === 'rejected' ? 'draft' : ad.status, creativeWarnings: check.warnings });
+   res.json({ ad: u, warnings: check.warnings });
+ }));
+ app.post('/api/ads/:id/submit', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   if (!adsx.canTransition(ad.status, 'pending_payment')) {
+     throw fail(400, `Cannot submit a ${ad.status} campaign`);
+   }
+   const u = await store.v8Update('ad_campaigns', ad.id, { status: 'pending_payment' });
+   res.json({ ad: u, message: 'Submitted — pay to activate.' });
+ }));
+ app.post('/api/ads/:id/pause', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   const to = req.body?.paused === false ? 'active' : 'paused';
+   if (!adsx.canTransition(ad.status, to)) throw fail(400, `Cannot move ${ad.status} → ${to}`);
+   if (to === 'active' && !['paid', 'paid_bypass'].includes(ad.paymentStatus)) {
+     throw fail(400, 'Cannot activate unpaid ad');
+   }
+   const u = await store.v8Update('ad_campaigns', ad.id, { status: to });
+   res.json({ ad: u });
+ }));
+ app.get('/api/ads/mine', auth, wrap(async (req, res) => {
+   const all = await store.v8List('ad_campaigns');
+   const mine = [];
+   for (const a of all.filter((x) => x.ownerId === req.user.id)) {
+     const fresh = await refreshLifecycle(a);
+     mine.push({ ...fresh, stats: await adStats(fresh) });
+   }
+   res.json({ ads: mine });
+ }));
+ app.get('/api/ads/:id/stats', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   const admin = hasPermission && staffUser && hasPermission(staffUser(req), 'ads.manage');
+   if (!ad || (ad.ownerId !== req.user.id && !admin)) throw fail(404, 'Ad not found');
+   res.json({ ad, stats: await adStats(ad) });
+ }));
+ app.get('/api/ads/:id/invoice', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   const admin = hasPermission && staffUser && hasPermission(staffUser(req), 'ads.manage');
+   if (!ad || (ad.ownerId !== req.user.id && !admin)) throw fail(404, 'Ad not found');
+   res.json({ invoice: adsx.invoiceFor(ad, await adStats(ad)) });
+ }));
+ app.get('/api/ads/:id/stats.csv', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   res.setHeader('Content-Type', 'text/csv');
+   res.setHeader('Content-Disposition', `attachment; filename="telnexa-ad-${ad.id}.csv"`);
+   res.send(adsx.csvFor(ad, await adStats(ad)));
+ }));
+ app.post('/api/ads/:id/checkout', auth, wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   if (['paid', 'paid_bypass'].includes(ad.paymentStatus)) throw fail(400, 'Already paid / bypassed');
+   if (ad.status === 'draft') throw fail(400, 'Submit the draft first, then pay');
+   const session = await stripe('/checkout/sessions', {
+     mode: 'payment',
+     success_url: `${appUrl()}/advertise?ad=success&session_id={CHECKOUT_SESSION_ID}`,
+     cancel_url: `${appUrl()}/advertise?ad=cancelled`,
+     'line_items[0][quantity]': 1,
+     'line_items[0][price_data][currency]': 'gbp',
+     'line_items[0][price_data][unit_amount]': ad.amountPence,
+     'line_items[0][price_data][product_data][name]': `Telnexa ad: ${ad.title}`,
+     'metadata[adId]': ad.id, 'metadata[userId]': req.user.id,
+   });
+   await store.v8Update('ad_campaigns', ad.id, { stripeSessionId: session.id });
+   res.json({ url: session.url });
+ }));
+ async function confirmAdSession(sessionId) {
+   const s = await stripe(`/checkout/sessions/${encodeURIComponent(sessionId)}`, {}, 'GET');
+   const adId = s.metadata?.adId;
+   if (!adId) throw fail(400, 'Checkout is not linked to an ad');
+   const ad = await store.v8Get('ad_campaigns', adId);
+   if (!ad) throw fail(404, 'Ad not found');
+   if (!(s.payment_status === 'paid' || s.status === 'complete')) {
+     throw fail(402, 'Payment not completed yet — ad not activated');
+   }
+   // Idempotent: same session confirmed twice (webhook + return URL) = once.
+   if (ad.paymentStatus === 'paid'
+     && (ad.processedStripeSessions || []).includes(s.id)) return ad;
+   if (ad.paymentStatus === 'paid') return ad;
+   const u = await activateAd(ad, s.id);
+   await store.v8Update('ad_campaigns', ad.id, {
+     processedStripeSessions: [...(ad.processedStripeSessions || []), s.id],
+     paidAmountGbp: ad.amountGbp, paidAmountPence: ad.amountPence,
+   });
+   notifyOwner(u, '📣 Your ad is live', `"${u.title}" payment verified — now in rotation.`);
+   return store.v8Get('ad_campaigns', ad.id);
+ }
+ app.post('/api/ads/confirm', auth, wrap(async (req, res) => {
+   const ad = await confirmAdSession(req.body?.sessionId);
+   res.json({ ad, message: ad.status === 'active'
+     ? 'Payment verified — your ad is live in rotation 🎉'
+     : 'Payment verified — waiting admin approval.' });
+ }));
+ app.post('/api/ads/webhook', wrap(async (req, res) => {
+   const type = req.body?.type; const id = req.body?.data?.object?.id;
+   const eventId = req.body?.id;
+   // Webhook event dedupe: Stripe retries must not double-activate.
+   if (eventId) {
+     const seen = await store.v8List('ad_events');
+     if (seen.some((e) => e.type === 'webhook' && e.webhookEventId === eventId)) {
+       return res.json({ received: true, duplicate: true });
+     }
+     await store.v8Create('ad_events',
+       { adId: 'webhook', type: 'webhook', webhookEventId: eventId, counted: false, at: new Date().toISOString() });
+   }
+   if (type === 'checkout.session.completed' && id && stripeKey()) {
+     await confirmAdSession(id).catch((e) => console.error('[ad webhook]', e.message));
+   }
+   res.json({ received: true });
+ }));
+ app.get('/api/ads/serve', optionalAuth, wrap(async (req, res) => {
+   guard('ads');
+   const premium = req.dbUser ? v9.isPremium(req.dbUser) : false;
+   const events = await store.v8List('ad_events');
+   const recent = req.user ? events
+     .filter((e) => e.userId === req.user.id && e.type === 'impression' && e.counted !== false)
+     .map((e) => ({ adId: e.adId, at: new Date(e.createdAt || e.at).getTime() })) : [];
+   const today = new Date().toISOString().slice(0, 10);
+   const ctx = { premium, premiumAdFree: S().premiumAdFree !== false,
+     channelId: req.query.channelId || null, category: req.query.category || null,
+     placement: req.query.placement || 'preroll',
+     frequencyCapPerHour: S().adFrequencyCapPerHour ?? 3, recent };
+   const hour = adsx.londonHour();
+   const candidates = [];
+   for (const a of await store.v8List('ad_campaigns')) {
+     const fresh = await refreshLifecycle(a);
+     const perAdCtx = { ...ctx, frequencyCapPerHour: fresh.frequencyCapPerHour || ctx.frequencyCapPerHour };
+     if (!v109.adEligible(fresh, perAdCtx)) continue;
+     if (!adsx.daypartOk(fresh.dayparts, hour)) continue;
+     const todayImpressions = events.filter((e) => e.adId === fresh.id
+       && e.type === 'impression' && e.counted !== false
+       && String(e.at || e.createdAt || '').slice(0, 10) === today).length;
+     if (!adsx.pacingOk(fresh, todayImpressions, new Date(), rates()).ok) continue;
+     candidates.push(fresh);
+   }
+   candidates.sort((a, b) => (b.priority || 0) - (a.priority || 0)
+     || (a.impressionsServed || 0) - (b.impressionsServed || 0));
+   let ad = candidates[0] || null; let house = false;
+   if (!ad) {
+     const offers = (await store.v8List('banners'))
+       .filter((b) => ['ad', 'offer', 'announcement'].includes(b.kind) && b.enabled !== false)
+       .sort((a, b) => (b.priority || 0) - (a.priority || 0));
+     const o = offers[0];
+     if (o && !premium) {
+       ad = { id: `house:${o.id}`, title: o.title, mediaUrl: o.mediaUrl || '',
+         mediaType: o.mediaType || 'image', ctaUrl: o.ctaUrl || '/profile',
+         ctaText: o.ctaText || 'Open', format: 'skippable', house: true };
+       house = true;
+     }
+   }
+   let variant = 'A'; let serveToken = null;
+   if (ad && !house) {
+     const stats = adsx.statsFor(ad, events);
+     if (ad.creativeB?.mediaUrl) {
+       variant = stats.ab.winner
+         || (stats.ab.a.impressions <= stats.ab.b.impressions ? 'A' : 'B');
+     }
+     serveToken = crypto.randomBytes(12).toString('hex');
+     await store.v8Create('ad_events', { adId: ad.id, type: 'serve', variant,
+       serveToken, userId: req.user?.id || null, counted: false, at: new Date().toISOString() });
+     if (variant === 'B') {
+       ad = { ...ad, mediaUrl: ad.creativeB.mediaUrl, mediaType: ad.creativeB.mediaType,
+         title: ad.creativeB.title || ad.title, ctaUrl: ad.creativeB.ctaUrl || ad.ctaUrl };
+     }
+   }
+   res.json({ ad, house, premium, variant, serveToken, skipAfterSec: S().adSkipAfterSec ?? 5 });
+ }));
+ app.post('/api/ads/:id/event', optionalAuth, wrap(async (req, res) => {
+   const type = ['impression', 'click', 'skip', 'complete'].includes(req.body?.type)
+     ? req.body.type : 'impression';
+   const adId = req.params.id;
+   const events = await store.v8List('ad_events');
+   // Rate limit: max 60 events/min per identity.
+   const who = req.user?.id || req.body?.deviceId || req.ip || 'anon';
+   const recentCount = events.filter((e) => (e.userId === who || e.deviceId === who)
+     && Date.now() - new Date(e.at || e.createdAt).getTime() < 60000).length;
+   if (recentCount >= 60) throw fail(429, 'Too many ad events — slow down');
+   let counted = true; let reason = null;
+   if (type === 'impression' && !adsx.viewable(req.body || {})) {
+     counted = false; reason = 'not_viewable';
+   }
+   // Serve-token check for paid ads: impression must match a real serve.
+   let variant = req.body?.variant === 'B' ? 'B' : 'A';
+   if (req.body?.serveToken) {
+     const serve = events.find((e) => e.type === 'serve' && e.serveToken === req.body.serveToken);
+     if (!serve || serve.adId !== adId) { counted = false; reason = 'bad_serve_token'; }
+     else variant = serve.variant || variant;
+   }
+   const key = adsx.dedupeKey({ adId, type, userId: req.user?.id,
+     deviceId: req.body?.deviceId, ip: req.ip });
+   if (counted && adsx.isDuplicate(events, key)) { counted = false; reason = 'duplicate'; }
+   await store.v8Create('ad_events', { adId, userId: req.user?.id || null,
+     deviceId: req.body?.deviceId || null, type, variant, counted, reason,
+     dedupeKey: key, watchSec: Number(req.body?.watchSec) || 0,
+     at: new Date().toISOString() });
+   if (counted && !String(adId).startsWith('house:')) {
+     const ad = await store.v8Get('ad_campaigns', adId);
+     if (ad) {
+       await store.v8Update('ad_campaigns', ad.id, {
+         impressionsServed: (ad.impressionsServed || 0) + (type === 'impression' ? 1 : 0),
+         clicks: (ad.clicks || 0) + (type === 'click' ? 1 : 0),
+         skips: (ad.skips || 0) + (type === 'skip' ? 1 : 0),
+         completes: (ad.completes || 0) + (type === 'complete' ? 1 : 0),
+       });
+       if (type === 'impression') await maybeNotifyLow(ad).catch(() => {});
+     }
+   }
+   res.json({ ok: true, counted, reason });
+ }));
+ const canBypass = (req) => !!(hasPermission && staffUser && hasPermission(staffUser(req), 'ads.manage'));
+ async function bypassAd(req, ad) {
+   if (!ad) throw fail(404, 'Ad not found');
+   if (ad.paymentStatus === 'paid' || ad.paymentStatus === 'paid_bypass') throw fail(400, 'Ad already paid / bypassed');
+   if (ad.status === 'rejected') throw fail(400, 'Rejected ad cannot be activated — un-reject first');
+   if (ad.status === 'draft') throw fail(400, 'Draft ad must be submitted before bypass activation');
+   const u = await store.v8Update('ad_campaigns', ad.id,
+     v109.bypassPatch(ad, req.dbUser || req.user, req.body?.reason));
+   await logAdmin(req, 'ads.bypass_payment', 'ad', ad.id,
+     { title: ad.title, business: ad.business, bypassedAmountGbp: ad.amountGbp, ownerId: ad.ownerId }).catch(() => {});
+   io.emit('ads:updated', {});
+   notifyOwner(u, '📣 Your ad is live', `"${u.title}" was activated by admin (payment bypassed).`);
+   return u;
+ }
+ app.post('/api/admin/ads/:id/bypass-payment', auth, requirePermission('ads.manage'), wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   const u = await bypassAd(req, ad);
+   res.json({ ad: u, message: 'Payment bypassed — ad is live in rotation 🎉' });
+ }));
+ app.post('/api/ads/:id/bypass-payment', auth, wrap(async (req, res) => {
+   if (!canBypass(req)) throw fail(403, 'Only an admin with Ad campaigns permission can bypass payment', 'permission_denied');
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad || ad.ownerId !== req.user.id) throw fail(404, 'Ad not found');
+   const u = await bypassAd(req, ad);
+   res.json({ ad: u, message: 'Payment bypassed — your ad is live 🎉' });
+ }));
+ app.get('/api/admin/stripe-status', auth, wrap(async (req, res) => {
+   const ok = hasPermission && staffUser && ['ads.manage', 'billing.view', 'billing.manage', 'health.view']
+     .some((k) => hasPermission(staffUser(req), k));
+   if (!ok) throw fail(403, 'You do not have permission: ads.manage', 'permission_denied');
+   res.json({ stripe: v109.stripeStatus(process.env, process.env.PUBLIC_API_URL || '') });
+ }));
+ app.get('/api/admin/ads', auth, requirePermission('ads.manage'), wrap(async (req, res) => {
+   const all = await store.v8List('ad_campaigns');
+   const ads = [];
+   for (const a of all) {
+     const fresh = await refreshLifecycle(a);
+     ads.push({ ...fresh, stats: await adStats(fresh) });
+   }
+   const queue = ads.filter((a) => ['pending_approval', 'pending_payment'].includes(a.status));
+   res.json({ ads, moderationQueue: queue });
+ }));
+ app.patch('/api/admin/ads/:id', auth, requirePermission('ads.manage'), wrap(async (req, res) => {
+   const ad = await store.v8Get('ad_campaigns', req.params.id);
+   if (!ad) throw fail(404, 'Ad not found');
+   const status = ['active', 'paused', 'rejected', 'pending_approval', 'refund_flagged', 'completed']
+     .includes(req.body?.status) ? req.body.status : ad.status;
+   if (status !== ad.status && !adsx.canTransition(ad.status, status)
+     && !(ad.status === 'pending_payment' && status === 'rejected')) {
+     throw fail(400, `Cannot move campaign ${ad.status} → ${status}`);
+   }
+   if (status === 'active' && !['paid', 'paid_bypass'].includes(ad.paymentStatus)) {
+     throw fail(400, 'Cannot activate unpaid ad');
+   }
+   const patch = { status, adminNote: String(req.body?.adminNote || '').slice(0, 300) };
+   if (status === 'rejected') {
+     patch.rejectionReason = String(req.body?.reason || req.body?.adminNote || 'Not approved').slice(0, 300);
+     patch.rejectedAt = new Date().toISOString();
+   }
+   if (status === 'refund_flagged') {
+     patch.creditNote = {
+       amountGbp: Math.max(0, Number(req.body?.creditAmountGbp) || Number(ad.amountGbp) || 0),
+       reason: String(req.body?.reason || 'Refund / credit flagged by admin').slice(0, 300),
+       at: new Date().toISOString(), by: req.user.id,
+     };
+   }
+   const u = await store.v8Update('ad_campaigns', ad.id, patch);
+   await logAdmin(req, 'ads.' + status, 'ad', ad.id, { title: ad.title, reason: patch.rejectionReason || patch.creditNote?.reason }).catch(() => {});
+   notifyOwner(u, `📣 Ad ${status.replace('_', ' ')}`,
+     `"${u.title}" is now ${status}.${patch.rejectionReason ? ` Reason: ${patch.rejectionReason}` : ''}`);
+   io.emit('ads:updated', {});
+   res.json({ ad: u });
+ }));
  return{confirmAdSession};
 }
 module.exports={createV109};

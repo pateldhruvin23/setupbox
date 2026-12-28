@@ -199,7 +199,13 @@ export default function MobileTv({ user }) {
   const [favourites, setFavourites] = useState(() => loadPrefs().favourites);
   const [lastChannelId, setLastChannelId] = useState('');
   const [gestureHint, setGestureHint] = useState('');
-  const [adDone,setAdDone]=useState(false); const [infoOn,setInfoOn]=useState(false); const [preview,setPreview]=useState(null); const midAdRef=useRef(false); const [midAd,setMidAd]=useState(false);
+  // v10.10 pre-roll sequencing: main video does not load/play behind
+  // the ad. Premium starts instantly; free viewers finish/skip the ad
+  // first, then playback joins the live edge / catch-up resume point.
+  const premiumUser = isPremiumUser(user);
+  const [adDone,setAdDone]=useState(false);
+  const adGateOpen = premiumUser || adDone;
+  const adGateRef = useRef(false); adGateRef.current = adGateOpen; const [infoOn,setInfoOn]=useState(false); const [preview,setPreview]=useState(null); const midAdRef=useRef(false); const [midAd,setMidAd]=useState(false);
   const [mode, setMode] = useState(MODE_LIVE); // 'live' (like TV) | 'catchup' (seekable)
   const [pausedLive, setPausedLive] = useState(false);
   const [captionsOn, setCaptionsOn] = useCaptions(user); // OFF by default
@@ -237,7 +243,7 @@ export default function MobileTv({ user }) {
   const serverNowMs = useCallback(() => Date.now() + skewRef.current, []);
   stateRef.current = {
     channel, show, shows, showIndex, playing, volume, muted, quality, speed,
-    mode, liveProgramme,
+    mode, liveProgramme, user,
   };
   usePlaybackAnalytics({ channelId: channel?.id, showId: show?.id, playing });
 
@@ -397,6 +403,7 @@ export default function MobileTv({ user }) {
   }, [pause, play, pokeControls, liveEdgeSec, seekTo, showToast]);
   const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show)});
   useEffect(()=>{if(!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
+  useEffect(()=>{ if(!adGateOpen || midAd) pause(); },[adGateOpen,midAd,pause]);
   const userSeek = useCallback((seconds) => {
     if (!canSeek(modeRef.current)) {
       showToast('LIVE — you can\'t seek on a live channel');
@@ -428,6 +435,7 @@ export default function MobileTv({ user }) {
     const { shows: list, showIndex: i } = stateRef.current;
     if (!list?.length) return;
     const next = list[(i + delta + list.length) % list.length];
+    if (!isLiveMode(modeRef.current) && !isPremiumUser(stateRef.current.user)) setAdDone(false);
     setShowId(next.id);
     showToast(next.title);
     pokeControls();
@@ -448,6 +456,7 @@ export default function MobileTv({ user }) {
     setPausedLive(false);
     setSpeed(1);
     setChannelId(c.id);
+    if (!premiumUser) setAdDone(false); // pre-roll before new channel
     const liveShowId = liveProgrammeOf(c)?.showId;
     const pick = c.shows.find((s) => s.id === liveShowId)
       || entryShow(c.schedule?.now) || c.shows[0];
@@ -530,6 +539,7 @@ export default function MobileTv({ user }) {
   /* YouTube player: created once, reused across shows. Inline only:
      controls=0, no fullscreen button, playsinline, click shield on top. */
   useEffect(() => {
+    if (!adGateOpen) return undefined; // ad first — do not load main video
     if (type !== 'youtube' || !show?.youtubeVideoId) return undefined;
     let cancelled = false;
     loadYouTubeApi().then((YT) => {
@@ -573,10 +583,11 @@ export default function MobileTv({ user }) {
       });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [type, show?.youtubeVideoId, stepShow, startPositionFor]);
+  }, [type, show?.youtubeVideoId, stepShow, startPositionFor, adGateOpen]);
 
   /* HTML5 / HLS player. */
   useEffect(() => {
+    if (!adGateOpen) return undefined; // ad first — no load/audio behind ad
     const video = videoRef.current;
     if (!video || !show || type === 'youtube' || type === 'embed') return undefined;
     const url = sourceUrl(show);
@@ -613,7 +624,7 @@ export default function MobileTv({ user }) {
       hlsRef.current?.destroy();
       hlsRef.current = null;
     };
-  }, [type, show?.id, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [type, show?.id, showToast, adGateOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Progress ticker */
   useEffect(() => {
@@ -920,7 +931,7 @@ export default function MobileTv({ user }) {
             onPause={() => setPlaying(false)}
             onEnded={() => handleEndedRef.current()} />
         )}
-        {type === 'embed' && show && (
+        {type === 'embed' && show && adGateOpen && (
           <iframe className="mtv-embed" title={show.title} src={sourceUrl(show)}
             allow="autoplay; encrypted-media" allowFullScreen={false} />
         )}
@@ -954,8 +965,8 @@ export default function MobileTv({ user }) {
         </div>
       )}
 
-      {!adDone && show && <AdPlayer placement="preroll" channelId={channel?.id} category={channel?.category} onDone={()=>setAdDone(true)} />}
-      {midAd && <AdPlayer placement="midroll" channelId={channel?.id} category={channel?.category} onDone={()=>setMidAd(false)} />}
+      {!premiumUser && !adDone && show && <AdPlayer placement="preroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setAdDone(true); if(live){const edge=liveEdgeSec(); if(edge!==null) setTimeout(()=>seekTo(edge),350);} }} />}
+      {midAd && <AdPlayer placement="midroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setMidAd(false); play();}} />}
       {bg.notice}<TakeoverOverlay channelId={channel?.id} />
       {infoOn && live && channel && <div className="tv-info-banner" role="status">{channel.logoUrl&&<img src={channel.logoUrl} alt="" width="54" height="54"/>}<div><strong>{channel.channelNumber} · {channel.name} <span className="mtv-live-badge"><i/>LIVE</span></strong><div>Now: {show?.title} {liveProgramme?`${fmtClock(liveProgramme.startsAt)}–${fmtClock(liveProgramme.endsAt)}`:''}</div><div>Next: {entryShow(channel.schedule?.next)?.title||'—'}</div><div className="mtv-live-progress"><i style={{width:`${progress}%`}}/></div></div></div>}
       {toast && <div className="mtv-toast" role="status">{toast}</div>}

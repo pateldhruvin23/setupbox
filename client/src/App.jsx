@@ -38,7 +38,8 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
-import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin } from './V109.jsx';
+import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser } from './V109.jsx';
+import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 
 /* ------------------------------------------------------------------ */
@@ -353,6 +354,15 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   const [menuOpen, setMenuOpen] = useState(false);
   const [reminders, setReminders] = useState([]);
   const [toast, setToast] = useState('');
+  const [pingFlash, setPingFlash] = useState(null);
+  // v10.10 pre-roll sequencing on TV: ad finishes/skips before the
+  // main video loads/plays. Premium owner = instant start.
+  const [adDone, setAdDone] = useState(false);
+  const adGateOpen = isPremiumUser(user) || adDone;
+  const adGateRef = useRef(false); adGateRef.current = adGateOpen;
+  const adChannelRef = useRef(null);
+  const [tvCursor, setTvCursor] = useState(null);
+  const [tvSearch, setTvSearch] = useState('');
   const toastTimer = useRef(null);
 
   const loadReminders = useCallback(() => {
@@ -1308,12 +1318,39 @@ function TvScreen({ user }) {
       socket.on('screensaver:settings', onSaverSettings);
       socket.on('screensaver:show', onSaverShow);
       socket.on('notification:youtube-sync', onYtSync);
+      // v10.10 find-my-TV / cursor / search typing / scenes
+      const onPingTv = (d) => {
+        setPingFlash(d || {});
+        setTimeout(() => setPingFlash(null), 8000);
+        socket.emit('remote:ping-back', { tvId });
+      };
+      const onCursor = (d) => {
+        setTvCursor((cur) => {
+          const base = cur || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+          return {
+            x: Math.max(20, Math.min(window.innerWidth - 20, base.x + (d?.dx || 0))),
+            y: Math.max(20, Math.min(window.innerHeight - 20, base.y + (d?.dy || 0))),
+          };
+        });
+        wake();
+      };
+      const onSearch = (d) => { setTvSearch(String(d?.text || '')); wake(); };
+      const onScene = (d) => showToast(`🎬 ${d?.name || 'Scene'} · lights ${d?.lights || 'keep'} · subtitles ${d?.subtitle || 'off'}`);
+      socket.on('remote:ping-tv', onPingTv);
+      socket.on('remote:cursor', onCursor);
+      socket.on('remote:search-text', onSearch);
+      socket.on('remote:scene', onScene);
+      socket.emit('remote:presence', { tvId, role: 'tv' });
       cleanup = () => {
         socket.off('playback:change', onPlayback);
         socket.off('tv:claimed', onClaimed);
         socket.off('screensaver:settings', onSaverSettings);
         socket.off('screensaver:show', onSaverShow);
         socket.off('notification:youtube-sync', onYtSync);
+        socket.off('remote:ping-tv', onPingTv);
+        socket.off('remote:cursor', onCursor);
+        socket.off('remote:search-text', onSearch);
+        socket.off('remote:scene', onScene);
       };
     })();
     wake();
@@ -1402,6 +1439,12 @@ function TvScreen({ user }) {
   const applyToPlayer = useCallback(() => {
     const st = stateRef.current;
     if (!st) return;
+    // Pre-roll gate: main video must not load/play behind the ad.
+    if (!adGateRef.current && st.playback?.playing) {
+      try { playerRef.current?.pauseVideo?.(); } catch { /* ignore */ }
+      try { videoRef.current?.pause?.(); } catch { /* ignore */ }
+      return;
+    }
     const pb = st.playback;
     const cur = st.shows?.find((s) => s.id === pb?.showId) || entryShow(st.schedule?.now) || st.shows?.[0];
     if (!cur) return;
@@ -1530,6 +1573,7 @@ function TvScreen({ user }) {
 
   /* Create the player once a YouTube show exists */
   useEffect(() => {
+    if (!adGateOpen) return; // ad first — do not create/load main player
     if (!show || !isYouTube || playerRef.current) return;
     let cancelled = false;
     loadYouTubeApi().then((YT) => {
@@ -1588,9 +1632,15 @@ function TvScreen({ user }) {
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!show, isYouTube]); // eslint-disable-line
+  }, [!!show, isYouTube, adGateOpen]); // eslint-disable-line
 
-  useEffect(() => { applyToPlayer(); }, [state, soundOn, applyToPlayer]);
+  useEffect(() => {
+    const cid = state?.channel?.id || playback?.channelId;
+    if (cid && adChannelRef.current && adChannelRef.current !== cid
+      && !isPremiumUser(user)) setAdDone(false); // pre-roll on channel change
+    if (cid) adChannelRef.current = cid;
+  }, [state?.channel?.id, playback?.channelId, user]);
+  useEffect(() => { applyToPlayer(); }, [state, soundOn, applyToPlayer, adGateOpen]);
 
   /* Quality that applies: if the player is not actually playing the
      requested quality shortly after a change, reload the same video at
@@ -1741,7 +1791,7 @@ function TvScreen({ user }) {
           }}
           onError={() => showToast('This video could not be played — the host may block playback from other sites (CORS), or the link is offline.')} />
       )}
-      {!isYouTube && sourceType === 'embed' && show && (
+      {!isYouTube && sourceType === 'embed' && show && adGateOpen && (
         <iframe key={show.id} className="tv-embed" title={show.title}
           src={showSourceUrl(show)}
           sandbox="allow-scripts allow-same-origin allow-presentation"
@@ -1868,6 +1918,20 @@ function TvScreen({ user }) {
         <p className="tv-fullscreen-hint">Esc / F fullscreen · ↑↓ channel · ←→ volume · B previous channel</p>
       )}
 
+      {!adGateOpen && show && playback?.playing && (
+        <AdPlayer placement="preroll" channelId={state?.channel?.id}
+          category={state?.channel?.category}
+          onDone={() => setAdDone(true)} />
+      )}
+      {pingFlash && (
+        <div className="tv-ping-flash" role="alert">
+          <span>📺 Find my TV{pingFlash.from ? ` — ${pingFlash.from}` : ''}</span>
+          <strong>{pingFlash.code || pairingCode || ''}</strong>
+          <span>Here I am!</span>
+        </div>
+      )}
+      {tvCursor && <div className="tv-cursor-dot" style={{ left: tvCursor.x, top: tvCursor.y }} aria-hidden="true" />}
+      {tvSearch && <div className="tv-search-overlay" role="status">🔎 {tvSearch}</div>}
       {toast && <div className="tv-toast" role="status">{toast}</div>}
 
       {/* Channel banner */}
@@ -1982,7 +2046,7 @@ function Remote({ user, theme, onTheme }) {
   const bufferTimer = useRef(null);
   const [guestToken, setGuestTokenState] = useState(getGuestToken());
   const [guestName, setGuestName] = useState(localStorage.getItem('stb_guest_name') || '');
-  const [guestForm, setGuestForm] = useState({ guestCode: '', pin: '', name: '' });
+  const [guestForm, setGuestForm] = useState(() => ({ guestCode: new URLSearchParams(window.location.search).get('guest') || '', pin: '', name: '' }));
   const [authTab, setAuthTab] = useState('login');
   const [guests, setGuests] = useState([]);
   const [guestCreate, setGuestCreate] = useState({ pin: '', hours: 4, name: '' });
@@ -2555,6 +2619,11 @@ function Remote({ user, theme, onTheme }) {
           )}
         </section>
       )}
+        {user && tvId && (
+          <AdvancedRemote user={user} tvId={tvId} tvs={tvs} channels={channels}
+            isOwner={isOwner} command={command} setTvId={setTvId}
+            setNotice={setNotice} setError={setError} />
+        )}
         {theme && onTheme && (
           <div className="pair-panel remote-theme">
             <span className="guide-name">Theme
