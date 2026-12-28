@@ -60,30 +60,82 @@ export function AdPlayer({placement='preroll',channelId,category,onDone}){const[
  {canSkip?<button className="v109-skip" onClick={()=>finish('skip')}>Skip Ad ⏭</button>:<span>{bumper?'Ad ends soon':`Skip in ${Math.max(0,skipAfter-elapsed)}s`}</span>}</div>
  <div className="v109-ad-progress"><i style={{width:`${Math.min(100,elapsed/dur*100)}%`}}/></div></div>;}
 
-export function AdvertisePage({user}){const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');
- const load=()=>api('/api/ads/mine').then(d=>setMine(d.ads||[])).catch(()=>{});
- useEffect(()=>{load();const q=new URLSearchParams(location.search);if(q.get('ad')==='success'&&q.get('session_id'))api('/api/ads/confirm',{method:'POST',body:{sessionId:q.get('session_id')}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))},[]);
- useEffect(()=>{api('/api/ads/quote',{method:'POST',body:f}).then(d=>setQuote(d.quote)).catch(()=>{})},[f.impressions,f.days,f.format]);
+export function AdvertisePage({user}){const settings=useGlobalSettings();const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');const[rates,setRates]=useState(null);
+ const load=()=>{if(user)api('/api/ads/mine').then(d=>setMine(d.ads||[])).catch(()=>{})};
+ useEffect(()=>{load();api('/api/ads/rates').then(d=>setRates(d)).catch(()=>{});const q=new URLSearchParams(location.search);if(user&&q.get('ad')==='success'&&q.get('session_id'))api('/api/ads/confirm',{method:'POST',body:{sessionId:q.get('session_id')}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))},[]);
+ useEffect(()=>{if(user)api('/api/ads/quote',{method:'POST',body:f}).then(d=>setQuote(d.quote)).catch(()=>{})},[f.impressions,f.days,f.format]);
  const upload=e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setMsg('Media max 5MB — use a link for bigger video.');return}const r=new FileReader();r.onload=()=>setF({...f,mediaUrl:r.result,mediaType:file.type.startsWith('video')?'video':'image'});r.readAsDataURL(file)};
  const apply=async e=>{e.preventDefault();try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
  const pay=async ad=>{try{const d=await api(`/api/ads/${ad.id}/checkout`,{method:'POST',body:{}});location.href=d.url}catch(e){setMsg(e.message)}};
- if(!user)return <main className="page"><h1>📣 Advertise on Telnexa</h1><p><Link to="/login">Log in</Link> to apply for an ad.</p></main>;
- return <main className="page v109-ads"><h1>📣 Advertise on Telnexa</h1><p>Apply, pay, and your ad is added automatically to pre-roll / mid-roll rotation. Premium users are ad-free.</p>
- <form onSubmit={apply} className="v109-form panel">
- {['business','contactName','contactEmail','title'].map(k=><label key={k}>{k}<input required value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>)}
+ const per1000=rates?.rates?.per1000ImpressionsGbp??settings?.v109?.adPer1000Gbp??5;
+ const perDay=rates?.rates?.perDayGbp??settings?.v109?.adPerDayGbp??10;
+ const skipAfter=rates?.skipAfterSec??settings?.v109?.adSkipAfterSec??5;
+ const gbp=n=>`£${Number(n).toFixed(2)}`;
+ const packs=[{name:'Starter',icon:'🌱',imp:1000,days:7,blurb:'Test the water — perfect for a local shop or first campaign.'},{name:'Growth',icon:'🚀',imp:5000,days:14,blurb:'Our most popular push — steady presence across channels.',hot:true},{name:'Big Screen',icon:'👑',imp:20000,days:30,blurb:'Maximum reach — own the living room for a month.'}];
+ const pick=p=>{setF(x=>({...x,impressions:p.imp,days:p.days}));document.getElementById('adv-apply')?.scrollIntoView({behavior:'smooth'})};
+ const cta=user?<a className="adv-btn" href="#adv-apply">Apply for your ad ↓</a>:<><Link className="adv-btn" to="/login?next=/advertise">Log in & apply</Link><Link className="adv-btn ghost" to="/login?next=/advertise">Create free account</Link></>;
+ return <main className="page v109-ads adv-page">
+ <section className="adv-hero">
+  <video className="adv-hero-media" src="/advertise-hero.mp4" poster="/advertise-hero.jpg" autoPlay muted loop playsInline aria-hidden="true"/>
+  <div className="adv-hero-shade"/>
+  <div className="adv-hero-copy">
+   <span className="adv-eyebrow">📣 Advertise on Telnexa</span>
+   <h1>Your business,<br/>on the big screen.</h1>
+   <p>Put your ad inside live TV channels people actually watch — pre-roll, mid-roll and homepage offers, on TV and phone. Apply in minutes, pay securely, and your ad goes live automatically. No agency, no waiting.</p>
+   <div className="adv-cta-row">{cta}</div>
+   <div className="adv-stats">
+    <div><strong>{gbp(per1000)}</strong><span>per 1,000 views</span></div>
+    <div><strong>{skipAfter}s</strong><span>then skippable</span></div>
+    <div><strong>TV + 📱</strong><span>every screen</span></div>
+    <div><strong>Auto-live</strong><span>after payment</span></div>
+   </div>
+  </div>
+ </section>
+
+ <section className="adv-section"><h2>How it works</h2><div className="adv-steps">
+  <article><span>1</span><h3>✍️ Apply</h3><p>Tell us about your business, upload your image or video ad, pick who should see it — categories, audience, dates.</p></article>
+  <article><span>2</span><h3>💳 Pay</h3><p>Transparent pricing from {gbp(per1000)} per 1,000 views or {gbp(perDay)}/day. Secure checkout, instant confirmation.</p></article>
+  <article><span>3</span><h3>📺 Auto live</h3><p>Payment verified? Your ad joins the rotation automatically — then track views and clicks in your dashboard below.</p></article>
+ </div></section>
+
+ <section className="adv-section"><h2>Packages</h2><p className="adv-sub">Simple, honest pricing. Bumper ads (6s, non-skippable) are 40% cheaper. Premium viewers are ad-free, so your budget only reaches people who see ads.</p>
+ <div className="adv-packs">{packs.map(p=><article key={p.name} className={p.hot?'hot':''}>{p.hot&&<em className="adv-hot">Most popular</em>}<div className="adv-pack-icon">{p.icon}</div><h3>{p.name}</h3><strong className="adv-price">{gbp(p.imp/1000*per1000)}</strong><span>{p.imp.toLocaleString()} views · {p.days} days</span><p>{p.blurb}</p>
+ {user?<button className="adv-btn small" onClick={()=>pick(p)}>Choose {p.name}</button>:<Link className="adv-btn small" to="/login?next=/advertise">Choose {p.name}</Link>}</article>)}</div></section>
+
+ <section className="adv-section"><h2>Ad formats</h2><div className="adv-formats">
+  <article><h3>⏭️ Skippable pre-roll</h3><p>Plays before a channel starts, skippable after {skipAfter} seconds — just like YouTube. You only pay for real attention.</p></article>
+  <article><h3>⚡ 6-second bumper</h3><p>Short, punchy, non-skippable. 40% cheaper — ideal for a logo, offer or reminder.</p></article>
+  <article><h3>🏠 Homepage offer</h3><p>Your banner in the Offers section on the Telnexa home screen, with a tap-through button to your shop or page.</p></article>
+  <article><h3>🎯 Targeting</h3><p>Pick categories (Movies, Kids, Devotional…), free or all viewers, pre-roll, mid-roll or both — and a frequency cap keeps viewers happy.</p></article>
+ </div></section>
+
+ {user?<>
+ <section className="adv-section" id="adv-apply"><h2>Apply for your ad</h2><p className="adv-sub">Fill this in, pay, and it goes live automatically. Premium users are ad-free.</p>
+ <form onSubmit={apply} className="v109-form panel adv-form">
+ {[['business','Business name'],['contactName','Your name'],['contactEmail','Contact email'],['title','Ad title']].map(([k,label])=><label key={k}>{label}<input required value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>)}
  <label>Ad media upload (image/video ≤5MB)<input type="file" accept="image/*,video/mp4,video/webm" onChange={upload}/></label>
  <label>…or media link<input value={f.mediaUrl.startsWith('data:')?'':f.mediaUrl} onChange={e=>setF({...f,mediaUrl:e.target.value})} placeholder="https://…"/></label>
  {f.mediaUrl&&(f.mediaType==='video'?<video src={f.mediaUrl} controls className="v109-ad-preview"/>:<img src={f.mediaUrl} alt="" className="v109-ad-preview"/>)}
  <label>CTA link<input value={f.ctaUrl} onChange={e=>setF({...f,ctaUrl:e.target.value})} placeholder="https://your-shop…"/></label><label>CTA text<input value={f.ctaText} onChange={e=>setF({...f,ctaText:e.target.value})}/></label>
  <label>Target categories (comma)<input value={f.targetCategories} onChange={e=>setF({...f,targetCategories:e.target.value})} placeholder="Movies, Kids"/></label>
  <label>Audience<select value={f.audience} onChange={e=>setF({...f,audience:e.target.value})}><option value="all">All</option><option value="free">Free users</option><option value="premium">Premium</option></select></label>
- <label>Format<select value={f.format} onChange={e=>setF({...f,format:e.target.value})}><option value="skippable">Skippable after 5s</option><option value="bumper">6s bumper (non-skippable, cheaper)</option></select></label>
+ <label>Format<select value={f.format} onChange={e=>setF({...f,format:e.target.value})}><option value="skippable">Skippable after {skipAfter}s</option><option value="bumper">6s bumper (non-skippable, cheaper)</option></select></label>
  <label>Placement<select value={f.placement} onChange={e=>setF({...f,placement:e.target.value})}><option value="both">Pre + mid-roll</option><option value="preroll">Pre-roll</option><option value="midroll">Mid-roll</option></select></label>
  <label>Impressions<input type="number" value={f.impressions} onChange={e=>setF({...f,impressions:Number(e.target.value)})}/></label><label>Days<input type="number" value={f.days} onChange={e=>setF({...f,days:Number(e.target.value)})}/></label>
  <label>Starts<input type="date" value={f.startsAt} onChange={e=>setF({...f,startsAt:e.target.value})}/></label><label>Ends<input type="date" value={f.endsAt} onChange={e=>setF({...f,endsAt:e.target.value})}/></label>
- {quote&&<strong>Price: £{quote.amountGbp.toFixed(2)}</strong>}<button>Apply for ad</button></form>{msg&&<p className="notice">{msg}</p>}
- <h2>My ads</h2>{mine.map(ad=><div key={ad.id} className="panel"><b>{ad.title}</b> · {ad.status} · {ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)} · 👁 {ad.impressionsServed||0} · 🖱 {ad.clicks||0} {ad.paymentStatus!=='paid'&&<button onClick={()=>pay(ad)}>Pay & activate</button>}</div>)}
+ {quote&&<strong>Price: {gbp(quote.amountGbp)}</strong>}<button className="adv-btn">Apply for ad</button></form>{msg&&<p className="notice">{msg}</p>}</section>
+ <section className="adv-section"><h2>My ads</h2>{mine.length?mine.map(ad=><div key={ad.id} className="panel adv-myad"><b>{ad.title}</b> · {ad.status} · {ad.paymentStatus} · {gbp(ad.amountGbp)} · 👁 {ad.impressionsServed||0} · 🖱 {ad.clicks||0} {ad.paymentStatus!=='paid'&&<button onClick={()=>pay(ad)}>Pay & activate</button>}</div>):<p className="adv-sub">No ads yet — your first campaign will appear here with live views and clicks.</p>}</section>
+ </>:<section className="adv-section adv-final"><h2>Ready to be seen?</h2><p>Log in or create a free account, apply in minutes, and your ad can be on TV today.</p><div className="adv-cta-row">{cta}</div></section>}
+
+ <section className="adv-section adv-faq"><h2>Questions</h2>
+  <details><summary>How fast does my ad go live?</summary><p>As soon as payment is verified, your ad is added to the rotation automatically{rates?.approvalRequired?' (after a quick admin approval)':''}. No emails back and forth.</p></details>
+  <details><summary>Who sees my ad?</summary><p>Free viewers on TV and phone, in the categories and placement you choose. Premium members are ad-free, so you never pay for views that can't happen.</p></details>
+  <details><summary>What media can I use?</summary><p>An image or short video up to 5MB by upload, or a direct https link for bigger files. Add a call-to-action button linking to your shop, page or offer.</p></details>
+  <details><summary>Can I track results?</summary><p>Yes — your dashboard here shows impressions served and clicks for every campaign, live.</p></details>
+  <details><summary>How is pricing worked out?</summary><p>{gbp(per1000)} per 1,000 impressions (or {gbp(perDay)}/day), with 6-second bumpers 40% cheaper. The price is shown before you pay — no surprises.</p></details>
+ </section>
  </main>;}
+
 
 export function CricketAdmin(){const[f,setF]=useState({teamA:'India',teamB:'England',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',summary:'',venue:''});const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');
  const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(e=>setMsg(e.message));useEffect(load,[]);

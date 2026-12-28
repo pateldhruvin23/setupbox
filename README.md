@@ -28,6 +28,20 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.9.1 — Advertise landing page
+
+Includes all of v10.9.0 — push this one instead. No manual SQL, no new
+env vars. SW cache `telnexa-shell-v15`.
+
+- `/advertise` is now a proper premium landing page for everyone:
+  animated hero banner (`advertise-hero.mp4`/`.jpg`), headline, live
+  rates from Global Settings (fallback £5/1,000 views, £10/day),
+  How it works (Apply → Pay → Auto live), Starter/Growth/Big Screen
+  packages, ad formats (skippable pre-roll, 6s bumper, homepage offer,
+  targeting), FAQ and login/apply CTAs. Logged-in users get the full
+  apply form + My ads dashboard below the hero; choosing a package
+  pre-fills impressions/days. Desktop wide, mobile stacked.
+
 ## v10.9.0 — Cricket, takeover, trailer, ads, background play
 
 Includes all of v10.8.0 — push this one instead. **No manual SQL**

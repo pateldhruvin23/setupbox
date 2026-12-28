@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');
 const root=path.join(__dirname,'..','..');const read=r=>fs.readFileSync(path.join(root,r),'utf8');const v=require('../src/v109');
-test('version 10.9.0 SW v14',()=>{for(const r of['package.json','client/package.json','server/package.json'])assert.equal(JSON.parse(read(r)).version,'10.9.0');assert.match(read('client/public/sw.js'),/telnexa-shell-v14/);assert.match(read('server/src/index.js'),/cricketLive: true/)});
+test('version 10.9.1 SW v15',()=>{for(const r of['package.json','client/package.json','server/package.json'])assert.equal(JSON.parse(read(r)).version,'10.9.1');assert.match(read('client/public/sw.js'),/telnexa-shell-v15/);assert.match(read('server/src/index.js'),/cricketLive: true/)});
 test('cricket score + lock screen media session',()=>{const m=v.normalizeMatch({teamA:'India',teamB:'England',scoreA:'186/5',overs:'20'});assert.match(v.scoreLine(m),/India 186\/5/);assert.match(v.mediaSessionForMatch(m).title,/186\/5/)});
 test('takeover window + channel scope',()=>{const t=v.normalizeTakeover({title:'Happy Birthday',startsAt:new Date(Date.now()-1000).toISOString(),endsAt:new Date(Date.now()+100000).toISOString(),channelId:'c1'});assert.equal(v.takeoverActive(t,Date.now(),'c1'),true);assert.equal(v.takeoverActive(t,Date.now(),'c2'),false)});
 test('trailer plan 15s posters',()=>{const p=v.trailerPlan({name:'Movies',description:'Films'},[{title:'A',youtubeVideoId:'abc'},{title:'B'}]);assert.equal(p.durationSec,15);assert.equal(p.posters.length,1);assert.equal(p.nowTitle,'A')});
