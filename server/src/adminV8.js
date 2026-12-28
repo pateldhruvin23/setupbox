@@ -1312,7 +1312,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '10.5.0', uptimeSeconds: Math.round(process.uptime()),
+      version: '10.6.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {

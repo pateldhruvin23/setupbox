@@ -5,6 +5,7 @@ import { loadPrefs, toggleFavourite, removeProgress, haptic } from './mobilePref
 import { trackEvent } from './v6.js';
 import { useGlobalSettings } from './globalConfig.js';
 import { ChannelBell } from './AiV10.jsx';
+import { EmptyState, PageSkeleton } from './UiV106.jsx';
 
 /**
  * v7 advanced guide — organised for desktop/TV and mobile:
@@ -95,7 +96,9 @@ function Badges({ programme }) {
 export default function GuidePage({ user }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => {
+    try { const c = JSON.parse(localStorage.getItem('stb_cache_/api/epg') || 'null'); return c?.data || null; } catch { return null; }
+  });
   const [dayOffset, setDayOffset] = useState(0);
   const [query, setQuery] = useState(params.get('q') || '');
   const [filter, setFilter] = useState('all');
@@ -449,7 +452,7 @@ export default function GuidePage({ user }) {
         </section>
       )}
 
-      {loading && !data ? <p className="muted guide-empty">Waking the server and loading your guide… (first load after idle can take up to a minute on the free server)</p> : (
+      {loading && !data ? <PageSkeleton variant="guide" label="Loading your guide" /> : (
         <>
           {/* -------- desktop / TV EPG grid -------- */}
           <div className={`epg-grid-wrap density-${density}`} ref={gridRef}
@@ -472,7 +475,7 @@ export default function GuidePage({ user }) {
                 </div>
               </div>
               {visible.length === 0 && (
-                <p className="muted guide-empty">No channels match{q ? ` “${query}”` : ' this filter'}.</p>
+                <EmptyState title="No channels match" text={q ? `Nothing matches “${query}”. Try another search or filter.` : 'Try another filter, or add channels from the Store.'} actionTo="/store" actionLabel="Browse Store" />
               )}
               {visible.map((channel, rowIdx) => (
                 <div key={channel.id} className="epg-grid-row">
@@ -536,7 +539,7 @@ export default function GuidePage({ user }) {
           {/* -------- mobile channel cards -------- */}
           <div className="guide-mobile">
             {visible.length === 0 && (
-              <p className="muted guide-empty">No channels match{q ? ` “${query}”` : ' this filter'}.</p>
+              <EmptyState title="No channels match" text={q ? `Nothing matches “${query}”. Try another search or filter.` : 'Try another filter, or add channels from the Store.'} actionTo="/store" actionLabel="Browse Store" />
             )}
             {visible.map((channel) => {
               const list = mobileProgrammes(channel);

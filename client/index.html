@@ -15,14 +15,53 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SetupBox" />
     <title>SetupBox — Your TV, Your Channels</title>
-    <link rel="preconnect" href="https://setupbox-2xzt.onrender.com" crossorigin />
-    <link rel="dns-prefetch" href="https://setupbox-2xzt.onrender.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      /* v10.6 instant boot skeleton: first paint before JS/CSS bundle. */
+      html{background:#04161d}body{margin:0;min-height:100dvh;background:radial-gradient(900px 520px at 88% -10%,rgba(56,200,240,.18),transparent 62%),linear-gradient(180deg,#06222b,#04161d 460px);color:#f4f6f1;font-family:Manrope,system-ui,-apple-system,"Segoe UI",sans-serif}
+      .boot{width:min(1240px,100%);margin:auto;padding:18px clamp(14px,4vw,38px) 40px;box-sizing:border-box}
+      .boot-nav{display:flex;align-items:center;gap:12px;margin-bottom:22px}.boot-mark{width:38px;height:38px;border-radius:12px;background:linear-gradient(118deg,#38c8f0,#2ee6c8);display:grid;place-items:center;color:#032630;font-weight:900}
+      .boot-word{font-size:20px;font-weight:900;letter-spacing:-.02em}.boot-status{margin-left:auto;color:#a8c8d0;font-size:14px;font-weight:700}
+      .boot-hero{overflow:hidden}.boot-hero>*{min-width:0}.boot-hero{display:grid;grid-template-columns:1.05fr .95fr;gap:28px;align-items:center;padding:clamp(26px,5vw,58px);border:1px solid rgba(158,224,242,.16);border-radius:34px;background:linear-gradient(118deg,rgba(11,50,63,.9),rgba(4,22,29,.62))}
+      .boot-sk{display:block;border-radius:14px;background:linear-gradient(100deg,rgba(126,211,232,.08) 38%,rgba(126,211,232,.2) 50%,rgba(126,211,232,.08) 62%);background-size:220% 100%;animation:boot-shimmer 1.5s ease-in-out infinite}
+      @keyframes boot-shimmer{from{background-position:180% 0}to{background-position:-60% 0}}
+      .boot-line{height:15px;margin:12px 0;border-radius:999px}.boot-title{height:clamp(44px,6vw,70px);margin:14px 0}.boot-short{width:68%}.w35{width:35%}.w55{width:55%}.w80{width:80%}
+      .boot-actions{display:flex;gap:12px;margin-top:26px}.boot-btn{flex:1 1 0;min-width:0;width:150px;height:52px;border-radius:999px}
+      .boot-posters{display:flex;justify-content:center}.boot-poster{width:clamp(110px,15vw,170px);aspect-ratio:4/5;margin-left:-28px;border:1px solid rgba(158,224,242,.16)}.boot-poster:first-child{margin-left:0}
+      .boot-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:26px}.boot-card{padding:12px;border:1px solid rgba(158,224,242,.13);border-radius:24px;background:rgba(126,211,232,.05)}
+      .boot-card-poster{aspect-ratio:16/9;margin-bottom:12px}.boot-login .boot-hero{grid-template-columns:1fr 1fr}.boot-login .boot-cards{display:none}
+      .boot-slow{display:none;margin-top:20px;padding:14px 17px;border-radius:16px;border:1px solid rgba(46,230,200,.4);background:rgba(46,230,200,.09);font-weight:700}
+      .boot-slow button{margin-left:10px;padding:8px 14px;border-radius:999px;border:1px solid rgba(158,224,242,.4);background:rgba(126,211,232,.12);color:#f4f6f1;font:inherit;font-weight:800;cursor:pointer}
+      @media(max-width:760px){.boot-hero,.boot-login .boot-hero{grid-template-columns:minmax(0,1fr)}.boot-poster{width:31vw;margin-left:-18px}.boot-title{width:100%}.boot-posters{justify-content:flex-start}.boot-cards{grid-template-columns:repeat(2,1fr)}.boot-status{display:none}}
+      @media(max-width:420px){.boot-cards{grid-template-columns:1fr}}
+      @media(prefers-reduced-motion:reduce){.boot-sk{animation:none;background:rgba(126,211,232,.16)}}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" id="boot-skeleton" aria-busy="true" aria-label="Loading SetupBox">
+        <div class="boot-nav"><span class="boot-mark" aria-hidden="true">▣</span><span class="boot-word">SetupBox</span><span class="boot-status" role="status">Loading your TV…</span></div>
+        <section class="boot-hero" aria-hidden="true">
+          <div><span class="boot-sk boot-line w35"></span><span class="boot-sk boot-title"></span><span class="boot-sk boot-title boot-short"></span><span class="boot-sk boot-line w80"></span>
+            <div class="boot-actions"><span class="boot-sk boot-btn"></span><span class="boot-sk boot-btn"></span></div></div>
+          <div class="boot-posters"><span class="boot-sk boot-poster"></span><span class="boot-sk boot-poster"></span><span class="boot-sk boot-poster"></span><span class="boot-sk boot-poster"></span></div>
+        </section>
+        <section class="boot-cards" aria-hidden="true">
+          <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
+          <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
+          <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
+          <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
+        </section>
+        <p class="boot-slow" id="boot-slow" role="status">Still loading — the server may be waking up.<button type="button" onclick="window.location.reload()">Retry</button></p>
+        <noscript><p>SetupBox needs JavaScript enabled to load your TV.</p></noscript>
+      </div>
+    </div>
+    <script>
+      if (location.pathname === '/login') document.getElementById('boot-skeleton')?.classList.add('boot-login');
+      setTimeout(function () { var el = document.getElementById('boot-slow'); if (el) el.style.display = 'block'; }, 6000);
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

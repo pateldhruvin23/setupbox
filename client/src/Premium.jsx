@@ -72,7 +72,12 @@ export function PremiumPanel({ user, setUser }) {
     }
   }, []); // eslint-disable-line
 
-  if (!data) return null;
+  if (!data) return (
+    <section className="panel premium-panel" aria-busy="true" aria-label="Loading Premium">
+      <span className="skeleton skeleton-line w35" /><span className="skeleton skeleton-line w80" />
+      <div className="premium-benefits"><span className="skeleton skeleton-card" /><span className="skeleton skeleton-card" /><span className="skeleton skeleton-card" /></div>
+    </section>
+  );
   const { premium, plan } = data;
   const checkout = async () => {
     setBusy('checkout'); setError('');
@@ -107,6 +112,11 @@ export function PremiumPanel({ user, setUser }) {
           ? `Your Premium runs until ${new Date(premium.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. Higher channel/show limits, premium-only channels and a Premium badge are on.`
           : `Premium (${plan.priceLabel}) gives you ${plan.limitMultiplier}x channel/show limits, premium-only channels and a Premium badge.`}
       </p>
+      <div className="premium-benefits" aria-label="Premium benefits">
+        <span>{plan.limitMultiplier}x limits<small>More channels &amp; shows</small></span>
+        <span>Premium channels<small>Unlock premium-only line-ups</small></span>
+        <span>Premium badge<small>Shown on your profile</small></span>
+      </div>
       {data.pendingDiscount && (
         <p className="notice banner">
           {data.pendingDiscount.percentOff}% off saved (code {data.pendingDiscount.code}) — applied at checkout.

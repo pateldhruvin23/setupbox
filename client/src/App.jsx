@@ -38,6 +38,7 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
+import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -117,12 +118,30 @@ function applyTheme(theme) {
 /* ------------------------------------------------------------------ */
 /* Shared helpers                                                      */
 /* ------------------------------------------------------------------ */
+const cachedUser = () => {
+  try { return getToken() ? JSON.parse(localStorage.getItem('stb_cached_user') || 'null') : null; } catch { return null; }
+};
 const useUser = () => {
-  const [user, setUser] = useState(null);
-  useEffect(() => {
-    if (getToken()) api('/api/auth/me').then((d) => setUser(d.user)).catch(() => setToken(''));
+  const [user, setUserState] = useState(cachedUser);
+  const [authReady, setAuthReady] = useState(() => !getToken() || !!cachedUser());
+  const setUser = useCallback((next) => {
+    setUserState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      try {
+        if (value) localStorage.setItem('stb_cached_user', JSON.stringify(value));
+        else localStorage.removeItem('stb_cached_user');
+      } catch { /* cache is best-effort */ }
+      return value;
+    });
+    setAuthReady(true);
   }, []);
-  return [user, setUser];
+  useEffect(() => {
+    if (!getToken()) { setAuthReady(true); return; }
+    api('/api/auth/me').then((d) => setUser(d.user))
+      .catch(() => { setToken(''); setUser(null); })
+      .finally(() => setAuthReady(true));
+  }, [setUser]);
+  return [user, setUser, authReady];
 };
 
 /* Phone = coarse pointer + small screen, portrait OR landscape
@@ -373,6 +392,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
     ['/tv', 'TV', I.tv],
     ['/remote', 'Remote', I.remote],
     ['/guide', 'Guide', I.guide],
+    ['/search', 'Search', I.search],
     ...(settings.features.store ? [['/store', 'Store', I.store]] : []),
     ...(user?.isUploader ? [['/studio', 'Studio', I.sliders]] : []),
     ...(['super_admin','admin','employee'].includes(user?.role) ? [['/admin', 'Admin', I.shield]] : []),
@@ -649,7 +669,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
         <PosterCollage posters={posters} className="poster-collage--hero" />
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy">
-        <p className="eyebrow"><Icon d={I.spark} size={14} /> Your own TV network</p>
+        <p className="eyebrow"><Icon d={I.spark} size={14} /> {user ? 'Now playing · Your TV network' : 'Your own TV network'}</p>
         <h1>Your TV. Your channels.<br /><span className="grad">Your phone is the remote.</span></h1>
         <p className="hero-sub">
           Design channels and shows, open the player on any TV, and control it from your
@@ -689,6 +709,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
       </section>
 
       <HomeRows user={user} />
+      <HomeLiveRows user={user} />
       <WhatToWatchChat user={user} />
       <AiHome user={user} />
       {user && !user.isUploader && <BecomeUploader user={user} setUser={setUser} />}
@@ -779,8 +800,12 @@ function Login({ setUser }) {
   };
   return (
     <main className="page narrow page-in">
-      <div className="auth-wrap">
-        <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+      <div className="auth-wrap auth-wrap--split">
+        <div className="auth-copy">
+          <p className="eyebrow">SetupBox</p><h2>Your channels,<br />ready when you are.</h2>
+          <p className="muted">Live guide, phone remote and your own TV line-up in one place.</p>
+          <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
+        </div>
         <div className="auth-card">
         <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
         {registered ? (
@@ -1025,7 +1050,7 @@ function Store({ user }) {
           </div>
         </section>
       )}
-      {!loading && channels.length === 0 && <p className="muted">No public channels found{q ? ` for “${q}”` : ' yet'}. Make one of yours public in Studio to share it here.</p>}
+      {!loading && channels.length === 0 && <EmptyState title="No public channels found" text={q ? `Nothing matches “${q}”. Try another search.` : 'Make one of yours public in Studio to share it here.'} actionTo={user?.isUploader ? '/studio' : '/guide'} actionLabel={user?.isUploader ? 'Open Studio' : 'Open guide'} />}
       <div className="store-grid stagger">
         {channels.filter((c) => !c.hiddenFromStore).map((c) => {
           const mine = c.isMine || c.isOwner;
@@ -1868,6 +1893,7 @@ function TvScreen({ user }) {
               ? ` · Playing ${qualityLabel(actualQuality || playback.actual_quality)}` : ''}
           </span>
         </div>
+        <div className="tv-osd-clock">{fmtClock(clock)}<small>{fmtDate(clock)}</small></div>
         <div className="tv-osd-vol">
           <Icon d={playback?.muted ? I.mute : I.vol} size={18} />
           <div className="vol-bar"><i style={{ width: `${playback?.muted ? 0 : playback?.volume ?? 50}%` }} /></div>
@@ -3987,6 +4013,7 @@ function Studio({ user, setUser }) {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  const [studioTab, setStudioTab] = useState('shows');
   const [params] = useSearchParams();
   const editDirtyRef = useRef(false);
   const dragShowRef = useRef(null);
@@ -4110,11 +4137,17 @@ function Studio({ user, setUser }) {
       </div>
       <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
+      <StudioTabs tab={studioTab} setTab={setStudioTab} />
+      <div className="studio-step-v106" aria-label="Create a channel steps">
+        <span>1 · Create or pick a channel</span><span>2 · Add shows</span><span>3 · Schedule &amp; share</span>
+      </div>
+      {studioTab === 'ai' && <>
       <AiChannelGenerator onCreated={async (channel) => {
         await loadChannels();
         if (channel?.id) await loadChannel(channel.id);
       }} />
       <PlaylistToChannels onCreated={async () => { await loadChannels(); }} />
+      </>}
 
       <div className="grid2">
         <section className="panel">
@@ -4281,7 +4314,7 @@ function Studio({ user, setUser }) {
 
             )}
             {myRole === 'owner' && <ChannelStats channelId={selected.channel.id} />}
-            {canEdit && (
+            {canEdit && studioTab === 'settings' && (
               <form className="form inset" onSubmit={act(async () => {
                 const d = await api(`/api/channels/${selected.channel.id}`,
                   { method: 'PATCH', body: channelPayload(editForm) });
@@ -4313,35 +4346,36 @@ function Studio({ user, setUser }) {
               </form>
             )}
 
-            {canEdit && (
+            {canEdit && studioTab === 'schedule' && (
               <ChannelProgramming channel={selected.channel} shows={selected.shows}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'settings' && (
               <StudioLogoOverlay channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'settings' && (
               <ChannelAutoSync channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'ai' && (
               <AiAutoFillPanel channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'ai' && (
               <AiSmartPanel channel={selected.channel} setEditForm={setEditForm}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'ai' && (
               <AiStudioTools channel={selected.channel} setEditForm={setEditForm}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); }} />
             )}
-            {canEdit && (
+            {canEdit && studioTab === 'ai' && (
               <StudioAi101 channel={selected.channel} shows={selected.shows}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
 
+            {studioTab === 'shows' && <>
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
             <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order — drag, or use ↑ ↓, to reorder any time.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
@@ -4452,7 +4486,8 @@ function Studio({ user, setUser }) {
 
             </>}
 
-            {!selectedViewOnly && <>
+            </>}
+            {!selectedViewOnly && studioTab === 'settings' && <>
             <h3>Members <span className="count-pill">{selected.members.length}</span></h3>
             <div className="show-list stagger">
               {selected.members.map((m) => (
@@ -4481,21 +4516,21 @@ function Studio({ user, setUser }) {
           </>}
         </section>
       </div>
-      <YouTubeSearch channels={channels} selected={selected}
+      {studioTab === 'shows' && <YouTubeSearch channels={channels} selected={selected}
         onAdded={async (channelId) => {
           await loadChannels().catch(() => {});
           if (selected?.channel?.id === channelId) {
             await loadChannel(channelId, false).catch(() => {});
           }
-        }} />
-      <CustomSourceForm channels={channels} selected={selected}
+        }} />}
+      {studioTab === 'shows' && <CustomSourceForm channels={channels} selected={selected}
         onAdded={async (channelId) => {
           await loadChannels().catch(() => {});
           if (selected?.channel?.id === channelId) {
             await loadChannel(channelId, false).catch(() => {});
           }
-        }} />
-      <ScreensaverSettings />
+        }} />}
+      {studioTab === 'settings' && <ScreensaverSettings />}
     </main>
   );
 }
@@ -4660,6 +4695,7 @@ function Profile({ user, setUser, theme, onTheme }) {
         </div>
       </section>
 
+      <AccessibilityPanel />
       <BecomeUploader user={user} setUser={setUser} />
       <NotificationSettings />
       <AiHelp />
@@ -5122,12 +5158,12 @@ function SiteFooter() {
 
 export default function App() {
   const settings = useGlobalSettings();
-  const [user, setUser] = useUser();
+  const [user, setUser, authReady] = useUser();
   const [theme, setTheme] = useState(loadTheme);
   const [installPrompt, setInstallPrompt] = useState(null);
   const isPhone = useIsPhone();
 
-  useEffect(() => { applyTheme(theme); }, []); // eslint-disable-line
+  useEffect(() => { applyTheme(theme); applyAccessibility(); }, []); // eslint-disable-line
   // v10 wake-up: ping the backend instantly on load and whenever the
   // tab/app returns to the foreground, so a sleeping free server is
   // already waking while the shell renders.
@@ -5202,6 +5238,8 @@ export default function App() {
       <AdminBanners user={user} />
       <UnverifiedBanner user={user} />
       <PushPromptBanner user={user} />
+      <PullRefresh />
+      {!authReady ? <PageSkeleton variant={window.location.pathname === '/login' ? 'login' : window.location.pathname === '/guide' ? 'guide' : window.location.pathname === '/studio' ? 'studio' : window.location.pathname === '/admin' ? 'admin' : window.location.pathname === '/profile' ? 'profile' : 'home'} label="Checking your login" /> : (
       <Routes>
         <Route path="/" element={<Home installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} user={user} setUser={setUser} />} />
         <Route path="/login" element={<Login setUser={setUser} />} />
@@ -5213,12 +5251,13 @@ export default function App() {
         <Route path="/watch" element={<MobileTv user={user} />} />
         <Route path="/remote" element={<Remote user={user} theme={theme} onTheme={onTheme} />} />
         <Route path="/guide" element={<GuidePage user={user} />} />
+        <Route path="/search" element={<SearchPage user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
         <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
         <Route path="/admin" element={<AdminPanel user={user} />} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
+      </Routes>)}
       <SiteFooter />
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />
       <MiniPlayer user={user} />

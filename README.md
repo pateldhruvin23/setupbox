@@ -28,6 +28,38 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.6.0 — UI Polish + Loading Skeletons
+
+Includes all previous versions (WhatsApp OTP stays removed) — push
+this one instead. **No manual SQL, no new env vars.**
+
+- **Instant boot skeleton:** inline critical CSS/HTML in
+  `index.html` shows the SetupBox logo, hero/poster/card shimmer on
+  first paint before the JS bundle loads — no blank white screen.
+  Slow-load message + Retry after a delay; reduced-motion turns
+  shimmer off. Cached user/guide content shows instantly, then
+  refreshes; auth check shows a layout skeleton instead of flashing
+  the wrong login state.
+- **Home/channel cards:** Now Playing hero, Continue / Live Now /
+  For You / Premium / Offers rows, poster cards with logo, LIVE,
+  now/next, progress and favourite; hover preview on desktop.
+- **Guide/Remote/TV:** cleaner sticky guide tools, category colours,
+  mobile bottom sheet; bigger premium remote buttons/rockers; TV OSD
+  channel banner with clock, next show and volume bar (locked TV
+  rules unchanged).
+- **Mobile/Studio/Login/Search:** safe-area bottom nav, swipe rows,
+  pull-to-refresh, mini-player above nav; Studio Shows/AI/Schedule/
+  Settings tabs with create steps; split poster login; new `/search`
+  with voice (where supported), recent searches, category chips and
+  instant results.
+- **Consistency/animations/admin/profile/accessibility:** shared
+  design tokens, page/card/banner/sheet transitions, white admin
+  tables become cards on phones, clean Premium benefits, text-size
+  and high-contrast options, visible focus and keyboard/TV basics.
+- Skeleton/empty states across home, login, guide, studio, store,
+  search, profile/premium and admin. Permissions, premium gates,
+  live-lock, exact volume and white admin are unchanged.
+
 ## v10.5.0 — Smart AI Channel
 
 Includes all previous versions (WhatsApp OTP stays removed) — push
