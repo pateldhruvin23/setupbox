@@ -3,13 +3,70 @@ import { Link } from 'react-router-dom';
 import { api, getSocket, getDeviceId } from './api.js';
 import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
 import { useGlobalSettings } from './globalConfig.js';
+import { backgroundPlayState, backgroundReturnToast, mediaSessionTitle } from './backgroundPlay.js';
 
 export const isPremiumUser=(u)=>!!(u?.isPremium||u?.premium?.active||(u?.premium?.until&&new Date(u.premium.until)>new Date()));
 export function setMediaSession({title,artist,album,artwork,onPlay,onPause}={}){try{if(!('mediaSession'in navigator))return;navigator.mediaSession.metadata=new window.MediaMetadata({title:title||'Telnexa',artist:artist||'',album:album||'Telnexa',artwork:artwork?[{src:artwork,sizes:'512x512',type:'image/png'}]:[{src:'/icon-512.png',sizes:'512x512',type:'image/png'}]});if(onPlay)navigator.mediaSession.setActionHandler('play',onPlay);if(onPause)navigator.mediaSession.setActionHandler('pause',onPause);}catch{}}
-export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork}){const settings=useGlobalSettings();const[upsell,setUpsell]=useState(false);const premium=isPremiumUser(user);const enabled=settings?.v109?.backgroundPlay!==false&&localStorage.getItem('stb_background_play')!=='off';
- useEffect(()=>{if(playing)setMediaSession({title,artist,artwork,onPlay:play,onPause:pause})},[playing,title,artist]);
- useEffect(()=>{const onVis=()=>{if(document.visibilityState!=='hidden'||!playing)return;if(premium&&enabled){setMediaSession({title,artist,artwork,onPlay:play,onPause:pause});}else{pause?.();setUpsell(true);}};document.addEventListener('visibilitychange',onVis);return()=>document.removeEventListener('visibilitychange',onVis)},[playing,premium,enabled,title,artist]);
- return{premium,enabled,upsell,setUpsell,notice:upsell?<div className="v109-upsell" role="alert">⏸ Paused — screen-off/background play is a <b>Premium</b> feature. <Link to="/profile">Go Premium</Link> <button onClick={()=>setUpsell(false)}>✕</button></div>:null};}
+export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork}){
+ const settings=useGlobalSettings();const[upsell,setUpsell]=useState(false);const[returned,setReturned]=useState('');
+ const pref=typeof localStorage!=='undefined'?localStorage.getItem('stb_background_play')||'on':'on';
+ const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
+ const premium=state.premium;const enabled=state.active;
+ const hiddenAt=useRef(0);const wasPlaying=useRef(false);
+ const meta=mediaSessionTitle({showTitle:title,channelName:artist});
+ useEffect(()=>{if(playing)setMediaSession({...meta,artwork,onPlay:play,onPause:pause});
+   try{if('mediaSession'in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused';}catch{}},[playing,title,artist]); // eslint-disable-line
+ useEffect(()=>{const onVis=()=>{
+   if(document.visibilityState==='hidden'){hiddenAt.current=Date.now();wasPlaying.current=!!playing;
+     if(!playing)return;
+     if(enabled){setMediaSession({...meta,artwork,onPlay:play,onPause:pause});}
+     else{pause?.();if(!premium)setUpsell(true);}}
+   else{const toast=backgroundReturnToast({hiddenAt:hiddenAt.current,wasPlaying:wasPlaying.current,premium,enabled});
+     hiddenAt.current=0;wasPlaying.current=false;
+     if(toast){setReturned(toast);setTimeout(()=>setReturned(''),6000);}}};
+  document.addEventListener('visibilitychange',onVis);return()=>document.removeEventListener('visibilitychange',onVis)},[playing,premium,enabled,title,artist]); // eslint-disable-line
+ const notice=<>
+   {returned&&<div className="v11-bg-toast" role="status">▶ {returned} — Background Play is ON. <button type="button" aria-label="Dismiss" onClick={()=>setReturned('')}>✕</button></div>}
+   {upsell&&<div className="v109-upsell" role="alert">⏸ Paused — screen-off/background play is a <b>Premium</b> feature. <Link to="/profile">Go Premium</Link> <button type="button" aria-label="Dismiss" onClick={()=>setUpsell(false)}>✕</button></div>}
+ </>;
+ return{premium,enabled,state,upsell,setUpsell,returned,notice};}
+
+/* v11 Profile panel: see it, test it, honest limits. */
+export function BackgroundPlayPanel({user}){
+ const settings=useGlobalSettings();
+ const [pref,setPref]=useState(()=>{try{return localStorage.getItem('stb_background_play')||'on'}catch{return 'on'}});
+ const [testMsg,setTestMsg]=useState('');
+ const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
+ const supported=typeof navigator!=='undefined'&&'mediaSession'in navigator;
+ const runTest=()=>{
+   setMediaSession({title:'Telnexa background play test',artist:'Telnexa',album:'Telnexa',artwork:'/icon-512.png'});
+   try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='playing';}catch{}
+   setTestMsg(state.active
+     ? 'Test ready: play any channel in Watch, then lock your phone or switch apps. The lock screen should show the show title and sound should keep playing. Come back and Telnexa will toast “Played in background …”.'
+     : state.state==='locked'
+       ? 'You are on Free, so Watch will pause when the screen locks and show the Premium upsell — that is the test result for Free. Go Premium above, then repeat: play, lock screen, sound continues.'
+       : 'Background Play is off, so Watch will pause when the screen locks. Turn it on above, play a channel, lock the screen — sound should continue.');
+ };
+ return <section className="panel v11-bg-panel" aria-label="Background play">
+  <h3>Background play <span className={`v11-bg-pill ${state.state}`}>{state.label}</span></h3>
+  <p>{state.detail}</p>
+  <ol className="v11-bg-steps">
+    <li>Open <Link className="inline-link" to="/watch">Watch</Link> and play a channel — the player shows a “{state.label}” pill at the top.</li>
+    <li>Lock your phone or switch to another app.</li>
+    <li>Check the lock screen / notification: it shows the show title with play/pause. Sound keeps playing on Premium.</li>
+    <li>Return to Telnexa — you will see “Played in background …”.</li>
+  </ol>
+  <label className="v11-bg-toggle"><input type="checkbox" checked={pref!=='off'} disabled={!state.premium}
+    onChange={e=>{const v=e.target.checked?'on':'off';setPref(v);try{localStorage.setItem('stb_background_play',v)}catch{}}} />
+    Background play {state.premium?'(Premium)':'(Premium feature — Free pauses off-screen)'}</label>
+  <div className="row">
+    <button type="button" className="btn btn-primary" onClick={runTest}>Test background play</button>
+    <Link className="btn btn-glass" to="/watch">Open Watch to test</Link>
+  </div>
+  {testMsg&&<p className="notice banner" role="status">{testMsg}</p>}
+  <p className="muted small">Lock-screen controls: {supported?'supported on this browser':'not supported on this browser — playback may still continue, without lock-screen buttons'}. Honest limit: browsers/PWA rules apply and iOS may stop YouTube embeds when the screen locks; direct MP4/HLS channels keep playing best. Picture-in-picture is Premium too.</p>
+ </section>;
+}
 
 export function CricketCard({compact}){const[matches,setMatches]=useState([]);const settings=useGlobalSettings();
  const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(()=>{});

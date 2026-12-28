@@ -5,9 +5,34 @@ player on any TV, and control it from your phone with a remote that looks
 and feels like the real thing.
 
 - **Frontend:** React (Vite) — deploy on **Vercel**
-- **Backend:** Express + Node + Socket.IO (realtime) — deploy on **Render** (free)
-- **Database:** PostgreSQL on **Neon**
+- **Backend:** Express + Node + Socket.IO (realtime) — deploy on **AWS Lightsail Containers** (London)
+- **Database:** PostgreSQL on **Aiven Free**
 - **Video:** YouTube player + optional YouTube search API
+
+## v11.0.0 FINAL — UI/UX polish, custom-domain ready, background play visible
+
+Complete final polish pass (no new feature scope): every screen checked
+desktop 1440/1920, tablet 768, mobile 390, landscape and TV — alignment,
+spacing, typography, contrast, buttons/icons/logo, overflow, truncation,
+z-index, floating bars and safe-area fixed in a final design-token layer
+(`client/src/ui-v11.css`, deep-teal Telnexa identity). Live-visitor fixes:
+home hero artwork no longer overlaps the intro, proper phone-remote icon
+(was an empty box), always-on premium footer, signed-out Store browses
+public channels with no pink "Login required" banner, advertise/login
+pills clear of the edge, login heading clear of the card with the card
+above the fold and readable placeholders. Real 404 page, skip link,
+44px tap targets, focus rings, reduced-motion support. SEO/PWA:
+robots.txt, sitemap.xml, canonical/OG/Twitter/JSON-LD, manifest — no
+domain hardcoded; see **CUSTOM-DOMAIN.md** for Vercel + Lightsail custom
+domain steps (`CLIENT_ORIGIN`, `APP_URL`, `PUBLIC_API_URL`, `VITE_API_URL`).
+Background play is now visible: "Background Play ON / · Premium" pill in
+the mobile player, Profile test button + step-by-step lock-screen test,
+lock-screen Media Session show title, and a "Played in background …"
+toast on return (Free gets the Premium upsell; iOS may stop YouTube
+embeds — direct MP4/HLS works best). Service worker cache
+telnexa-shell-v21. No manual SQL, no new required env vars. Deploy:
+push (frontend auto-deploys), then a **new Lightsail deployment** for the
+backend and check `/api/health` reports 11.0.0.
 
 ## v10.11.2 — blank-screen fix
 

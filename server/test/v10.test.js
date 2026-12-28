@@ -212,7 +212,7 @@ test('integration: v10 uploader gate, AI channel/autofill, notifications, volume
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.11.2');
+  assert.equal(health.version, '11.0.0');
   assert.equal(health.features.aiChannelGenerator, true);
   assert.equal(health.features.uploaderStudio, true);
   assert.equal(health.features.exactVolume, true);

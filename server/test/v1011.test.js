@@ -143,9 +143,9 @@ test('wiring strings + version + SW + collections', () => {
   const root = path.join(__dirname, '..', '..');
   const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.strictEqual(JSON.parse(read(rel)).version, '10.11.2', rel);
+    assert.strictEqual(JSON.parse(read(rel)).version, '11.0.0', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v20/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v21/);
   const panel = read('client/src/AdminPanel.jsx');
   assert.ok(panel.includes('AI TEAM') && panel.includes('AiTeamTab'));
   const ui = read('client/src/AiTeam.jsx');
@@ -163,7 +163,7 @@ test('wiring strings + version + SW + collections', () => {
 /* Integration against demo server */
 const { spawn } = require('child_process');
 async function withServer(fn) {
-  const port = 4900 + Math.floor(Math.random() * 200);
+  const port = 4900 + Math.floor(Math.random() * 100);
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: path.join(__dirname, '..'),
     env: {
@@ -202,7 +202,7 @@ async function login(base, email) {
 test('integration: permissions, lifecycle, guardrail approval, toggle', async () => {
   await withServer(async (base) => {
     const health = await j(base, 'GET', '/api/health');
-    assert.strictEqual(health.data.version, '10.11.2');
+    assert.strictEqual(health.data.version, '11.0.0');
     assert.strictEqual(health.data.features.aiEmployees, true);
 
     const viewer = await login(base, 'viewer@example.com');

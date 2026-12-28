@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
 import MobileTv from './MobileTv.jsx';
@@ -39,7 +39,7 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
-import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser } from './V109.jsx';
+import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, BackgroundPlayPanel } from './V109.jsx';
 import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 
@@ -54,7 +54,7 @@ const Icon = ({ d, size = 20 }) => (
 );
 const I = {
   tv: 'M3 5h18v12H3z|M9 21h6',
-  remote: 'M8 2h8v20H8z|M12 18h.01',
+  remote: 'M9 2.5h6a2.5 2.5 0 0 1 2.5 2.5v14a2.5 2.5 0 0 1-2.5 2.5H9A2.5 2.5 0 0 1 6.5 19V5A2.5 2.5 0 0 1 9 2.5z|M12 6h.01|M9.5 9.5h.01|M14.5 9.5h.01|M12 12.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z|M9.5 19h5',
   sliders: 'M4 7h10|M18 7h2|M4 17h4|M12 17h8|M14 4v6|M8 14v6',
   play: 'M7 4l13 8-13 8z',
   pause: 'M7 4h4v16H7z|M13 4h4v16h-4z',
@@ -840,8 +840,8 @@ function Login({ setUser }) {
             <p className="muted">{isRegister ? 'One account for your TV, phone remote and channels.' : 'Login to pick up the remote.'}</p>
             <form onSubmit={submit} className="form">
               {isRegister && <label>Name<input placeholder="Your name" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>}
-              <label>Email<input placeholder="you@example.com" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-              <label>Password<input placeholder="••••••••" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+              <label>Email<input name="email" inputMode="email" placeholder="you@example.com" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+              <label>Password<input name="password" placeholder="Your password" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
             </form>
@@ -1024,7 +1024,7 @@ function Store({ user }) {
         </label>
         <button className="btn btn-glass" onClick={() => load(q.trim())}><Icon d={I.search} size={17} /> Search</button>
       </div>
-      <GatedNotice error={error} />
+      {user ? <GatedNotice error={error} /> : (error && !/login|unauthor|401/i.test(String(error.message || error)) ? <GatedNotice error={error} /> : null)}
       {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/guide">Open guide</Link></p>}
       {loading && channels.length === 0 && <SkeletonRows count={3} className="skeleton-grid" />}
       {channels.some((c) => c.featured && !c.hiddenFromStore) && (
@@ -1056,7 +1056,7 @@ function Store({ user }) {
           </div>
         </section>
       )}
-      {!loading && channels.length === 0 && <EmptyState title="No public channels found" text={q ? `Nothing matches “${q}”. Try another search.` : 'Make one of yours public in Studio to share it here.'} actionTo={user?.isUploader ? '/studio' : '/guide'} actionLabel={user?.isUploader ? 'Open Studio' : 'Open guide'} />}
+      {!loading && channels.length === 0 && <EmptyState title="No public channels found" text={q ? `Nothing matches “${q}”. Try another search.` : user ? 'Make one of yours public in Studio to share it here.' : 'Public channels will appear here. Login to add channels to your line-up.'} actionTo={user?.isUploader ? '/studio' : user ? '/guide' : '/login?next=%2Fstore'} actionLabel={user?.isUploader ? 'Open Studio' : user ? 'Open guide' : 'Login'} />}
       <div className="store-grid stagger">
         {channels.filter((c) => !c.hiddenFromStore).map((c) => {
           const mine = c.isMine || c.isOwner;
@@ -4780,7 +4780,7 @@ function Profile({ user, setUser, theme, onTheme }) {
       </section>
 
       <PremiumPanel user={user} setUser={setUser} />
-      <section className="panel"><h3>▶️ Background play</h3><p>Premium: keep playing with screen off / app backgrounded (browser/PWA limits apply, iOS may stop YouTube). Free: pauses with Premium upsell. PiP is Premium.</p><label><input type="checkbox" defaultChecked={localStorage.getItem('stb_background_play')!=='off'} onChange={e=>localStorage.setItem('stb_background_play',e.target.checked?'on':'off')} /> Background play (Premium)</label></section>
+      <BackgroundPlayPanel user={user} />
 
       <section className="panel" aria-label="Playback">
         <h2>Playback</h2>
@@ -5259,14 +5259,45 @@ function SiteFooter() {
   const settings = useGlobalSettings();
   const { pathname } = useLocation();
   if (['/tv', '/watch', '/admin'].includes(pathname)) return null;
-  if (!settings.site.footerText && !settings.site.supportEmail) return null;
+  const name = settings.site.name || 'Telnexa';
   return (
-    <footer className="site-footer">
-      <span>{settings.site.footerText || settings.site.name}</span>
-      {settings.site.supportEmail && (
-        <a href={`mailto:${settings.site.supportEmail}`}>{settings.site.supportEmail}</a>
-      )}
+    <footer className="site-footer v11-footer">
+      <div className="v11-footer-brand">
+        <Link to="/" className="logo" aria-label={`${name} home`}>
+          <span className="logo-mark"><img src={settings.site.logoUrl || '/telnexa-icon.png'} alt="" width="26" height="26" style={{ objectFit: 'contain', borderRadius: 7 }} /></span>
+          <span className="logo-word">{name}</span>
+        </Link>
+        <p>{settings.site.footerText || 'Your TV. Your channels. Your phone is the remote.'}</p>
+        {settings.site.supportEmail && (
+          <a href={`mailto:${settings.site.supportEmail}`}>{settings.site.supportEmail}</a>
+        )}
+      </div>
+      <nav className="v11-footer-links" aria-label="Footer">
+        <Link to="/guide">TV guide</Link>
+        <Link to="/store">Channel store</Link>
+        <Link to="/remote">Phone remote</Link>
+        <Link to="/advertise">Advertise</Link>
+        <Link to="/studio">Studio</Link>
+        <Link to="/profile">Profile &amp; Premium</Link>
+      </nav>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.0.0 · Made for the big screen and the phone in your hand.</p>
     </footer>
+  );
+}
+
+function NotFound() {
+  return (
+    <main className="page narrow center page-in v11-404">
+      <img src="/telnexa-icon.png" alt="" width="72" height="72" style={{ borderRadius: 18 }} />
+      <p className="eyebrow">404 · Off air</p>
+      <h1>This channel doesn’t exist</h1>
+      <p className="muted">The page you asked for isn’t on Telnexa. Check the link, or jump back to what’s on now.</p>
+      <div className="row v11-404-actions">
+        <Link className="btn btn-primary btn-lg" to="/">Home</Link>
+        <Link className="btn btn-glass btn-lg" to="/guide">TV guide</Link>
+        <Link className="btn btn-glass btn-lg" to="/store">Channel store</Link>
+      </div>
+    </main>
   );
 }
 
@@ -5345,6 +5376,7 @@ export default function App() {
 
   return (
     <>
+      <a className="v11-skip" href="#main-content">Skip to content</a>
       <ScrollToTop />
       <TakeoverOverlay /><Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
@@ -5371,7 +5403,7 @@ export default function App() {
         <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
         <Route path="/admin" element={<Suspense fallback={<PageSkeleton variant="admin" label="Loading admin" />}><AdminPanel user={user} /></Suspense>} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
-        <Route path="*" element={<Navigate to="/" />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>)}
       <SiteFooter />
       <InstallBanner isPhone={isPhone} installPrompt={installPrompt} onInstall={onInstall} />

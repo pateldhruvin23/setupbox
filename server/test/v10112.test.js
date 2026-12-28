@@ -5,12 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', rel), 'utf8');
 
-test('version 10.11.2 + SW v20', () => {
+test('version 11.0.0 + SW v21', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '10.11.2', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.0.0', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v20/);
-  assert.match(read('server/src/index.js'), /const VERSION = '10\.11\.2'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v21/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.0\.0'/);
 });
 
 test('TV ad/ping/cursor state lives in TvScreen, not Nav (blank /tv root cause)', () => {

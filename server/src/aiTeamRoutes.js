@@ -71,7 +71,7 @@ function createAiTeam(ctx) {
       linkChecks, invoices, promos, promoRedemptions, aiApprovals,
       youtubeConfigured: !!process.env.YOUTUBE_API_KEY,
       system: {
-        version: version || '10.11.2', dbMode: db?.mode || store.mode,
+        version: version || '11.0.0', dbMode: db?.mode || store.mode,
         dbDegraded: !!db?.degraded, saver: !!db?.saver,
         stripeConfigured: !!process.env.STRIPE_SECRET_KEY,
       },

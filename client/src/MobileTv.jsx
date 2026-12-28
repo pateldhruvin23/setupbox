@@ -1008,6 +1008,8 @@ export default function MobileTv({ user }) {
                   ? ` · ${fmtClock(liveProgramme.startsAt)}–${fmtClock(liveProgramme.endsAt)}`
                   : ' · Watching on this phone'}
               </span>
+              <span className={`v11-bg-pill mtv-bg-pill ${bg.state.state}`} role="status"
+                title={bg.state.detail}>{bg.state.active ? '● ' : ''}{bg.state.label}</span>
             </div>
             <span className="mtv-top-actions">
               <button type="button" className={`mtv-iconbtn ${channel && favourites.includes(channel.id) ? 'mtv-fav-on' : ''}`}

@@ -1,0 +1,17 @@
+# Telnexa — robots
+# When your custom domain is live, replace YOUR-DOMAIN below with it
+# (see CUSTOM-DOMAIN.md). Until then this line is harmless.
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /profile
+Disallow: /studio
+Disallow: /remote
+Disallow: /tv
+Disallow: /watch
+Disallow: /login
+Disallow: /verify-email
+Disallow: /forgot-password
+Disallow: /reset-password
+
+Sitemap: https://YOUR-DOMAIN/sitemap.xml

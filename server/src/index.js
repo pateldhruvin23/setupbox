@@ -43,7 +43,7 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '10.11.2';
+const VERSION = '11.0.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -2411,17 +2411,18 @@ app.delete('/api/channels/:id/youtube-follows/:followId', auth, wrap(async (req,
 }));
 
 /* ---------- channel store (public channels) ---------- */
-app.get('/api/store', auth, adminV8.guardFlag('store', 'Channel store'), wrap(async (req, res) => {
+app.get('/api/store', optionalAuth, adminV8.guardFlag('store', 'Channel store'), wrap(async (req, res) => {
+  // v11: guests can browse public channels; adding still needs login.
   const [channels, mine] = await Promise.all([
     store.listPublicChannels(req.query.q || ''),
-    store.listChannelsForUser(req.user.id),
+    req.user ? store.listChannelsForUser(req.user.id) : Promise.resolve([]),
   ]);
   const mineById = new Map(mine.map((c) => [c.id, c]));
   res.json({
     channels: channels.map((c) => {
       const membership = mineById.get(c.id);
       return {
-        ...decorateChannel(c, membership || null, req.user.id),
+        ...decorateChannel(c, membership || null, req.user?.id || null),
         showCount: c.showCount, ownerName: c.ownerName,
       };
     }),

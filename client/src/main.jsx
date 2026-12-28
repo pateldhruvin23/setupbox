@@ -9,6 +9,7 @@ import './ui-v106.css';
 import './ui-v107.css';
 import './v109.css';
 import './v1010.css';
+import './ui-v11.css'; // v11 FINAL polish layer — always last
 
 // Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
 // waking the moment the site opens. No UI effect, errors ignored.
@@ -37,8 +38,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '10.11.2') return;
-          sessionStorage.setItem('stb_sw_reloaded', '10.11.2');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.0.0') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.0.0');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();
