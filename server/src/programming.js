@@ -64,6 +64,8 @@ const DEFAULT_PROGRAMMING = {
   premierePriority: true,
   regenerate: 'daily', // 'daily' | 'weekly'
   seedOffset: 0,
+  seriesOrder: false, // v10.5: episodes play in sequence, no shuffle skip
+  ai: null, // v10.5 smart-channel metadata (banner/tagline/premium/refresh)
   pins: [], // [{ showId, time: 'HH:MM', days: [0..6] | null }]
 };
 
@@ -106,6 +108,8 @@ function normalizeProgramming(input, current) {
     const n = Number(src.seedOffset);
     out.seedOffset = Number.isInteger(n) ? Math.max(0, Math.min(1000000, n)) : base.seedOffset;
   }
+  if (src.seriesOrder !== undefined) out.seriesOrder = !!src.seriesOrder;
+  if (src.ai !== undefined) out.ai = (src.ai && typeof src.ai === 'object') ? src.ai : null;
   if (src.pins !== undefined) out.pins = normalizePins(src.pins);
   else out.pins = normalizePins(out.pins);
   return out;
@@ -288,7 +292,7 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
       if (last !== undefined) s += Math.min(0.8, (slotStart.getTime() - last) / (12 * 3600 * 1000));
       return s;
     };
-    if (!settings.shuffle) {
+    if (!settings.shuffle || settings.seriesOrder) {
       // Rotation order, but skip ahead for a daypart/premiere match and
       // never repeat back-to-back or inside the no-repeat window when an
       // alternative exists.
@@ -298,7 +302,7 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
         const last = lastUsedAt.get(cand.id);
         if (ordered.length > 1 && last !== undefined && slotStart.getTime() - last < noRepeatMs) continue;
         const cat = categoryOf(cand, channel).toLowerCase();
-        const daypartOk = !settings.dayparts || !(CATEGORY_DAYPARTS[cat])
+        const daypartOk = settings.seriesOrder || !settings.dayparts || !(CATEGORY_DAYPARTS[cat])
           || CATEGORY_DAYPARTS[cat].includes(part.key);
         if (!daypartOk && step < ordered.length - 1) continue;
         orderPointer = (orderPointer + step + 1) % ordered.length;

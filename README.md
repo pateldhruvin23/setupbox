@@ -28,48 +28,47 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
-## v10.4.0 — WhatsApp OTP login (OpenWA-OTP gateway / Meta Cloud API)
+## v10.5.0 — Smart AI Channel
 
-**No manual SQL, no new required environment variables.** Includes all
-of v10.3.1 — push this one instead. Email + password login is unchanged
-and always remains the fallback.
+Includes all previous versions (WhatsApp OTP stays removed) — push
+this one instead. **No manual SQL, no new required env vars.**
 
-- **Login page tabs: Email / WhatsApp OTP.** Enter WhatsApp number
-  (country-code picker, default +44, +91 included) → 6-digit code on
-  WhatsApp → logged in. New numbers create an account on verify
-  (name optional); existing verified numbers log straight in.
-- **Profile → WhatsApp phone:** verify/link a number to an existing
-  account. **Forgot password → WhatsApp OTP** resets the password with
-  a code to the verified number.
-- Safety: 5-minute expiry, 60-second resend cooldown, max 5 attempts,
-  max 5 sends/hour/number, per-IP rate limits, single-use codes.
-  SetupBox stores only a SHA-256 hash of codes it generates (Meta/demo
-  mode) — never plaintext. Admin → System health shows provider status
-  and a masked send audit (never the API key). Admin → Global Settings
-  → **WhatsApp OTP login** toggle turns it off for everyone live.
-- **Primary provider — OpenWA-OTP gateway** (self-hosted, MIT,
-  https://github.com/UmangSattawan/OpenWA-OTP): deploy it separately
-  (see `aws/README.md`), link a **secondary number** with its 8-digit
-  pairing, create an app (e.g. slug `setupbox`) in its dashboard, then
-  set on the SetupBox backend only:
-  - `WA_OTP_GATEWAY_URL=https://<gateway>/api/v1/apps/setupbox`
-  - `WA_OTP_API_KEY=wa_live_...` (server-only — never in frontend/APK)
-  - optional `WA_OTP_ENABLED=0` to force off.
-  The gateway generates and verifies codes
-  (`POST .../send-otp {phone}`, `POST .../verify-otp {phone, otp}`,
-  header `x-api-key`); SetupBox tracks cooldown/expiry/attempts/audit.
-  ⚠️ OpenWA-OTP's default Baileys provider uses the **unofficial**
-  WhatsApp Web protocol — use a dedicated **secondary number** only,
-  there is a real ban risk. For production prefer Meta below.
-- **Alternative provider — official Meta WhatsApp Cloud API:**
-  `WHATSAPP_PROVIDER=meta`, `WHATSAPP_PHONE_NUMBER_ID`,
-  `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_TEMPLATE_NAME` (approved
-  authentication template, default `setupbox_otp`),
-  `WHATSAPP_TEMPLATE_LANG` (default `en`). SetupBox generates the
-  code and sends it via the template.
-- Not configured → WhatsApp tab shows a clear "not set up yet, use
-  email login" message (503), nothing breaks. Demo mode (no
-  `DATABASE_URL`) shows the demo code in the UI for testing.
+- **Real AI brain (pick 1):** optional free `GEMINI_API_KEY`
+  (Google AI Studio) and/or `GROQ_API_KEY` (Groq console), models via
+  `GEMINI_MODEL` / `GROQ_MODEL`, server-only, 7s timeout
+  (`AI_TIMEOUT_MS`), JSON plan: audience, language mix,
+  categories/dayparts queries, names, description, tags, Premium
+  suggestion from an English/Hinglish idea. No key / failure /
+  rate-limit → built-in rule AI full fallback. Health shows provider
+  configured, never the key.
+- **Smart scoring (2):** views/likes/duration/freshness/channel
+  quality/relevance, clickbait/Shorts/live penalties; score + reason
+  in preview, threshold filter.
+- **Series order (3):** episode/season/part detection, grouping,
+  correct order, near-duplicate dedupe, rotation respects sequence.
+- **Logo + banner maker (5):** 6 premium SVG styles, re-roll,
+  download, logo-overlay style applied. No image API needed.
+- **Name writer (6):** 5 name options, tagline, description, tags.
+- **Auto-refresh (11):** weekly per AI channel, approve or full-auto,
+  replaces low-score shows, adds fresh scored shows, history + undo,
+  owner notified, runs in the existing DB-saver job (quota-aware).
+- **Premium builder (15):** AI premium/free suggestion with price/days
+  and free-preview shows; non-premium viewers see only preview shows,
+  rest locked server-side. Apply on create or from Studio.
+- Global Settings toggles per feature. Frontend shows a plain
+  "backend updating — new Lightsail deployment" message if the new
+  endpoints 404 during frontend/backend version skew.
+
+## v10.4.1 — WhatsApp OTP removed
+
+WhatsApp OTP login (added in v10.4.0) has been removed completely:
+no WhatsApp tab, profile phone verify, WhatsApp password reset,
+gateway/Meta provider, admin toggle/audit, or `WA_OTP_*`/`WHATSAPP_*`
+env vars. Email + password login/register/reset is the only auth
+path, unchanged. No manual SQL: any `users.phone` columns / OTP
+tables created by v10.4.0 are left in place harmlessly (not dropped,
+no longer read or written). No gateway service is needed — delete
+any `setupbox-wa-gateway` Lightsail service/repo if created.
 
 ## v10.3.1 — Lightsail image via GitHub Actions (no local Docker)
 

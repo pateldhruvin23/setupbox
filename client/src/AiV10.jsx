@@ -71,7 +71,11 @@ function ShowPickList({ shows, picked, setPicked }) {
             {s.thumbnail && <img src={s.thumbnail} alt="" loading="lazy" />}
             <span>{s.title}
               <small>{s.channelTitle || s.channel_title || ''}
-                {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}</small>
+                {s.durationSec ? ` · ${Math.round(s.durationSec / 60)} min` : ''}
+                {s.viewCount ? ` · ${s.viewCount >= 1e6 ? `${(s.viewCount / 1e6).toFixed(1)}M` : `${Math.round(s.viewCount / 1000)}K`} views` : ''}
+                {s.episodeNumber ? ` · Ep ${s.episodeNumber}` : ''}</small>
+              {s.aiScore != null && <small className="ai-score">AI score {s.aiScore}/100
+                {s.scoreReasons?.length ? ` — ${s.scoreReasons.join(' · ')}` : ''}</small>}
             </span>
           </label>
         );
@@ -97,6 +101,11 @@ export function AiChannelGenerator({ onCreated }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
   const [roll, setRoll] = useState(0);
+  const [logoStyleId, setLogoStyleId] = useState('');
+  const [premiumOn, setPremiumOn] = useState(false);
+  const [freePreview, setFreePreview] = useState(3);
+  const [refreshMode, setRefreshMode] = useState('approve');
+  const [engineLabel, setEngineLabel] = useState('SetupBox AI (built-in)');
 
   const preview = async (nextRoll = 0) => {
     setBusy('preview'); setError(''); setNotice('');
@@ -108,8 +117,16 @@ export function AiChannelGenerator({ onCreated }) {
       setPlan(d.plan); setShows(d.shows || []);
       setPicked(new Set((d.shows || []).map((s) => s.videoId || s.youtube_video_id)));
       setName(d.plan?.name || ''); setDescription(d.plan?.description || '');
+      setLogoStyleId(d.plan?.logoStyles?.[0]?.id || '');
+      setPremiumOn(!!d.plan?.premium?.recommended);
+      setFreePreview(d.plan?.premium?.freePreviewShows ?? 3);
+      setEngineLabel(d.engineLabel || 'SetupBox AI (built-in)');
       setWarning(d.warning || '');
-    } catch (e) { setError(e.message); } finally { setBusy(''); }
+    } catch (e) {
+      setError(e.status === 404
+        ? 'Smart AI is updating on the server — create a new Lightsail deployment for the backend, then try again.'
+        : e.message);
+    } finally { setBusy(''); }
   };
 
   const create = async () => {
@@ -120,6 +137,8 @@ export function AiChannelGenerator({ onCreated }) {
         method: 'POST',
         body: {
           idea, plan, name, description, shows: chosen, frequency, count: 10,
+          logoStyleId, premiumOnly: premiumOn, freePreviewShows: Number(freePreview),
+          premium: plan?.premium, refreshEnabled: frequency !== 'none', refreshMode,
         },
       });
       setNotice(d.message || 'Channel created.');
@@ -131,12 +150,13 @@ export function AiChannelGenerator({ onCreated }) {
   return (
     <section className="panel ai-panel" aria-label="AI channel generator">
       <div className="section-head">
-        <p className="eyebrow">SetupBox AI (built-in)</p>
+        <p className="eyebrow">{engineLabel} · Smart AI v10.5</p>
         <h2>AI: create a whole channel</h2>
       </div>
       <p className="muted small">
-        Type an idea — AI names the channel, makes a logo, finds shows,
-        turns on 24/7 programming and logo-on-video. Preview first, edit, then create.
+        Type an idea in English or Hinglish — AI brain plans audience, language mix
+        and dayparts, scores shows, orders series, designs logo/banner and suggests
+        Premium. Preview first, edit, then create.
       </p>
       <div className="ai-chips">
         {IDEA_CHIPS.map((c) => (
@@ -200,13 +220,72 @@ export function AiChannelGenerator({ onCreated }) {
           <label>Description
             <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
-          <p className="muted small">{picked.size} of {shows.length} shows selected. Untick any you don't want.</p>
+          {plan.tagline && <p className="muted small">Tagline: <strong>{plan.tagline}</strong>
+            {plan.languageMix ? ` · Language: ${Object.entries(plan.languageMix).map(([k, v]) => `${k} ${v}%`).join(', ')}` : ''}</p>}
+          {plan.nameOptions?.length > 1 && (
+            <div className="ai-chips" aria-label="Name options">
+              {plan.nameOptions.map((n) => (
+                <button key={n} type="button" className={`ai-chip ${name === n ? 'on' : ''}`}
+                  onClick={() => setName(n)}>{n}</button>
+              ))}
+            </div>
+          )}
+          {plan.dayparts?.length > 0 && (
+            <p className="muted small">Dayparts: {plan.dayparts.map((d) => d.label || d.key).join(' → ')}</p>
+          )}
+          {plan.logoStyles?.length > 0 && (
+            <>
+              <p className="muted small">Logo + banner style (tap to pick, download from preview):</p>
+              <div className="ai-logo-styles">
+                {plan.logoStyles.map((st) => (
+                  <button key={st.id} type="button"
+                    className={`ai-logo-style ${logoStyleId === st.id ? 'on' : ''}`}
+                    onClick={() => setLogoStyleId(st.id)} aria-pressed={logoStyleId === st.id}>
+                    <img src={st.logoUrl} alt="" /><small>{st.label}</small>
+                  </button>
+                ))}
+              </div>
+              {plan.logoStyles.find((x) => x.id === logoStyleId)?.bannerUrl && (
+                <img className="ai-banner" alt="Channel banner preview"
+                  src={plan.logoStyles.find((x) => x.id === logoStyleId).bannerUrl} />
+              )}
+              <div className="row">
+                <a className="btn btn-glass btn-sm" download="setupbox-logo.svg"
+                  href={plan.logoStyles.find((x) => x.id === logoStyleId)?.logoUrl}>Download logo</a>
+                <a className="btn btn-glass btn-sm" download="setupbox-banner.svg"
+                  href={plan.logoStyles.find((x) => x.id === logoStyleId)?.bannerUrl}>Download banner</a>
+              </div>
+            </>
+          )}
+          {plan.premium && (
+            <div className="ai-premium-box">
+              <strong>AI Premium suggestion: {plan.premium.recommended ? 'Make it Premium' : 'Keep it free'}</strong>
+              <p className="muted small">{plan.premium.reason}
+                {plan.premium.priceLabel ? ` Suggested ${plan.premium.priceLabel} / ${plan.premium.planDays} days.` : ''}</p>
+              <label className="pref-row"><span>Premium-only channel</span>
+                <span className="switch"><input type="checkbox" checked={premiumOn}
+                  onChange={(e) => setPremiumOn(e.target.checked)} /><i /></span></label>
+              {premiumOn && (
+                <label>Free preview shows
+                  <input type="number" min="0" max="20" value={freePreview}
+                    onChange={(e) => setFreePreview(e.target.value)} />
+                </label>
+              )}
+            </div>
+          )}
+          <p className="muted small">{picked.size} of {shows.length} shows selected (AI-scored, series in order). Untick any you don't want.</p>
           <ShowPickList shows={shows} picked={picked} setPicked={setPicked} />
           <label>Keep it fresh automatically
             <select value={frequency} onChange={(e) => setFrequency(e.target.value)}>
               <option value="none">No — one-time only</option>
               <option value="daily">AI top-up daily</option>
               <option value="weekly">AI top-up weekly</option>
+            </select>
+          </label>
+          <label>Weekly AI auto-refresh
+            <select value={refreshMode} onChange={(e) => setRefreshMode(e.target.value)}>
+              <option value="approve">Suggest weekly — I approve</option>
+              <option value="auto">Full-auto weekly refresh</option>
             </select>
           </label>
           <div className="row">
@@ -617,6 +696,134 @@ export function AiHelp() {
         <button className="btn btn-primary" disabled={busy || !q.trim()}>{busy ? '…' : 'Ask'}</button>
       </form>
       {answer && <p className="notice" role="status">{answer}</p>}
+    </section>
+  );
+}
+
+/** v10.5 Studio panel: logo maker, name writer, premium builder, auto-refresh. */
+export function AiSmartPanel({ channel, onChanged, setEditForm }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [styles, setStyles] = useState([]);
+  const [names, setNames] = useState(null);
+  const [premium, setPremium] = useState(null);
+  const [refresh, setRefresh] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [refreshMode, setRefreshMode] = useState('approve');
+  const [refreshOn, setRefreshOn] = useState(true);
+  useEffect(() => {
+    if (!channel?.id) return;
+    api(`/api/channels/${channel.id}/ai-refresh`).then((d) => {
+      setHistory(d.history || []);
+      if (d.rule) { setRefreshOn(d.rule.refreshEnabled !== false); setRefreshMode(d.rule.refreshMode || 'approve'); }
+    }).catch(() => {});
+  }, [channel?.id]);
+  if (!channel) return null;
+  const run = (key, fn) => async () => {
+    setBusy(key); setError(''); setNotice('');
+    try { await fn(); } catch (e) {
+      setError(e.status === 404 ? 'Smart AI is updating on the server — redeploy the backend (new Lightsail deployment), then try again.' : e.message);
+    } finally { setBusy(''); }
+  };
+  return (
+    <section className="panel ai-panel" aria-label="Smart AI channel tools">
+      <h3>Smart AI — logo, names, Premium, auto-refresh</h3>
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('logo', async () => {
+            const d = await api('/api/ai/logo-maker', { method: 'POST',
+              body: { name: channel.name, category: channel.category, roll: Math.floor(Math.random() * 6) } });
+            setStyles(d.styles || []);
+          })}>Make logo + banner</button>
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('names', async () => {
+            const d = await api('/api/ai/name-writer', { method: 'POST',
+              body: { idea: channel.name, category: channel.category } });
+            setNames(d);
+            if (setEditForm && d.description) setEditForm((f) => ({ ...f, description: d.description }));
+          })}>Name + tagline writer</button>
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('premium', async () => {
+            const d = await api(`/api/channels/${channel.id}/ai-premium`, { method: 'POST', body: {} });
+            setPremium(d.suggestion);
+          })}>Premium suggestion</button>
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('refresh-preview', async () => {
+            const d = await api(`/api/channels/${channel.id}/ai-refresh/preview`, { method: 'POST', body: {} });
+            setRefresh(d); if (d.warning) setNotice(d.warning);
+          })}>Preview weekly refresh</button>
+      </div>
+      {busy && <p className="muted small">Smart AI is working…</p>}
+      {styles.length > 0 && (
+        <div className="ai-logo-styles">
+          {styles.map((st) => (
+            <span key={st.id} className="ai-logo-style">
+              <img src={st.logoUrl} alt="" /><small>{st.label}</small>
+              <a className="btn btn-glass btn-sm" download="setupbox-logo.svg" href={st.logoUrl}>Logo</a>
+              <a className="btn btn-glass btn-sm" download="setupbox-banner.svg" href={st.bannerUrl}>Banner</a>
+            </span>
+          ))}
+        </div>
+      )}
+      {names && (
+        <div className="ai-out"><strong>Name options</strong>
+          <p>{names.nameOptions?.join(' · ')}</p>
+          <p className="muted small">{names.tagline} · Tags: {(names.tags || []).join(', ')}</p>
+        </div>
+      )}
+      {premium && (
+        <div className="ai-premium-box">
+          <strong>{premium.recommended ? 'AI says: make it Premium' : 'AI says: keep it free'}</strong>
+          <p className="muted small">{premium.reason} {premium.priceLabel || ''}</p>
+          <button type="button" className="btn btn-primary btn-sm" disabled={!!busy}
+            onClick={run('premium-apply', async () => {
+              const d = await api(`/api/channels/${channel.id}/ai-premium`,
+                { method: 'POST', body: { apply: true } });
+              setNotice(d.message); onChanged?.();
+            })}>Apply suggestion</button>
+        </div>
+      )}
+      <label className="pref-row"><span>Weekly AI auto-refresh</span>
+        <span className="switch"><input type="checkbox" checked={refreshOn}
+          onChange={(e) => setRefreshOn(e.target.checked)} /><i /></span></label>
+      <label>Refresh mode
+        <select value={refreshMode} onChange={(e) => setRefreshMode(e.target.value)}>
+          <option value="approve">Suggest — I approve</option>
+          <option value="auto">Full-auto</option>
+        </select></label>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('refresh-save', async () => {
+            await api(`/api/channels/${channel.id}/ai-refresh`,
+              { method: 'PUT', body: { enabled: refreshOn, mode: refreshMode } });
+            setNotice('Auto-refresh settings saved.');
+          })}>Save refresh settings</button>
+        {refresh && (
+          <button type="button" className="btn btn-primary btn-sm" disabled={!!busy}
+            onClick={run('refresh-run', async () => {
+              const d = await api(`/api/channels/${channel.id}/ai-refresh/run`, { method: 'POST', body: {} });
+              setNotice(d.message); setRefresh(null); onChanged?.();
+            })}>Apply refresh now</button>
+        )}
+        <button type="button" className="btn btn-glass btn-sm" disabled={!!busy}
+          onClick={run('refresh-undo', async () => {
+            const d = await api(`/api/channels/${channel.id}/ai-refresh/undo`, { method: 'POST', body: {} });
+            setNotice(d.message); onChanged?.();
+          })}>Undo last refresh</button>
+      </div>
+      {refresh && <p className="muted small">{refresh.summary}
+        {' '}Add: {(refresh.add || []).slice(0, 5).map((x) => `${x.title} (${x.aiScore})`).join(' · ') || 'none'}</p>}
+      {history.length > 0 && (
+        <div className="ai-history"><h4>Refresh history</h4>
+          {history.slice(0, 5).map((h) => (
+            <p key={h.id} className="muted small">{new Date(h.createdAt).toLocaleString('en-GB')}
+              {' '}· {h.status} · {h.summary}{h.undone ? ' · undone' : ''}</p>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

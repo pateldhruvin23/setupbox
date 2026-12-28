@@ -159,7 +159,6 @@ const defaultGlobalSettings = () => ({
     registrations: true, store: true, autoSync: true, voice: true,
     catchup: true, push: true, guestMode: true, maintenance: false,
     share: true,
-    whatsappOtp: true, // v10.4 WhatsApp OTP login (needs gateway/Meta env too)
     logoOverlay: 'on', // on | force-on | force-off
   },
   defaults: {
@@ -201,6 +200,8 @@ const defaultGlobalSettings = () => ({
     whatToWatch: true, subtitles: true, channelHealth: true,
     bestTime: true, titleFixer: true, linkChecker: true,
     playlistChannels: true, staffScheduler: true,
+    smartBrain: true, smartScoring: true, seriesOrder: true,
+    logoMaker: true, nameWriter: true, autoRefresh: true, premiumBuilder: true,
   },
   uploader: {
     approvalRequired: false, // false = instant self-serve opt-in
@@ -244,7 +245,6 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       guestMode: boolOr(features.guestMode, true),
       maintenance: boolOr(features.maintenance, false),
       share: boolOr(features.share, true),
-      whatsappOtp: boolOr(features.whatsappOtp, true),
       logoOverlay: pickOr(features.logoOverlay, LOGO_OVERLAY_MODES, 'on'),
     },
     defaults: {
@@ -299,6 +299,13 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       linkChecker: boolOr(ai.linkChecker, true),
       playlistChannels: boolOr(ai.playlistChannels, true),
       staffScheduler: boolOr(ai.staffScheduler, true),
+      smartBrain: boolOr(ai.smartBrain, true),
+      smartScoring: boolOr(ai.smartScoring, true),
+      seriesOrder: boolOr(ai.seriesOrder, true),
+      logoMaker: boolOr(ai.logoMaker, true),
+      nameWriter: boolOr(ai.nameWriter, true),
+      autoRefresh: boolOr(ai.autoRefresh, true),
+      premiumBuilder: boolOr(ai.premiumBuilder, true),
     },
     uploader: {
       approvalRequired: boolOr(uploader.approvalRequired, false),
@@ -319,7 +326,6 @@ const flagsFromSettings = (settings) => {
     registrations: f.registrations, store: f.store, autoSync: f.autoSync,
     voice: f.voice, catchup: f.catchup, push: f.push,
     guestMode: f.guestMode, maintenance: f.maintenance, share: f.share,
-    whatsappOtp: f.whatsappOtp,
   };
 };
 

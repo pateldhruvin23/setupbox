@@ -19,9 +19,8 @@ import { useGlobalConfig, useGlobalSettings } from './globalConfig.js';
 import AdminPanel, { ChannelStats } from './AdminPanel.jsx';
 import { NotificationSettings, PushPromptBanner } from './Notifications.jsx';
 import { HomeOffers, PremiumPanel } from './Premium.jsx';
-import { WhatsAppOtpForm, ProfilePhonePanel } from './WhatsAppOtp.jsx';
 import {
-  BecomeUploader, AiChannelGenerator, AiAutoFillPanel, AiStudioTools,
+  BecomeUploader, AiChannelGenerator, AiAutoFillPanel, AiStudioTools, AiSmartPanel,
   AiHome, AiHelp, ChannelBell,
 } from './AiV10.jsx';
 import {
@@ -764,7 +763,6 @@ function Login({ setUser }) {
   const next = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : '/remote';
   const [form, setForm] = useState({ email: '', password: '', name: '' });
   const [isRegister, setIsRegister] = useState(false);
-  const [authTab, setAuthTab] = useState('email'); // email | whatsapp (v10.4)
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState(null); // {email, emailSent, verificationRequired}
@@ -809,16 +807,6 @@ function Login({ setUser }) {
           <>
             <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
             <p className="muted">{isRegister ? 'One account for your TV, phone remote and channels.' : 'Login to pick up the remote.'}</p>
-            <div className="tabs wa-auth-tabs" role="tablist" aria-label="Login method">
-              <button type="button" role="tab" aria-selected={authTab === 'email'}
-                className={authTab === 'email' ? 'tab on' : 'tab'} onClick={() => setAuthTab('email')}>Email</button>
-              <button type="button" role="tab" aria-selected={authTab === 'whatsapp'}
-                className={authTab === 'whatsapp' ? 'tab on' : 'tab'} onClick={() => setAuthTab('whatsapp')}>WhatsApp OTP</button>
-            </div>
-            {authTab === 'whatsapp' ? (
-              <WhatsAppOtpForm purpose="login" showName submitLabel="Login with WhatsApp"
-                onDone={(d) => { setToken(d.token); setUser(d.user); resetSocket(); navigate(next); }} />
-            ) : (
             <form onSubmit={submit} className="form">
               {isRegister && <label>Name<input placeholder="Your name" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>}
               <label>Email<input placeholder="you@example.com" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
@@ -826,7 +814,6 @@ function Login({ setUser }) {
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
             </form>
-            )}
             {!isRegister && <Link className="link" to="/forgot-password">Forgot your password?</Link>}
             <button className="link" onClick={() => setIsRegister(!isRegister)}>
               {isRegister ? 'Already have an account? Login' : 'New here? Create an account'}
@@ -4343,6 +4330,10 @@ function Studio({ user, setUser }) {
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
             {canEdit && (
+              <AiSmartPanel channel={selected.channel} setEditForm={setEditForm}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+            {canEdit && (
               <AiStudioTools channel={selected.channel} setEditForm={setEditForm}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); }} />
             )}
@@ -4641,7 +4632,6 @@ function Profile({ user, setUser, theme, onTheme }) {
       </section>
 
       <PremiumPanel user={user} setUser={setUser} />
-      <ProfilePhonePanel user={user} setUser={setUser} />
 
       <section className="panel" aria-label="Playback">
         <h2>Playback</h2>
@@ -4816,7 +4806,6 @@ function VerifyEmail({ user, setUser }) {
 }
 
 function ForgotPassword() {
-  const [method, setMethod] = useState('email'); // email | whatsapp (v10.4)
   const [email, setEmail] = useState('');
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
@@ -4841,13 +4830,6 @@ function ForgotPassword() {
                 link is on its way. It expires soon — check your inbox (and spam).</p>
               <Link className="btn btn-primary btn-lg full" to="/login">Back to login</Link>
             </>
-          ) : method === 'whatsapp' ? (
-            <>
-              <p className="muted">Enter your verified WhatsApp number, then the code and a new password.</p>
-              <WhatsAppOtpForm purpose="reset" showNewPassword submitLabel="Reset password"
-                onDone={() => setSent(true)} />
-              <button type="button" className="link" onClick={() => setMethod('email')}>Use email reset link instead</button>
-            </>
           ) : (
             <>
               <p className="muted">Enter your account email and we will send a reset link.</p>
@@ -4859,7 +4841,6 @@ function ForgotPassword() {
                   {busy ? 'Sending…' : 'Send reset link'}
                 </button>
               </form>
-              <button type="button" className="link" onClick={() => setMethod('whatsapp')}>Reset with WhatsApp OTP instead</button>
               <Link className="link" to="/login">Back to login</Link>
             </>
           )}

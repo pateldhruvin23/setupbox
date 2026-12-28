@@ -2458,14 +2458,13 @@ video.overlay-media-thumb{object-fit:cover}
   .subtitle-overlay{bottom:18%}
 }
 
-/* v10.4 WhatsApp OTP */
-.wa-auth-tabs{display:flex;gap:8px;justify-content:center;margin:14px 0 4px}
-.wa-auth-tabs .tab{border:1px solid var(--border,rgba(255,255,255,.16));background:transparent;color:inherit;
-  padding:8px 16px;border-radius:999px;cursor:pointer;font-weight:700}
-.wa-auth-tabs .tab.on{background:rgba(94,234,212,.18);border-color:rgba(94,234,212,.65);color:#5eead4}
-.wa-phone-row{display:flex;gap:8px;min-width:0}
-.wa-phone-row select{flex:0 0 auto;max-width:42%}
-.wa-phone-row input{flex:1 1 auto;min-width:0}
-.wa-otp-actions{display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
-.wa-otp-form .notice{margin:0}
-@media(max-width:420px){.wa-phone-row{flex-direction:column}.wa-phone-row select{max-width:100%}}
+/* v10.5 Smart AI Channel */
+.ai-score{color:#5eead4;font-weight:600}
+.ai-logo-styles{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:10px;margin:10px 0}
+.ai-logo-style{display:grid;gap:6px;justify-items:center;padding:10px;border:1px solid rgba(255,255,255,.12);border-radius:14px;background:rgba(255,255,255,.04);color:inherit;cursor:pointer;min-width:0}
+.ai-logo-style.on{border-color:#2dd4bf;box-shadow:0 0 0 2px rgba(45,212,191,.35)}
+.ai-logo-style img{width:72px;height:72px;border-radius:16px;object-fit:cover}
+.ai-banner{width:100%;max-height:220px;object-fit:cover;border-radius:16px;margin:8px 0}
+.ai-premium-box{border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.07);border-radius:14px;padding:12px;margin:12px 0}
+.ai-chip.on{border-color:#2dd4bf;color:#5eead4}
+@media(max-width:640px){.ai-logo-styles{grid-template-columns:repeat(3,1fr)}.ai-logo-style img{width:56px;height:56px}.ai-banner{max-height:150px}}

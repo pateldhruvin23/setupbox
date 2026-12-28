@@ -1059,13 +1059,12 @@ export function FlagsTab({ setError, setNotice, can }) {
 export function HealthTab({ setError }) {
   const { data, reload } = useLoad('/api/admin/health', setError);
   const [saver, setSaver] = useState(null);
-  const [wa, setWa] = useState(null); // v10.4 WhatsApp OTP status + masked audit
   const [cleanupMsg, setCleanupMsg] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const loadSaver = useCallback(() => {
     api('/api/admin/db-saver').then(setSaver).catch(() => {});
   }, []);
-  useEffect(() => { loadSaver(); api('/api/admin/whatsapp-otp').then(setWa).catch(() => {}); }, [loadSaver]);
+  useEffect(() => { loadSaver(); }, [loadSaver]);
   useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t); }, [reload]);
   const runCleanup = async () => {
     if (!window.confirm('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
@@ -1100,9 +1099,6 @@ export function HealthTab({ setError }) {
           {row('Push notifications', data.push.configured ? 'VAPID keys configured' : 'Not configured — add VAPID keys on Render', data.push.configured)}
           {row('Keep-alive ping', data.keepAlive.lastPingAt ? `Last ping ${fmtDT(data.keepAlive.lastPingAt)}` : data.keepAlive.note, !!data.keepAlive.lastPingAt)}
           {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
-          {wa && row('WhatsApp OTP', wa.status.configured
-            ? `Provider: ${wa.status.provider}${wa.status.demo ? ' (demo — codes shown in UI, no real send)' : ''} · Global Settings ${wa.status.globalEnabled ? 'ON' : 'OFF'}`
-            : 'Not configured — set WA_OTP_GATEWAY_URL + WA_OTP_API_KEY (OpenWA-OTP) or Meta WhatsApp env on the server', wa.status.configured && wa.status.globalEnabled)}
         </ul>
       </section>
       <section className="adm-card"><h3>Database tables</h3>
@@ -1145,16 +1141,6 @@ export function HealthTab({ setError }) {
           <ul className="adm-mini">{(saver.guidance || []).map((g) => (
             <li key={g}><span className="grow">{g}</span></li>
           ))}</ul>
-        </section>
-      )}
-      {wa && (
-        <section className="adm-card"><h3>WhatsApp OTP sends (masked)</h3>
-          {wa.audit.length === 0 ? <p className="adm-muted">No OTP sends yet.</p> : (
-            <ul className="adm-mini">{wa.audit.slice(0, 30).map((r) => (
-              <li key={r.id}><span className="grow">{r.phoneMasked}<small>{r.purpose} · {r.provider} · {fmtDT(r.at)}</small></span>
-                <strong>{r.result}</strong></li>
-            ))}</ul>
-          )}
         </section>
       )}
       <section className="adm-card"><h3>Recent server errors</h3>
@@ -1327,8 +1313,8 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
       <section className="adm-card">
         <h3>SetupBox AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">
-          AI works with no AI key (built-in smart engine). Optional OPENAI_API_KEY
-          on the server only polishes channel names/descriptions.
+          AI works with no AI key (built-in smart engine). Optional GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY
+          on the server only power the Smart AI brain; built-in fallback always works.
           Studio is shown only to uploaders; existing channel owners/editors
           and staff are grandfathered automatically.
         </p>
@@ -1349,6 +1335,13 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
         {toggle('AI duplicate + broken checker', 'Dead/private videos, duplicates, duration repair, weekly auto-check', 'ai', 'linkChecker')}
         {toggle('AI playlist-to-channel', 'Paste playlist/channel/links, AI groups into themed channels', 'ai', 'playlistChannels')}
         {toggle('AI staff scheduler', 'Auto weekly rota from availability, leave, fairness', 'ai', 'staffScheduler')}
+        {toggle('Smart AI brain (Gemini/Groq)', 'Real AI channel plan from Hinglish ideas; built-in fallback. Keys: GEMINI_API_KEY / GROQ_API_KEY on server only', 'ai', 'smartBrain')}
+        {toggle('Smart show scoring', 'Score by views/likes/duration/freshness, penalise clickbait/Shorts/live', 'ai', 'smartScoring')}
+        {toggle('Series order', 'Detect episodes/parts, play in sequence, dedupe near-duplicates', 'ai', 'seriesOrder')}
+        {toggle('Logo + banner maker', 'Premium SVG logo/banner styles in Studio', 'ai', 'logoMaker')}
+        {toggle('Name writer', '5 name options, tagline, description, tags', 'ai', 'nameWriter')}
+        {toggle('AI auto-refresh', 'Weekly refresh replaces low-score shows, approve or full-auto, undo', 'ai', 'autoRefresh')}
+        {toggle('Premium channel builder', 'AI premium/free suggestion, price, free preview shows', 'ai', 'premiumBuilder')}
         {toggle('Uploader approval required', 'Off = instant self-serve opt-in. On = admin approves each request in Users.', 'uploader', 'approvalRequired')}
       </section>
 

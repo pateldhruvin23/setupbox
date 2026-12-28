@@ -8,13 +8,14 @@
 const v10 = require('./v10');
 const { normalizeProgramming } = require('./programming');
 const v81 = require('./v81');
+const v105 = require('./v105');
 
 function createAiV10(deps) {
   const {
     app, store, io, auth, wrap, fail, adminV8, publicUser, staffUser,
     isSuperAdmin, isStaff, requireUploader, ensureUploader, searchYoutube,
     decorateChannel, emitShowUpdated, emitChannelUpdated, sendPushToUsers,
-    requireChannelRole, assertLimit, logAdmin, requirePermission, publicShow,
+    requireChannelRole, assertLimit, logAdmin, requirePermission, publicShow, assertPremiumOnlyAllowed,
   } = deps;
 
   const aiSettings = () => adminV8.settings().ai || { enabled: true };
@@ -24,46 +25,28 @@ function createAiV10(deps) {
       throw fail(403, 'This AI feature is turned off by the admin', 'feature_disabled');
     }
   }
-  const engineLabel = () => (process.env.OPENAI_API_KEY
-    ? 'SetupBox AI (built-in + AI polish)' : 'SetupBox AI (built-in)');
+  const engineLabel = () => v105.aiStatus().label;
 
-  /** Optional OpenAI-compatible polish of name/description. Never required. */
-  async function polishPlan(plan) {
-    const key = process.env.OPENAI_API_KEY;
-    if (!key) return { ...plan, engine: 'builtin' };
-    try {
-      const base = String(process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4000);
-      const r = await fetch(`${base}/chat/completions`, {
-        method: 'POST', signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: 'Reply with JSON only: {"name":"...","description":"..."} for a TV channel. Name max 5 words.' },
-            { role: 'user', content: `Idea: ${plan.topic.idea}. Draft name: ${plan.name}. Category: ${plan.category}.` },
-          ],
-          max_tokens: 200,
-        }),
-      });
-      clearTimeout(timer);
-      if (!r.ok) return { ...plan, engine: 'builtin' };
-      const data = await r.json();
-      const text = data.choices?.[0]?.message?.content || '';
-      const parsed = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
-      const name = v10.clean(parsed.name, 60) || plan.name;
-      return {
-        ...plan, name,
-        description: v10.clean(parsed.description, 400) || plan.description,
-        logoUrl: v10.generatedLogo(name, plan.category),
-        engine: 'builtin+openai',
-      };
-    } catch { return { ...plan, engine: 'builtin' }; }
+  /** v10.5 Smart AI brain: Gemini/Groq/OpenAI plan, built-in fallback. */
+  async function smartPlan(idea, body = {}) {
+    const ai = aiSettings();
+    let plan = v10.planChannel(idea, body);
+    let brain = null;
+    if (ai.smartBrain !== false) {
+      brain = await v105.callAiBrain(idea, body).catch(() => null);
+    }
+    plan = v105.enhancePlan(plan, body, brain);
+    if (ai.logoMaker === false) { plan.logoStyles = []; plan.bannerUrl = ''; }
+    if (ai.nameWriter === false) { plan.nameOptions = [plan.name]; plan.tagline = ''; }
+    if (ai.premiumBuilder === false) {
+      plan.premium = { recommended: false, premiumOnly: false, reason: 'Premium builder off by admin', priceLabel: null, planDays: 30, freePreviewShows: 0 };
+    }
+    return plan;
   }
+  const polishPlan = async (plan) => plan; // legacy name, smartPlan supersedes
 
-  async function searchForTopic(topic, { count = 24, excludeVideoIds = [], minDurationSec = 0, skipShorts = true, skipLive = true } = {}) {
-    const queries = v10.expandQueries(topic);
+  async function searchForTopic(topic, { count = 24, excludeVideoIds = [], minDurationSec = 0, skipShorts = true, skipLive = true, queries: givenQueries = null, minScore = 30 } = {}) {
+    const queries = (givenQueries && givenQueries.length ? givenQueries : v10.expandQueries(topic)).slice(0, 6);
     const all = []; let warning = null;
     for (const q of queries) {
       if (all.length >= count * 2) break;
@@ -78,10 +61,11 @@ function createAiV10(deps) {
         break;
       }
     }
+    const rankOpts = { limit: count, excludeVideoIds, minDurationSec, skipShorts, skipLive, minScore };
     return {
-      shows: v10.rankShows(all, topic, {
-        limit: count, excludeVideoIds, minDurationSec, skipShorts, skipLive,
-      }),
+      shows: aiSettings().smartScoring === false
+        ? v10.rankShows(all, topic, rankOpts)
+        : v105.rankSmart(all, topic, rankOpts),
       warning,
     };
   }
@@ -95,7 +79,9 @@ function createAiV10(deps) {
     durationSec: v.durationSec ?? v.duration_sec ?? null,
     category: category || v.category || 'General',
     description: v10.clean(v.description, 500),
-    scheduleTime: null, mediaType: 'show',
+    scheduleTime: null, mediaType: v.episodeNumber ? 'episode' : 'show',
+    seasonNumber: v.seasonNumber ?? v.series?.season ?? null,
+    episodeNumber: v.episodeNumber ?? v.series?.episode ?? v.series?.part ?? null,
   });
 
   async function addShowsBatch(channel, videos, { source, userId, category }) {
@@ -212,10 +198,12 @@ function createAiV10(deps) {
     await requireUploader(req);
     const idea = v10.clean(req.body?.idea, 200);
     if (!idea) throw fail(400, 'Tell SetupBox AI your channel idea, e.g. "gujarati bhajan morning"');
-    let plan = v10.planChannel(idea, req.body || {});
-    plan = await polishPlan(plan);
+    const plan = await smartPlan(idea, req.body || {});
     const count = v10.clampInt(req.body?.count, 4, 50, 24);
-    const { shows, warning } = await searchForTopic(plan.topic, { count });
+    const { shows, warning } = await searchForTopic(plan.topic, { count, queries: plan.queries });
+    if (aiSettings().premiumBuilder !== false && !plan.brainProvider) {
+      plan.premium = v105.premiumSuggestion(plan, shows);
+    }
     // Re-roll: rotate the ranked list so a fresh mix surfaces.
     const roll = v10.clampInt(req.body?.roll, 0, 20, 0);
     const rotated = roll && shows.length > 4
@@ -223,7 +211,7 @@ function createAiV10(deps) {
     res.json({
       plan: { ...plan, logoUrl: plan.logoUrl },
       shows: rotated, warning,
-      engine: plan.engine || 'builtin', engineLabel: engineLabel(),
+      engine: plan.engine || 'builtin', engineLabel: engineLabel(), ai: v105.aiStatus(),
     });
   }));
 
@@ -237,20 +225,40 @@ function createAiV10(deps) {
     const ownedCount = (await store.listChannelsForUser(req.user.id))
       .filter((c) => c.ownerId === req.user.id).length;
     assertLimit('channels', ownedCount, req);
+    const premiumChoice = body.premium && typeof body.premium === 'object' ? body.premium : plan.premium;
+    const premiumOnly = aiSettings().premiumBuilder !== false && !!(body.premiumOnly ?? premiumChoice?.premiumOnly ?? premiumChoice?.recommended);
+    if (premiumOnly && assertPremiumOnlyAllowed) assertPremiumOnlyAllowed(req, { premiumOnly: true });
+    const logoStyle = (plan.logoStyles || []).find((x) => x.id === body.logoStyleId) || (plan.logoStyles || [])[0] || null;
     const channel = await store.createChannel({
       ownerId: req.user.id, name,
       description: v10.clean(body.description ?? plan.description, 400),
-      logoUrl: body.logoUrl || plan.logoUrl || v10.generatedLogo(name, plan.category),
-      isPublic: !!body.isPublic,
+      logoUrl: body.logoUrl || logoStyle?.logoUrl || plan.logoUrl || v10.generatedLogo(name, plan.category),
+      isPublic: !!body.isPublic, premiumOnly,
       category: v10.clean(body.category || plan.category, 40),
-      programmingSettings: normalizeProgramming({ enabled: true, shuffle: true, dayparts: true }),
-      logoOverlay: v81.normalizeLogoOverlay({ enabled: true }),
+      programmingSettings: normalizeProgramming({ enabled: true, shuffle: true, dayparts: true,
+        seriesOrder: aiSettings().seriesOrder !== false,
+        ai: { tagline: v10.clean(body.tagline || plan.tagline, 90),
+          bannerUrl: body.bannerUrl || logoStyle?.bannerUrl || plan.bannerUrl || '',
+          logoStyleId: logoStyle?.id || null, tags: plan.tags || [], dayparts: plan.dayparts || [],
+          languageMix: plan.languageMix || null, brainProvider: plan.brainProvider || null,
+          premium: premiumOnly ? { priceLabel: premiumChoice?.priceLabel || null,
+            planDays: premiumChoice?.planDays || 30,
+            freePreviewShows: v10.clampInt(body.freePreviewShows ?? premiumChoice?.freePreviewShows, 0, 20, 3),
+            freePreviewShowIds: [] } : null } }),
+      logoOverlay: v81.normalizeLogoOverlay(logoStyle?.overlay || { enabled: true }),
     });
     const videos = Array.isArray(body.shows) ? body.shows.slice(0, 100) : [];
     const { added, batch } = await addShowsBatch(channel, videos, {
       source: 'ai-channel', userId: req.user.id, category: channel.category,
     });
-    // Optional recurring top-up rule from creation.
+    if (premiumOnly && added.length) {
+      const ps = normalizeProgramming(channel.programmingSettings);
+      const n = ps.ai?.premium?.freePreviewShows ?? 3;
+      ps.ai.premium.freePreviewShowIds = added.slice(0, n).map((x) => x.id);
+      await store.updateChannel(channel.id, { programmingSettings: ps });
+      channel.programmingSettings = ps;
+    }
+    // Optional recurring top-up / weekly auto-refresh rule from creation.
     let rule = null;
     if (['daily', 'weekly'].includes(body.frequency)) {
       rule = await store.v8Create('ai_autofill_rules', {
@@ -262,6 +270,9 @@ function createAiV10(deps) {
         minDurationSec: 0, skipShorts: true, skipLive: true,
         seenVideoIds: added.map((s) => s.youtubeVideoId),
         lastRunAt: new Date().toISOString(), lastAddedCount: added.length,
+        refreshEnabled: body.refreshEnabled !== false && aiSettings().autoRefresh !== false,
+        refreshMode: body.refreshMode === 'auto' ? 'auto' : 'approve',
+        lastRefreshAt: new Date().toISOString(),
       });
     }
     res.status(201).json({
@@ -304,6 +315,8 @@ function createAiV10(deps) {
       minDurationSec: v10.clampInt(body.minDurationSec, 0, 86400, 0),
       skipShorts: body.skipShorts !== false,
       skipLive: body.skipLive !== false,
+      refreshEnabled: body.refreshEnabled !== false,
+      refreshMode: body.refreshMode === 'auto' ? 'auto' : 'approve',
     };
     const existing = await ruleFor(channel.id);
     const rule = existing
@@ -434,6 +447,37 @@ function createAiV10(deps) {
     const rules = await store.v8List('ai_autofill_rules').catch(() => []);
     let ran = 0;
     for (const rule of rules) {
+      // v10.5 weekly auto-refresh (quota-aware: same 6-hourly saver job,
+      // one search batch per due channel per week).
+      if (aiSettings().autoRefresh !== false && v105.refreshDue(rule)) {
+        // eslint-disable-next-line no-await-in-loop
+        const ch = await store.getChannel(rule.channelId).catch(() => null);
+        if (ch) {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            const preview = await refreshPreview(ch, rule);
+            if (rule.refreshMode === 'auto') {
+              // eslint-disable-next-line no-await-in-loop
+              await applyRefresh(ch, rule, preview);
+            } else {
+              // eslint-disable-next-line no-await-in-loop
+              await store.v8Create('ai_refresh_history', {
+                channelId: ch.id, status: 'pending-approval', undone: false,
+                removed: preview.plan.remove, addedIds: [],
+                addedTitles: preview.plan.add.map((x) => x.title),
+                summary: preview.plan.summary });
+              // eslint-disable-next-line no-await-in-loop
+              await store.v8Update('ai_autofill_rules', rule.id,
+                { lastRefreshAt: new Date().toISOString() });
+              io.to(`user:${ch.ownerId}`).emit('notification:youtube-sync', {
+                title: `${ch.name}: AI refresh ready to approve`,
+                message: `${ch.name}: AI refresh ready to approve`,
+                body: preview.plan.summary, channelId: ch.id, url: '/studio' });
+            }
+            ran += 1;
+          } catch (e) { console.error('[ai-refresh]', e.message); }
+        }
+      }
       if (!v10.autofillDue(rule) || rule.mode !== 'auto') continue;
       // eslint-disable-next-line no-await-in-loop
       const channel = await store.getChannel(rule.channelId).catch(() => null);
@@ -446,6 +490,164 @@ function createAiV10(deps) {
     }
     return ran;
   }
+
+
+  /* ---------------- v10.5 logo/name/premium/refresh ---------------- */
+  app.post('/api/ai/logo-maker', auth, wrap(async (req, res) => {
+    guardAi('logoMaker'); await requireUploader(req);
+    const name = v10.clean(req.body?.name, 60); if (!name) throw fail(400, 'Channel name is required');
+    const styles = v105.logoStyles(name, v10.clean(req.body?.category, 40) || 'General',
+      v10.clean(req.body?.tagline, 90), v10.clampInt(req.body?.roll, 0, 20, 0));
+    res.json({ styles, engineLabel: engineLabel() });
+  }));
+
+  app.post('/api/ai/name-writer', auth, wrap(async (req, res) => {
+    guardAi('nameWriter'); await requireUploader(req);
+    const idea = v10.clean(req.body?.idea || req.body?.name, 200);
+    if (!idea) throw fail(400, 'Give an idea or channel name');
+    const plan = await smartPlan(idea, req.body || {});
+    res.json({ nameOptions: plan.nameOptions, tagline: plan.tagline,
+      description: plan.description, tags: plan.tags, category: plan.category,
+      premium: plan.premium, engine: plan.engine, engineLabel: engineLabel() });
+  }));
+
+  app.post('/api/channels/:id/ai-premium', auth, wrap(async (req, res) => {
+    guardAi('premiumBuilder'); await requireUploader(req);
+    await requireChannelRole(req.user.id, req.params.id, 'editor');
+    const channel = await store.getChannel(req.params.id);
+    if (!channel) throw fail(404, 'Channel not found');
+    const shows = await store.listShows(channel.id);
+    const scored = shows.map((sh) => ({ ...sh, aiScore: v105.scoreShow(sh, { keywords: [channel.category] }).score }));
+    const suggestion = v105.premiumSuggestion(
+      { name: channel.name, category: channel.category }, scored);
+    if (!req.body?.apply) return res.json({ suggestion, channel: decorateChannel(channel, 'editor', req.user.id) });
+    const premiumOnly = req.body.premiumOnly !== undefined ? !!req.body.premiumOnly : suggestion.premiumOnly;
+    if (premiumOnly && assertPremiumOnlyAllowed) assertPremiumOnlyAllowed(req, { premiumOnly: true });
+    const ps = normalizeProgramming(channel.programmingSettings);
+    const freePreviewShows = v10.clampInt(req.body.freePreviewShows ?? suggestion.freePreviewShows, 0, 20, 3);
+    ps.ai = { ...(ps.ai || {}), premium: premiumOnly ? {
+      priceLabel: v10.clean(req.body.priceLabel || suggestion.priceLabel, 40),
+      planDays: v10.clampInt(req.body.planDays ?? suggestion.planDays, 1, 366, 30),
+      freePreviewShows, freePreviewShowIds: shows.slice(0, freePreviewShows).map((x) => x.id),
+    } : null };
+    const updated = await store.updateChannel(channel.id, { premiumOnly, programmingSettings: ps });
+    await emitChannelUpdated(updated);
+    return res.json({ suggestion, applied: true, premiumOnly,
+      channel: decorateChannel(updated, 'editor', req.user.id),
+      message: premiumOnly ? `Premium on — first ${freePreviewShows} show(s) free preview, rest locked.` : 'Channel is free for everyone.' });
+  }));
+
+  async function refreshPreview(channel, rule) {
+    const existing = await store.listShows(channel.id);
+    const topic = v10.detectTopic(rule?.topic || channel.name, {
+      language: rule?.language, category: rule?.category || channel.category });
+    const { shows: candidates, warning } = await searchForTopic(topic, {
+      count: 25, excludeVideoIds: existing.map((x) => x.youtubeVideoId).filter(Boolean) });
+    const plan = v105.refreshPlan(existing, candidates, { topic });
+    return { existing, candidates, warning, plan };
+  }
+
+  async function applyRefresh(channel, rule, preview, { notify = true } = {}) {
+    const removedSnapshots = preview.plan.remove.map((x) => ({ ...x }));
+    for (const sh of preview.plan.remove) {
+      // eslint-disable-next-line no-await-in-loop
+      await store.deleteShow(sh.id).catch(() => {});
+    }
+    const { added, batch } = await addShowsBatch(channel, preview.plan.add, {
+      source: 'ai-refresh', userId: rule?.ownerId || channel.ownerId, category: channel.category });
+    const history = await store.v8Create('ai_refresh_history', {
+      channelId: channel.id, status: 'applied', undone: false,
+      removed: removedSnapshots, addedIds: added.map((x) => x.id),
+      addedTitles: added.map((x) => x.title), summary: preview.plan.summary,
+    });
+    if (rule?.id) await store.v8Update('ai_autofill_rules', rule.id, {
+      lastRefreshAt: new Date().toISOString(), lastRunAt: new Date().toISOString() });
+    const shows = await store.listShows(channel.id);
+    await emitShowUpdated(channel.id, { shows, added });
+    if (notify) {
+      const payload = { title: `${channel.name}: AI weekly refresh`,
+        body: preview.plan.summary, url: '/studio' };
+      io.to(`user:${channel.ownerId}`).emit('notification:youtube-sync',
+        { ...payload, message: payload.title, channelId: channel.id });
+      sendPushToUsers([channel.ownerId], payload, 'aiAdds', channel.id).catch(() => {});
+    }
+    return { added, batch, history, removed: removedSnapshots };
+  }
+
+  app.get('/api/channels/:id/ai-refresh', auth, wrap(async (req, res) => {
+    await requireChannelRole(req.user.id, req.params.id, 'viewer');
+    const history = (await store.v8List('ai_refresh_history'))
+      .filter((h) => h.channelId === req.params.id).slice(0, 10);
+    res.json({ rule: await ruleFor(req.params.id), history, engineLabel: engineLabel() });
+  }));
+
+  app.put('/api/channels/:id/ai-refresh', auth, wrap(async (req, res) => {
+    guardAi('autoRefresh'); await requireUploader(req);
+    await requireChannelRole(req.user.id, req.params.id, 'editor');
+    const channel = await store.getChannel(req.params.id);
+    if (!channel) throw fail(404, 'Channel not found');
+    const patch = { refreshEnabled: req.body?.enabled !== false,
+      refreshMode: req.body?.mode === 'auto' ? 'auto' : 'approve' };
+    const existing = await ruleFor(channel.id);
+    const rule = existing
+      ? await store.v8Update('ai_autofill_rules', existing.id, patch)
+      : await store.v8Create('ai_autofill_rules', {
+        channelId: channel.id, ownerId: req.user.id, topic: channel.name,
+        keywords: [], language: null, category: channel.category, count: 10,
+        frequency: 'weekly', mode: 'approve', enabled: true,
+        minDurationSec: 0, skipShorts: true, skipLive: true,
+        seenVideoIds: [], lastRunAt: null, lastAddedCount: 0,
+        lastRefreshAt: null, ...patch });
+    res.json({ rule });
+  }));
+
+  app.post('/api/channels/:id/ai-refresh/preview', auth, wrap(async (req, res) => {
+    guardAi('autoRefresh'); await requireUploader(req);
+    await requireChannelRole(req.user.id, req.params.id, 'editor');
+    const channel = await store.getChannel(req.params.id);
+    if (!channel) throw fail(404, 'Channel not found');
+    const preview = await refreshPreview(channel, await ruleFor(channel.id));
+    res.json({ warning: preview.warning, summary: preview.plan.summary,
+      remove: preview.plan.remove.map(publicShow), add: preview.plan.add,
+      engineLabel: engineLabel() });
+  }));
+
+  app.post('/api/channels/:id/ai-refresh/run', auth, wrap(async (req, res) => {
+    guardAi('autoRefresh'); await requireUploader(req);
+    await requireChannelRole(req.user.id, req.params.id, 'editor');
+    const channel = await store.getChannel(req.params.id);
+    if (!channel) throw fail(404, 'Channel not found');
+    const rule = await ruleFor(channel.id);
+    const preview = await refreshPreview(channel, rule);
+    const out = await applyRefresh(channel, rule, preview);
+    res.json({ ok: true, removedCount: out.removed.length, addedCount: out.added.length,
+      historyId: out.history.id, warning: preview.warning,
+      message: `AI refresh done: removed ${out.removed.length}, added ${out.added.length}. Undo available.` });
+  }));
+
+  app.post('/api/channels/:id/ai-refresh/undo', auth, wrap(async (req, res) => {
+    await requireUploader(req);
+    await requireChannelRole(req.user.id, req.params.id, 'editor');
+    const histories = (await store.v8List('ai_refresh_history'))
+      .filter((h) => h.channelId === req.params.id && !h.undone && h.status === 'applied');
+    const history = req.body?.historyId ? histories.find((h) => h.id === req.body.historyId) : histories[0];
+    if (!history) throw fail(404, 'No AI refresh to undo');
+    for (const sid of history.addedIds || []) {
+      // eslint-disable-next-line no-await-in-loop
+      await store.deleteShow(sid).catch(() => {});
+    }
+    let restored = 0;
+    for (const snap of history.removed || []) {
+      const { id, createdAt, ...fields } = snap;
+      // eslint-disable-next-line no-await-in-loop
+      await store.createShow({ ...fields, channelId: req.params.id }).catch(() => {});
+      restored += 1;
+    }
+    await store.v8Update('ai_refresh_history', history.id, { undone: true });
+    const shows = await store.listShows(req.params.id);
+    await emitShowUpdated(req.params.id, { shows });
+    res.json({ ok: true, restored, message: `Refresh undone — ${restored} show(s) restored.` });
+  }));
 
   /* ---------------- AI extras ---------------- */
   app.get('/api/ai/recommendations', auth, wrap(async (req, res) => {
@@ -502,7 +704,11 @@ function createAiV10(deps) {
     await requireUploader(req);
     const shows = req.body?.channelId
       ? await store.listShows(req.body.channelId).catch(() => []) : [];
-    res.json({ ...v10.describeChannel({ ...req.body, shows }), engineLabel: engineLabel() });
+    const base = v10.describeChannel({ ...req.body, shows });
+    const plan = v105.enhancePlan(v10.planChannel(req.body?.name || 'My Channel', req.body || {}), {});
+    res.json({ ...base, nameOptions: plan.nameOptions, tagline: plan.tagline,
+      tags: [...new Set([...(base.tags || []), ...(plan.tags || [])])].slice(0, 12),
+      engineLabel: engineLabel() });
   }));
 
   app.post('/api/channels/:id/ai-schedule', auth, wrap(async (req, res) => {

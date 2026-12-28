@@ -100,9 +100,8 @@ function memoryStore() {
     // v10: AI auto-fill rules/batches + uploader requests.
     'ai_autofill_rules','ai_batches','uploader_requests',
     // v10.1: link-check reports + title-fix undo batches.
-    'ai_link_checks','ai_title_batches',
-    // v10.4: WhatsApp OTP challenges (hashed codes only) + send audit.
-    'whatsapp_otp_challenges','whatsapp_otp_audit'];
+    'ai_link_checks','ai_title_batches','ai_refresh_history',
+    ];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
   const assignDefined = (row, patch) => {
@@ -119,7 +118,7 @@ function memoryStore() {
         resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null,
         banned: false, captionsEnabled: false, notificationPrefs: null,
         staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null,
-        staffMeta: null, phone: null, phoneVerified: false, ...u,
+        staffMeta: null, ...u,
       };
       row.banned = !!row.banned;
       row.captionsEnabled = !!row.captionsEnabled;
@@ -131,12 +130,10 @@ function memoryStore() {
       row.screensaverSettings = parseJson(row.screensaverSettings);
       row.avatarUrl = row.avatarUrl || '';
       row.emailVerified = !!row.emailVerified;
-      row.phone = row.phone || null; row.phoneVerified = !!row.phoneVerified;
       row.tokenVersion = Number(row.tokenVersion) || 0;
       users.set(row.id, row); return row;
     },
     async findUserByEmail(email) { return [...users.values()].find((u) => u.email === email) || null; },
-    async findUserByPhone(phone) { return [...users.values()].find((u) => phone && u.phone === phone) || null; },
     async findUserById(uid) { return users.get(uid) || null; },
     async findUserByVerificationHash(hash) {
       return [...users.values()].find((u) => u.verificationTokenHash && u.verificationTokenHash === hash) || null;
@@ -811,14 +808,7 @@ ALTER TABLE shows ADD COLUMN IF NOT EXISTS subtitle_lang TEXT NOT NULL DEFAULT '
 ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS event_count INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS ai_link_checks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_title_batches (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
--- v10.4: WhatsApp OTP login. Phone on users (unique when set) +
--- generic tables for OTP challenges (SHA-256 hashed codes only, or
--- gateway-managed with no code stored) and a masked send audit.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT false;
-CREATE UNIQUE INDEX IF NOT EXISTS users_phone_unique_idx ON users(phone) WHERE phone IS NOT NULL AND phone <> '';
-CREATE TABLE IF NOT EXISTS whatsapp_otp_challenges (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS whatsapp_otp_audit (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS ai_refresh_history (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -906,7 +896,6 @@ function pgStore(connectionString) {
     staffSuspended: !!r.staff_suspended,
     lastActiveAt: r.last_active_at || null,
     staffMeta: parseJson(r.staff_meta),
-    phone: r.phone || null, phoneVerified: !!r.phone_verified,
   });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
@@ -1001,8 +990,7 @@ function pgStore(connectionString) {
     staff_folders: 'staff_folders', staff_files: 'staff_files',
     ai_autofill_rules: 'ai_autofill_rules', ai_batches: 'ai_batches',
     uploader_requests: 'uploader_requests',
-    ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches',
-    whatsapp_otp_challenges: 'whatsapp_otp_challenges', whatsapp_otp_audit: 'whatsapp_otp_audit',
+    ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches', ai_refresh_history: 'ai_refresh_history',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -1112,8 +1100,8 @@ function pgStore(connectionString) {
         searchLogsDeleted, alertsDeleted, chatAttachmentsStripped };
     },
     async createUser(u) {
-      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta,phone,phone_verified)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
         [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
           u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
           Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
@@ -1123,10 +1111,9 @@ function pgStore(connectionString) {
           u.notificationPrefs ? JSON.stringify(normalizePrefs(u.notificationPrefs)) : null,
           u.staffPermissions ? JSON.stringify(u.staffPermissions) : null,
           u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null,
-          u.staffMeta ? JSON.stringify(u.staffMeta) : null, u.phone || null, !!u.phoneVerified]));
+          u.staffMeta ? JSON.stringify(u.staffMeta) : null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
-    async findUserByPhone(phone) { return phone ? user(await one('SELECT * FROM users WHERE phone=$1', [phone])) : null; },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
     async findUserByVerificationHash(hash) {
       return user(await one('SELECT * FROM users WHERE verification_token_hash=$1', [hash]));
@@ -1142,8 +1129,7 @@ function pgStore(connectionString) {
           avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
           verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14,
           banned=$15, captions_enabled=$16, notification_prefs=$17,
-          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22,
-          phone=$23, phone_verified=$24
+          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22
         WHERE id=$1 RETURNING *`,
         [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
           n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
@@ -1154,7 +1140,7 @@ function pgStore(connectionString) {
           n.notificationPrefs ? JSON.stringify(normalizePrefs(n.notificationPrefs)) : null,
           n.staffPermissions ? JSON.stringify(n.staffPermissions) : null,
           n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null,
-          n.staffMeta ? JSON.stringify(n.staffMeta) : null, n.phone || null, !!n.phoneVerified]));
+          n.staffMeta ? JSON.stringify(n.staffMeta) : null]));
     },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',

@@ -32,6 +32,7 @@ const { createAdminV9 } = require('./adminV9');
 const v9 = require('./v9');
 const v10 = require('./v10');
 const { createAiV10 } = require('./aiV10');
+const v105 = require('./v105');
 const { createAiV101 } = require('./aiV101');
 const { makeOriginChecker, CORS_OPTIONS } = require('./cors');
 const { deviceLabel } = require('./v8');
@@ -39,8 +40,7 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const waOtp = require('./whatsappOtp');
-const VERSION = '10.4.0';
+const VERSION = '10.5.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -125,7 +125,6 @@ const publicUser = (u) => ({
   id: u.id, email: u.email, name: u.name, role: u.role, theme: parseTheme(u.theme),
   avatar_url: mediaRefs.userAvatar(u), avatarUrl: mediaRefs.userAvatar(u),
   email_verified: !!u.emailVerified, emailVerified: !!u.emailVerified,
-  phone: u.phone || null, phoneVerified: !!u.phoneVerified, phone_verified: !!u.phoneVerified,
   // v6: captions preference (player enforces it client-side), push
   // notification preferences, and ban state (admin views).
   captionsEnabled: !!u.captionsEnabled, captions_enabled: !!u.captionsEnabled,
@@ -309,8 +308,7 @@ const rateBuckets = new Map();
 function rateLimit({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
   return (req, _res, next) => {
     const email = String(req.body?.email || req.dbUser?.email || '').trim().toLowerCase();
-    const phoneKey = String(req.body?.phone || '').replace(/[^\d]/g, '');
-    const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${email}:${phoneKey}:${req.path}`;
+    const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${email}:${req.path}`;
     const now = Date.now();
     const hits = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
     if (hits.length >= max) {
@@ -381,8 +379,8 @@ adminV9 = createAdminV9({
 });
 
 function requireVerified(req) {
-  if (!req.dbUser?.emailVerified && !req.dbUser?.phoneVerified) {
-    throw fail(403, 'Please verify your email first — check your inbox for the verification link (or verify your phone with WhatsApp OTP in Profile)', 'email_unverified');
+  if (!req.dbUser?.emailVerified) {
+    throw fail(403, 'Please verify your email first — check your inbox for the verification link', 'email_unverified');
   }
 }
 
@@ -583,12 +581,28 @@ function assertPremiumOnlyAllowed(req, fields) {
     throw fail(403, 'Premium-only channels need Premium — see Profile → Premium to upgrade or redeem a promo code.', 'premium_required');
   }
 }
+function premiumPreviewOf(channel) {
+  const ai = normalizeProgramming(channel?.programmingSettings).ai || {};
+  const p = ai.premium || {};
+  return { count: Math.max(0, Math.min(20, Number(p.freePreviewShows) || 0)),
+    showIds: Array.isArray(p.freePreviewShowIds) ? p.freePreviewShowIds : [],
+    priceLabel: p.priceLabel || null, planDays: p.planDays || null };
+}
+function canSeeAllPremium(req, channel) {
+  return !channel?.premiumOnly || channel.ownerId === req.user.id
+    || isStaff(staffUser(req)) || v9.isPremium(req.dbUser);
+}
+function visibleShows(req, channel, shows) {
+  if (canSeeAllPremium(req, channel)) return shows;
+  const pv = premiumPreviewOf(channel);
+  if (pv.showIds.length) return shows.filter((sh) => pv.showIds.includes(sh.id));
+  return shows.slice(0, pv.count);
+}
 function assertCanAccessPremiumChannel(req, channel) {
-  if (!channel?.premiumOnly) return;
-  if (channel.ownerId === req.user.id || isStaff(staffUser(req))) return;
-  if (!v9.isPremium(req.dbUser)) {
-    throw fail(403, `"${channel.name}" is a Premium-only channel. Upgrade in Profile → Premium or redeem a promo code.`, 'premium_required');
-  }
+  if (canSeeAllPremium(req, channel)) return;
+  const pv = premiumPreviewOf(channel);
+  if (pv.count > 0 || pv.showIds.length) return; // free preview: join allowed, rest locked
+  throw fail(403, `"${channel.name}" is a Premium-only channel. Upgrade in Profile → Premium or redeem a promo code.`, 'premium_required');
 }
 
 /** Channel numbers are unique per owner (display fallback numbers included). */
@@ -1191,11 +1205,10 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  whatsappOtp: waOtp.publicStatus(waOtp.providerConfig(process.env, store.mode)),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), whatsappOtp: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
-  ai: { engine: process.env.OPENAI_API_KEY ? 'builtin+openai' : 'builtin', label: 'SetupBox AI (built-in)' },
+  ai: v105.aiStatus(),
   wake: { ...wakeStats, uptimeSec: Math.round(process.uptime()) },
   logoOverlayMode: adminV8.settings().features.logoOverlay,
 }));
@@ -1396,227 +1409,6 @@ app.post('/api/auth/reset-password', authRateLimit, wrap(async (req, res) => {
     tokenVersion: (Number(user.tokenVersion) || 0) + 1, // sign out everywhere
   });
   res.json({ ok: true });
-}));
-
-/* ---------- v10.4 WhatsApp OTP (OpenWA-OTP gateway / Meta / demo) ---------- */
-// Email+password auth above is untouched and always remains the fallback.
-// Gateway mode: OpenWA-OTP generates+verifies the code; SetupBox tracks
-// cooldown/expiry/attempts/audit and never stores the code. Meta/demo
-// mode: SetupBox generates the code and stores only its SHA-256 hash.
-const waCfg = () => waOtp.providerConfig(process.env, store.mode);
-function waRequireEnabled() {
-  const cfg = waCfg();
-  if (!adminV8.settings().features.whatsappOtp || !cfg.envEnabled) {
-    throw fail(503, 'WhatsApp OTP login is turned off — please use email login', 'whatsapp_otp_disabled');
-  }
-  if (!cfg.configured) {
-    throw fail(503, 'WhatsApp OTP is not set up on this server yet (WA_OTP_GATEWAY_URL + WA_OTP_API_KEY, or Meta WhatsApp env) — please use email login', 'whatsapp_otp_not_configured');
-  }
-  return cfg;
-}
-async function waAudit(entry) {
-  try {
-    await store.v8Create('whatsapp_otp_audit', {
-      phoneMasked: waOtp.maskPhone(entry.phone), purpose: entry.purpose,
-      provider: entry.provider, result: entry.result,
-      userId: entry.userId || null, at: new Date().toISOString(),
-    });
-  } catch (e) { console.error('[whatsapp-otp audit]', e.message); }
-}
-async function waLatestChallenge(phone, purpose) {
-  const rows = await store.v8List('whatsapp_otp_challenges');
-  return rows.filter((r) => r.phone === phone && r.purpose === purpose)
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || null;
-}
-async function waRequestOtp({ phone, purpose, userId = null }) {
-  const cfg = waRequireEnabled();
-  const now = Date.now();
-  const rows = await store.v8List('whatsapp_otp_challenges');
-  const mine = rows.filter((r) => r.phone === phone);
-  const last = mine.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
-  if (last && now - new Date(last.createdAt).getTime() < waOtp.RESEND_COOLDOWN_MS) {
-    const wait = Math.ceil((waOtp.RESEND_COOLDOWN_MS - (now - new Date(last.createdAt).getTime())) / 1000);
-    throw fail(429, `Please wait ${wait}s before asking for another code`, 'otp_cooldown');
-  }
-  const sentLastHour = mine.filter((r) => now - new Date(r.createdAt).getTime() < 3600000).length;
-  if (sentLastHour >= waOtp.MAX_SENDS_PER_HOUR) {
-    throw fail(429, 'Too many codes requested for this number — please wait an hour or use email login', 'otp_rate_limited');
-  }
-  const code = cfg.provider === 'gateway' ? null : waOtp.generateCode();
-  let sent;
-  try {
-    sent = await waOtp.sendOtp(cfg, phone, code);
-  } catch (e) {
-    await waAudit({ phone, purpose, provider: cfg.provider, result: 'send_failed', userId });
-    throw e;
-  }
-  // Supersede older pending challenges for this phone+purpose.
-  for (const r of rows.filter((x) => x.phone === phone && x.purpose === purpose && x.status === 'pending')) {
-    // eslint-disable-next-line no-await-in-loop
-    await store.v8Update('whatsapp_otp_challenges', r.id, { status: 'superseded' }).catch(() => {});
-  }
-  const challenge = await store.v8Create('whatsapp_otp_challenges', {
-    phone, purpose, provider: cfg.provider, status: 'pending', attempts: 0,
-    codeHash: code ? waOtp.hashOtp(phone, purpose, code) : null, // never plaintext
-    userId, expiresAt: new Date(now + waOtp.OTP_TTL_MS).toISOString(),
-  });
-  await waAudit({ phone, purpose, provider: cfg.provider, result: 'sent', userId });
-  return {
-    ok: true, phoneMasked: waOtp.maskPhone(phone), provider: cfg.provider,
-    expiresInSec: Math.round(waOtp.OTP_TTL_MS / 1000),
-    resendAfterSec: Math.round(waOtp.RESEND_COOLDOWN_MS / 1000),
-    challengeId: challenge.id,
-    ...(sent.demoCode ? { demo: true, demoCode: sent.demoCode } : {}),
-  };
-}
-async function waVerifyOtp({ phone, purpose, code }) {
-  const cfg = waRequireEnabled();
-  const clean = String(code || '').replace(/[^\d]/g, '');
-  if (!/^\d{4,8}$/.test(clean)) throw fail(400, 'Enter the code from WhatsApp');
-  const challenge = await waLatestChallenge(phone, purpose);
-  if (!challenge || challenge.status !== 'pending') {
-    throw fail(400, 'No active code for this number — request a new one', 'otp_none');
-  }
-  if (new Date(challenge.expiresAt).getTime() <= Date.now()) {
-    await store.v8Update('whatsapp_otp_challenges', challenge.id, { status: 'expired' }).catch(() => {});
-    throw fail(400, 'That code has expired — request a new one', 'otp_expired');
-  }
-  if ((challenge.attempts || 0) >= waOtp.MAX_ATTEMPTS) {
-    await store.v8Update('whatsapp_otp_challenges', challenge.id, { status: 'locked' }).catch(() => {});
-    throw fail(429, 'Too many wrong attempts — request a new code', 'otp_locked');
-  }
-  let ok;
-  if (challenge.provider === 'gateway') {
-    ok = await waOtp.verifyGatewayOtp(cfg, phone, clean);
-  } else {
-    ok = waOtp.otpMatches(phone, purpose, clean, challenge.codeHash);
-  }
-  if (!ok) {
-    const attempts = (challenge.attempts || 0) + 1;
-    await store.v8Update('whatsapp_otp_challenges', challenge.id, {
-      attempts, status: attempts >= waOtp.MAX_ATTEMPTS ? 'locked' : 'pending',
-    }).catch(() => {});
-    await waAudit({ phone, purpose, provider: challenge.provider, result: 'verify_failed', userId: challenge.userId });
-    throw fail(401, attempts >= waOtp.MAX_ATTEMPTS
-      ? 'Wrong code — too many attempts, request a new code'
-      : `Wrong code — ${waOtp.MAX_ATTEMPTS - attempts} attempt(s) left`, 'otp_wrong');
-  }
-  await store.v8Update('whatsapp_otp_challenges', challenge.id, {
-    status: 'verified', verifiedAt: new Date().toISOString(),
-  }).catch(() => {});
-  await waAudit({ phone, purpose, provider: challenge.provider, result: 'verified', userId: challenge.userId });
-  return challenge;
-}
-const waPhoneFromBody = (body) => {
-  const phone = waOtp.normalizePhone(body?.phone, body?.countryCode);
-  if (!phone) throw fail(400, 'Enter a valid phone number with country code, e.g. +44 7700 900123');
-  return phone;
-};
-
-app.get('/api/auth/whatsapp/status', wrap(async (_req, res) => {
-  const cfg = waCfg();
-  res.json({
-    ...waOtp.publicStatus(cfg),
-    enabled: !!(adminV8.settings().features.whatsappOtp && cfg.envEnabled && cfg.configured),
-    globalEnabled: !!adminV8.settings().features.whatsappOtp,
-  });
-}));
-
-app.post('/api/auth/whatsapp/request', authRateLimit, wrap(async (req, res) => {
-  const purpose = req.body?.purpose === 'reset' ? 'reset' : 'login';
-  const phone = waPhoneFromBody(req.body);
-  if (purpose === 'reset') {
-    // Do not reveal whether the number has an account.
-    const user = await store.findUserByPhone(phone);
-    if (!user) {
-      waRequireEnabled();
-      return res.json({ ok: true, phoneMasked: waOtp.maskPhone(phone), expiresInSec: 300, resendAfterSec: 60 });
-    }
-  }
-  res.json(await waRequestOtp({ phone, purpose }));
-}));
-
-app.post('/api/auth/whatsapp/verify', authRateLimit, wrap(async (req, res) => {
-  const purpose = req.body?.purpose === 'reset' ? 'reset' : 'login';
-  const phone = waPhoneFromBody(req.body);
-  if (purpose === 'reset') {
-    const newPassword = validatePasswordStrength(req.body?.newPassword);
-    await waVerifyOtp({ phone, purpose, code: req.body?.code });
-    const user = await store.findUserByPhone(phone);
-    if (!user) throw fail(400, 'No account uses this phone number — login with email or verify your phone in Profile first');
-    await store.updateUser(user.id, {
-      passwordHash: await bcrypt.hash(newPassword, 10),
-      resetTokenHash: null, resetExpiresAt: null,
-      tokenVersion: (Number(user.tokenVersion) || 0) + 1,
-    });
-    return res.json({ ok: true, passwordReset: true });
-  }
-  await waVerifyOtp({ phone, purpose, code: req.body?.code });
-  let user = await store.findUserByPhone(phone);
-  let created = false;
-  if (!user) {
-    if (!adminV8.flagOn('registrations')) {
-      throw fail(503, 'New registrations are currently turned off by the admin', 'feature_disabled');
-    }
-    user = await store.createUser({
-      // Phone-only account: synthetic internal email keeps the existing
-      // schema/auth untouched; user can add a real email in Profile.
-      email: `phone+${waOtp.phoneDigits(phone)}@phone.setupbox.local`,
-      name: String(req.body?.name || '').trim().slice(0, 100),
-      passwordHash: await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10),
-      role: 'user', phone, phoneVerified: true, emailVerified: false,
-      captionsEnabled: adminV8.settings().defaults.captions,
-      theme: { mode: adminV8.settings().defaults.themeMode, accent: adminV8.settings().defaults.accent },
-    });
-    created = true;
-  } else {
-    if (user.banned) throw fail(403, 'This account has been suspended', 'account_banned');
-    user = await ensureAdminRole(user);
-    if (!user.phoneVerified) user = (await store.updateUser(user.id, { phoneVerified: true })) || user;
-    if (req.body?.name && !user.name) {
-      user = (await store.updateUser(user.id, { name: String(req.body.name).trim().slice(0, 100) })) || user;
-    }
-  }
-  user = await ensureUploader(user);
-  res.status(created ? 201 : 200).json({
-    token: sign(user), user: publicUser(user), created, verificationRequired: false,
-  });
-}));
-
-app.post('/api/profile/phone/request', auth, authRateLimit, wrap(async (req, res) => {
-  const phone = waPhoneFromBody(req.body);
-  const existing = await store.findUserByPhone(phone);
-  if (existing && existing.id !== req.user.id) {
-    throw fail(409, 'That phone number is already linked to another account');
-  }
-  res.json(await waRequestOtp({ phone, purpose: 'verify', userId: req.user.id }));
-}));
-
-app.post('/api/profile/phone/verify', auth, authRateLimit, wrap(async (req, res) => {
-  const phone = waPhoneFromBody(req.body);
-  const existing = await store.findUserByPhone(phone);
-  if (existing && existing.id !== req.user.id) {
-    throw fail(409, 'That phone number is already linked to another account');
-  }
-  await waVerifyOtp({ phone, purpose: 'verify', code: req.body?.code });
-  const user = await store.updateUser(req.user.id, { phone, phoneVerified: true });
-  res.json({ ok: true, user: publicUser(user) });
-}));
-
-app.get('/api/admin/whatsapp-otp', auth, requirePermission('health.view'), wrap(async (_req, res) => {
-  const cfg = waCfg();
-  const audit = (await store.v8List('whatsapp_otp_audit')).slice(0, 100)
-    .map((r) => ({
-      id: r.id, phoneMasked: r.phoneMasked, purpose: r.purpose,
-      provider: r.provider, result: r.result, at: r.at || r.createdAt,
-    }));
-  res.json({
-    status: {
-      ...waOtp.publicStatus(cfg),
-      globalEnabled: !!adminV8.settings().features.whatsappOtp,
-    },
-    audit,
-  });
 }));
 
 /* ---------- profile ---------- */
@@ -2162,7 +1954,8 @@ app.get('/api/channels/:id', auth, wrap(async (req, res) => {
   if (!channel) throw fail(404, 'Channel not found');
   res.json({
     channel: decorateChannel(channel, member, req.user.id),
-    shows: publicShows(await store.listShows(req.params.id)),
+    shows: publicShows(visibleShows(req, channel, await store.listShows(req.params.id))),
+    premiumLocked: !canSeeAllPremium(req, channel), premiumPreview: premiumPreviewOf(channel),
     members: await store.listMembers(req.params.id),
   });
 }));
@@ -2249,7 +2042,11 @@ app.delete('/api/channels/:id/members/:userId', auth, wrap(async (req, res) => {
 
 app.get('/api/channels/:id/shows', auth, wrap(async (req, res) => {
   await requireChannelRole(req.user.id, req.params.id, 'viewer');
-  res.json({ shows: publicShows(await store.listShows(req.params.id)) });
+  const channel = await store.getChannel(req.params.id);
+  const all = await store.listShows(req.params.id);
+  const visible = visibleShows(req, channel, all);
+  res.json({ shows: publicShows(visible), premiumLocked: !canSeeAllPremium(req, channel),
+    lockedCount: all.length - visible.length, premiumPreview: premiumPreviewOf(channel) });
 }));
 
 // Optional insert position (0-based) from position/index; null = end.
@@ -2632,7 +2429,8 @@ app.post('/api/store/:id/add', auth, adminV8.guardFlag('store', 'Channel store')
   res.status(existing ? 200 : 201).json({
     channel: decorateChannel(channel, member, req.user.id),
     member, subscribed: true, alreadyAdded: !!existing, copiedShows: 0,
-    shows: publicShows(await store.listShows(channel.id)),
+    shows: publicShows(visibleShows(req, channel, await store.listShows(channel.id))),
+    premiumLocked: !canSeeAllPremium(req, channel), premiumPreview: premiumPreviewOf(channel),
   });
 }));
 
@@ -2847,6 +2645,7 @@ const ytVideo = (videoId, snippet = {}, durationSec = null) => ({
   thumbnail: ytThumb(snippet, videoId),
   duration_sec: durationSec, durationSec,
   youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+  description: snippet.description || '', publishedAt: snippet.publishedAt || null,
 });
 // Channel shape:
 // {youtube_channel_id,title,description,thumbnail,subscriber_count,video_count,...}
@@ -2872,6 +2671,21 @@ async function ytDurations(videoIds) {
     if (!ids) continue;
     const data = await ytApi(`videos?part=contentDetails&id=${encodeURIComponent(ids)}`);
     for (const v of data.items || []) map.set(v.id, parseIsoDuration(v.contentDetails?.duration));
+  }
+  return map;
+}
+async function ytVideoStats(videoIds) {
+  const map = new Map();
+  for (let i = 0; i < videoIds.length; i += 50) {
+    const ids = videoIds.slice(i, i + 50).join(',');
+    if (!ids) continue;
+    const data = await ytApi(`videos?part=contentDetails,statistics,snippet&id=${encodeURIComponent(ids)}`);
+    for (const v of data.items || []) map.set(v.id, {
+      durationSec: parseIsoDuration(v.contentDetails?.duration),
+      viewCount: v.statistics?.viewCount !== undefined ? Number(v.statistics.viewCount) : null,
+      likeCount: v.statistics?.likeCount !== undefined ? Number(v.statistics.likeCount) : null,
+      publishedAt: v.snippet?.publishedAt || null,
+    });
   }
   return map;
 }
@@ -3782,14 +3596,25 @@ async function searchYoutube(query, maxResults = 25) {
     `search?part=snippet&type=video&maxResults=${Math.min(25, maxResults)}&q=${encodeURIComponent(query)}`,
   );
   const items = (data.items || []).filter((i) => i.id?.videoId);
-  const durations = await ytDurations(items.map((i) => i.id.videoId));
-  return items.map((i) => ytVideo(i.id.videoId, i.snippet, durations.get(i.id.videoId) ?? null));
+  const stats = await ytVideoStats(items.map((i) => i.id.videoId));
+  const chanIds = [...new Set(items.map((i) => i.snippet?.channelId).filter(Boolean))];
+  const chans = chanIds.length ? await ytChannelDetails(chanIds).catch(() => new Map()) : new Map();
+  return items.map((i) => {
+    const st = stats.get(i.id.videoId) || {};
+    const ch = chans.get(i.snippet?.channelId);
+    return { ...ytVideo(i.id.videoId, i.snippet, st.durationSec ?? null),
+      viewCount: st.viewCount ?? null, likeCount: st.likeCount ?? null,
+      publishedAt: st.publishedAt || i.snippet?.publishedAt || null,
+      subscriberCount: ch?.statistics?.hiddenSubscriberCount ? null
+        : (ch?.statistics?.subscriberCount !== undefined ? Number(ch.statistics.subscriberCount) : null) };
+  });
 }
 const aiV10 = createAiV10({
   app, store, io, auth, wrap, fail, adminV8, publicUser, staffUser,
   isSuperAdmin, isStaff, requireUploader, ensureUploader, searchYoutube,
   decorateChannel, emitShowUpdated, emitChannelUpdated, sendPushToUsers,
   requireChannelRole, assertLimit, logAdmin, requirePermission, publicShow,
+  assertPremiumOnlyAllowed,
 });
 /* ---------- v10.1: AI round two (aiV101.js) ---------- */
 const aiV101 = createAiV101({
