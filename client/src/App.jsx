@@ -687,7 +687,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
               <Link className="btn btn-glass btn-lg" to="/remote"><Icon d={I.remote} /> Phone remote</Link>
             </>
           )}
-          {isPhone && <Link className="btn btn-glass btn-lg" to="/guide"><Icon d={I.guide} /> TV guide</Link>}
+          <Link className="btn btn-glass btn-lg" to="/guide"><Icon d={I.guide} /> TV guide</Link>
           {installPrompt && !isPhone && (
             <button className="btn btn-glass btn-lg" onClick={onInstall}><Icon d={I.download} /> Install app</button>
           )}
@@ -701,9 +701,11 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
         </div>
         <div className="hero-posters" ref={heroPostersRef} aria-hidden="true">
           {posters.slice(0, 4).map((poster, i) => (
-            <img key={`${poster}-${i}`} className="hero-poster" src={posterSrc(poster)} alt=""
-              loading="lazy" style={{ '--i': i }}
-              onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+            <span key={`${poster}-${i}`} className="hero-poster-wrap" style={{ '--i': i }}>
+              <img className="hero-poster" src={posterSrc(poster)} alt=""
+                loading="lazy"
+                onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+            </span>
           ))}
         </div>
       </section>

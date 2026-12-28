@@ -28,6 +28,21 @@ channel appear live on everyone else's screen.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
 
+## v10.7.0 — Desktop web UI fix
+
+Includes all of v10.6.1 — push this one instead.
+**No manual SQL, no new env vars.**
+
+- Desktop (>=1024px) layout fixed after v10.6 left it narrow and tall:
+  wide 1560px shell, slim topbar, slim welcome banner, compact
+  cinematic home hero (~420px) with rows above the fold, 16:9 channel
+  cards 5 across, Guide EPG grid as the desktop primary with compact
+  On-now cards, two-column Studio, remote + side panel, wide white
+  admin, balanced login/search/store/profile, smaller floating
+  AI/voice buttons.
+- Mobile (<=768px), loading skeletons and all features unchanged;
+  WhatsApp OTP stays removed.
+
 ## v10.6.1 — Current free AI model defaults
 
 Includes all of v10.6.0 UI Polish — push this one instead.
