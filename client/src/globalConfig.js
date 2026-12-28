@@ -10,7 +10,7 @@ import { api, getSocket } from './api.js';
  * Precedence: admin FORCE > user preference > admin DEFAULT.
  */
 export const DEFAULT_SETTINGS = {
-  site: { name: 'SetupBox', logoUrl: '', supportEmail: '', footerText: '' },
+  site: { name: 'Telnexa', logoUrl: '', supportEmail: '', footerText: '' },
   features: {
     registrations: true, store: true, autoSync: true, voice: true,
     catchup: true, push: true, guestMode: true, maintenance: false,
@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS = {
     enabled: true, priceLabel: '£4.99/month', planDays: 30,
     limitMultiplier: 5, premiumOnlyChannels: true,
   },
-  maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
+  maintenanceMessage: 'Telnexa is being looked after right now. Please try again soon.',
   ai: {
     enabled: true, channelGenerator: true, autoFill: true,
     recommendations: true, smartSearch: true, writer: true,
@@ -57,7 +57,8 @@ function publish(config) {
     settings: {
       ...DEFAULT_SETTINGS,
       ...(config.settings || {}),
-      site: { ...DEFAULT_SETTINGS.site, ...(config.settings?.site || {}) },
+      site: { ...DEFAULT_SETTINGS.site, ...(config.settings?.site || {}),
+        name: config.settings?.site?.name === 'SetupBox' ? 'Telnexa' : (config.settings?.site?.name || DEFAULT_SETTINGS.site.name) },
       features: { ...DEFAULT_SETTINGS.features, ...(config.settings?.features || {}) },
       defaults: { ...DEFAULT_SETTINGS.defaults, ...(config.settings?.defaults || {}) },
       limits: { ...DEFAULT_SETTINGS.limits, ...(config.settings?.limits || {}) },

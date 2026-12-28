@@ -1,7 +1,7 @@
 'use strict';
 /**
  * YouTube auto-sync: follow a YouTube channel and automatically add its
- * new uploads as shows on a SetupBox channel.
+ * new uploads as shows on a Telnexa channel.
  *
  * Timing (honest): there is no free push/webhook for this, so the server
  * checks every YT_SYNC_MINUTES (default 15, minimum 5). A new upload

@@ -40,8 +40,8 @@ export default function ShareMenu({ channel, label = 'Share', className = 'btn b
   useEffect(() => { setCode(shareCodeOf(channel)); triedRef.current = false; }, [channel?.id]); // eslint-disable-line
   const url = shareUrlFor(code);
   const appUrl = appShareUrlFor(code);
-  const title = channel?.name ? `${channel.name} on SetupBox` : 'A channel on SetupBox';
-  const text = `Watch ${channel?.name || 'this channel'} on SetupBox`;
+  const title = channel?.name ? `${channel.name} on Telnexa` : 'A channel on Telnexa';
+  const text = `Watch ${channel?.name || 'this channel'} on Telnexa`;
 
   /* Some lists (guide/store) may not carry the share code — fetch the
      channel detail once when the sheet opens. */

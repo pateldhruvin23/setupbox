@@ -28,9 +28,9 @@ const I = {
 const PREF_ROWS = [
   ['newUploads', 'New uploads', 'When a channel you follow adds a new show or a followed YouTube channel uploads.'],
   ['reminders', 'Show reminders', 'Before a show you set a reminder for is about to start.'],
-  ['announcements', 'Announcements', 'Occasional news from SetupBox.'],
+  ['announcements', 'Announcements', 'Occasional news from Telnexa.'],
   ['offers', 'Offers & ads', 'Homepage offers and promotions.'],
-  ['aiAdds', 'AI auto-adds', 'When SetupBox AI adds shows to your channels.'],
+  ['aiAdds', 'AI auto-adds', 'When Telnexa AI adds shows to your channels.'],
 ];
 
 export function NotificationSettings() {
@@ -97,7 +97,7 @@ export function NotificationSettings() {
   const statusLine = !supported && !iosNeedsInstall
     ? 'Not supported in this browser'
     : iosNeedsInstall
-      ? 'Add SetupBox to your Home Screen first'
+      ? 'Add Telnexa to your Home Screen first'
       : configured === false
         ? 'Not configured on the server yet'
         : subscribed
@@ -110,7 +110,7 @@ export function NotificationSettings() {
     <section className="panel" aria-label="Notifications">
       <h2><Icon d={I.bell} size={19} /> Notifications</h2>
       <p className="muted small">
-        Push notifications reach this device even when SetupBox is closed —
+        Push notifications reach this device even when Telnexa is closed —
         new uploads, show reminders and announcements.
       </p>
       <div className="push-status" role="status">
@@ -130,14 +130,14 @@ export function NotificationSettings() {
           <p>
             On iPhone and iPad, push notifications only work from the installed app.
             Tap <strong>Share</strong> in Safari, then <strong>Add to Home Screen</strong>,
-            open SetupBox from there and come back to this page to enable notifications.
+            open Telnexa from there and come back to this page to enable notifications.
           </p>
         </div>
       )}
       {!supported && !iosNeedsInstall && (
         <p className="muted small">
           This browser does not support Web Push. Try Chrome, Edge, Firefox, or
-          SetupBox installed on your Home Screen.
+          Telnexa installed on your Home Screen.
         </p>
       )}
       {supported && configured === false && (
@@ -270,7 +270,7 @@ export function PushPromptBanner({ user }) {
       <span className="logo-mark"><Icon d={I.bell} size={17} /></span>
       <span className="push-prompt-copy">
         <strong>Never miss a show</strong>
-        <small>{error || 'Get a nudge for new uploads and reminders, even when SetupBox is closed.'}</small>
+        <small>{error || 'Get a nudge for new uploads and reminders, even when Telnexa is closed.'}</small>
       </span>
       <span className="push-prompt-actions">
         <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={enable}>

@@ -3,7 +3,7 @@
  * v10.1 routes: AI what-to-watch chat, subtitle translate, channel
  * health, best-time poster, title fixer, duplicate/broken checker,
  * playlist-to-channel, AI staff scheduler.
- * Built-in SetupBox AI — no AI key required. Optional
+ * Built-in Telnexa AI — no AI key required. Optional
  * OPENAI_API_KEY / TRANSLATE_API_URL only enhance translation.
  */
 const v10 = require('./v10');
@@ -31,7 +31,7 @@ function createAiV101(deps) {
     }
   }
   const engineLabel = () => (process.env.OPENAI_API_KEY
-    ? 'SetupBox AI (built-in + AI polish)' : 'SetupBox AI (built-in)');
+    ? 'Telnexa AI (built-in + AI polish)' : 'Telnexa AI (built-in)');
 
   async function editorChannel(req, channelId) {
     await requireUploader(req);
@@ -222,7 +222,7 @@ function createAiV101(deps) {
       return res.json({
         cues: [], target, sourceLang, translated: false,
         note: show.sourceType === 'youtube'
-          ? 'No subtitle file on this show. YouTube captions (if the video has them) show in your chosen language where YouTube allows; SetupBox overlay translation needs a subtitle file added in Studio.'
+          ? 'No subtitle file on this show. YouTube captions (if the video has them) show in your chosen language where YouTube allows; Telnexa overlay translation needs a subtitle file added in Studio.'
           : 'No subtitle file on this show yet — the uploader can add a .vtt/.srt file or link in Studio.',
       });
     }

@@ -48,7 +48,7 @@ export function SlowNotice({ show, onRetry }) {
   );
 }
 const Sk = ({ className = '', style }) => <span className={`skeleton ${className}`} style={style} aria-hidden="true" />;
-export function PageSkeleton({ variant = 'home', label = 'Loading SetupBox' }) {
+export function PageSkeleton({ variant = 'home', label = 'Loading Telnexa' }) {
   const slow = useSlow(true, 4500);
   return (
     <main className="page page-in skeleton-page" aria-busy="true" aria-label={label}>
@@ -230,7 +230,7 @@ export function SearchPage({ user }) {
     rec.onresult = (e) => { const text = e.results?.[0]?.[0]?.transcript || ''; setQ(text); remember(text); };
     rec.onend = () => setListening(false); rec.onerror = () => setListening(false); rec.start();
   };
-  if (!user) return <main className="page narrow center page-in"><EmptyState title="Search SetupBox" text="Login to search your channels and shows." actionTo="/login" actionLabel="Login" /></main>;
+  if (!user) return <main className="page narrow center page-in"><EmptyState title="Search Telnexa" text="Login to search your channels and shows." actionTo="/login" actionLabel="Login" /></main>;
   const open = (c) => {
     remember(q); haptic(14);
     try { localStorage.setItem('stb_phone_tv', JSON.stringify({ channelId: c.id, showId: entryShow(c.schedule?.now)?.id || c.shows?.[0]?.id, mode: 'live' })); } catch {}
@@ -288,7 +288,7 @@ export function AccessibilityPanel() {
   return (
     <section className="panel accessibility-panel" aria-label="Accessibility">
       <h2>Accessibility</h2>
-      <div className="pref-row"><span><span className="pref-label">Text size</span><small>Larger text across SetupBox on this device.</small></span>
+      <div className="pref-row"><span><span className="pref-label">Text size</span><small>Larger text across Telnexa on this device.</small></span>
         <span className="seg" role="group" aria-label="Text size">
           {[['normal', 'Normal'], ['large', 'Large'], ['xl', 'Extra large']].map(([v, label]) => (
             <button key={v} type="button" className={(prefs.textSize || 'normal') === v ? 'on' : ''} aria-pressed={(prefs.textSize || 'normal') === v}

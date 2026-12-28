@@ -439,7 +439,7 @@ export function AttendanceTab({ setError, setNotice, can }) {
           {mineToday?.onBreak && <button type="button" className="adm-btn" onClick={() => act('break-end')}>End break</button>}
           {(can('attendance.manage') || can('data.export')) && (
             <button type="button" className="adm-btn"
-              onClick={() => downloadCsv('/api/admin/attendance/export', 'setupbox-attendance.csv', setError)}>Export CSV</button>
+              onClick={() => downloadCsv('/api/admin/attendance/export', 'telnexa-attendance.csv', setError)}>Export CSV</button>
           )}
         </div>
       </section>
@@ -479,7 +479,7 @@ export function PerformanceTab({ setError }) {
         ))}
         <span className="grow" />
         <button type="button" className="adm-btn"
-          onClick={() => downloadCsv(`/api/admin/performance/export?period=${period}`, `setupbox-performance-${period}.csv`, setError)}>Export CSV</button>
+          onClick={() => downloadCsv(`/api/admin/performance/export?period=${period}`, `telnexa-performance-${period}.csv`, setError)}>Export CSV</button>
       </div>
       {!data ? <div className="adm-skel" /> : (
         <section className="adm-card">
@@ -944,7 +944,7 @@ export function AdvancedAnalyticsTab({ setError }) {
         ))}
         <span className="grow" />
         <button type="button" className="adm-btn"
-          onClick={() => downloadCsv(`/api/admin/analytics/advanced/export?days=${days}`, 'setupbox-advanced-analytics.csv', setError)}>Export CSV</button>
+          onClick={() => downloadCsv(`/api/admin/analytics/advanced/export?days=${days}`, 'telnexa-advanced-analytics.csv', setError)}>Export CSV</button>
       </div>
       <div className="adm-stats">
         {data.retention.map((r) => (
@@ -1220,7 +1220,7 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
       <section className="adm-card">
         <h3>Site</h3>
         <div className="adm-form-grid">
-          {field('Site name', 'site', 'name', { placeholder: 'SetupBox' })}
+          {field('Site name', 'site', 'name', { placeholder: 'Telnexa' })}
           {field('Support email', 'site', 'supportEmail', { type: 'email', placeholder: 'support@example.com' })}
           {field('Site logo URL', 'site', 'logoUrl', { placeholder: 'https://… (blank = default mark)' })}
           {field('Footer text', 'site', 'footerText', { placeholder: 'Shown at the bottom of the app' })}
@@ -1311,14 +1311,14 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
       </section>
 
       <section className="adm-card">
-        <h3>SetupBox AI (built-in) & uploaders</h3>
+        <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">
           AI works with no AI key (built-in smart engine). Optional GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY
           on the server only power the Smart AI brain; built-in fallback always works.
           Studio is shown only to uploaders; existing channel owners/editors
           and staff are grandfathered automatically.
         </p>
-        {toggle('AI enabled (all AI features)', 'Master switch for SetupBox AI', 'ai', 'enabled')}
+        {toggle('AI enabled (all AI features)', 'Master switch for Telnexa AI', 'ai', 'enabled')}
         {toggle('AI channel generator', 'Create a whole channel from an idea in Studio', 'ai', 'channelGenerator')}
         {toggle('AI auto-fill', 'Auto-add shows to existing channels, daily/weekly top-ups', 'ai', 'autoFill')}
         {toggle('AI recommendations', 'For-you row on home', 'ai', 'recommendations')}

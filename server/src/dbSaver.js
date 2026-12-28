@@ -40,7 +40,7 @@ function tagDbError(e) {
     e.status = 503;
     e.code = kind === 'quota' ? 'db_quota' : 'db_unavailable';
     e.friendly = kind === 'quota'
-      ? 'Database limit reached — SetupBox is in maintenance mode until the database quota resets or is upgraded. Your data is safe.'
+      ? 'Database limit reached — Telnexa is in maintenance mode until the database quota resets or is upgraded. Your data is safe.'
       : 'Database is temporarily unreachable — please retry in a moment.';
   }
   return e;

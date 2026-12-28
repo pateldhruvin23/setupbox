@@ -4,7 +4,7 @@ import { api, getSocket } from './api.js';
 import { useGlobalSettings } from './globalConfig.js';
 
 /**
- * v10.1 — SetupBox AI round two (built-in, no AI key needed):
+ * v10.1 — Telnexa AI round two (built-in, no AI key needed):
  * what-to-watch chat, subtitle translate, channel health, best-time,
  * title fixer, duplicate/broken checker, playlist-to-channel,
  * AI staff scheduler + availability.
@@ -80,7 +80,7 @@ export function WhatToWatchChat({ user, compact = false }) {
 
   return (
     <section className={`panel ai-panel wtw ${compact ? 'wtw--compact' : ''}`} aria-label="AI what to watch">
-      <h2>What to watch? <small className="muted">SetupBox AI</small></h2>
+      <h2>What to watch? <small className="muted">Telnexa AI</small></h2>
       <div className="wtw-log" ref={scrollRef}>
         {messages.map((m, i) => (
           <div key={i} className={`wtw-msg wtw-msg--${m.from}`}>
@@ -289,7 +289,7 @@ export function StudioAi101({ channel, shows = [], onChanged }) {
 
   return (
     <section className="panel ai-panel" aria-label="AI channel tools">
-      <h3>SetupBox AI tools <small className="muted">(built-in)</small></h3>
+      <h3>Telnexa AI tools <small className="muted">(built-in)</small></h3>
       <div className="ai-chips" role="tablist" aria-label="AI tools">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={activeTab === id}
@@ -519,7 +519,7 @@ function SubtitleShowEditor({ channelId, shows, onChanged }) {
     <div>
       <p className="muted small">
         Add a .vtt/.srt file or link per show. Viewers pick English/Hindi/
-        Gujarati and SetupBox translates the overlay. For YouTube shows,
+        Gujarati and Telnexa translates the overlay. For YouTube shows,
         YouTube's own caption track is used where available.
       </p>
       {error && <p className="error" role="alert">{error}</p>}

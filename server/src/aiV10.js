@@ -1,6 +1,6 @@
 'use strict';
 /**
- * v10 routes: SetupBox AI (built-in engine, optional OpenAI polish),
+ * v10 routes: Telnexa AI (built-in engine, optional OpenAI polish),
  * uploader opt-in/approval, per-channel notification toggle.
  * All AI features work with no AI API key; YouTube population uses the
  * existing YOUTUBE_API_KEY search and degrades with a clear message.
@@ -197,7 +197,7 @@ function createAiV10(deps) {
     guardAi('channelGenerator');
     await requireUploader(req);
     const idea = v10.clean(req.body?.idea, 200);
-    if (!idea) throw fail(400, 'Tell SetupBox AI your channel idea, e.g. "gujarati bhajan morning"');
+    if (!idea) throw fail(400, 'Tell Telnexa AI your channel idea, e.g. "gujarati bhajan morning"');
     const plan = await smartPlan(idea, req.body || {});
     const count = v10.clampInt(req.body?.count, 4, 50, 24);
     const { shows, warning } = await searchForTopic(plan.topic, { count, queries: plan.queries });

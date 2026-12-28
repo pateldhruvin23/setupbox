@@ -65,7 +65,7 @@ function pushConfig(env = process.env) {
 function buildPushPayload({ title, body, url } = {}) {
   const safeUrl = typeof url === 'string' && url ? url : '/';
   return JSON.stringify({
-    title: String(title || 'SetupBox').slice(0, 200),
+    title: String(title || 'Telnexa').slice(0, 200),
     body: String(body || '').slice(0, 500),
     url: safeUrl,
     data: { url: safeUrl },

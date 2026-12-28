@@ -91,7 +91,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.7.0');
+  assert.equal(health.version, '10.8.0');
   assert.equal(health.features.logoOverlay, true);
   assert.equal(health.features.globalSettings, true);
   const call = async (method, url, { token, body } = {}) => {
@@ -123,7 +123,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
 
   // Public subset: settings present, no admin-only fields.
   const pub = await call('GET', '/api/public/config');
-  assert.equal(pub.data.settings.site.name, 'SetupBox');
+  assert.equal(pub.data.settings.site.name, 'Telnexa');
   assert.equal(pub.data.settings.features.logoOverlay, 'on');
   assert.equal(pub.data.flags.share, true);
 
@@ -188,7 +188,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
       settings: {
         features: { logoOverlay: 'on' },
         limits: { maxChannelsPerUser: 1, maxShowsPerChannel: 1 },
-        site: { name: 'My SetupBox', footerText: 'Enjoy' },
+        site: { name: 'My Telnexa', footerText: 'Enjoy' },
       },
     },
   });
@@ -221,7 +221,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
     { token: viewer, body: {} });
   assert.equal(shareOff.status, 503);
   const pub2 = await call('GET', '/api/public/config');
-  assert.equal(pub2.data.settings.site.name, 'My SetupBox');
+  assert.equal(pub2.data.settings.site.name, 'My Telnexa');
   assert.equal(pub2.data.flags.registrations, false);
 
   // Employee with settings.manage needs approval (settings.change).
@@ -237,5 +237,5 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   assert.equal(empTry.status, 202);
   assert.equal(empTry.data.approvalRequired, true);
   const pub3 = await call('GET', '/api/public/config');
-  assert.equal(pub3.data.settings.site.name, 'My SetupBox', 'not applied before approval');
+  assert.equal(pub3.data.settings.site.name, 'My Telnexa', 'not applied before approval');
 });

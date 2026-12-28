@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, API_BASE, getToken } from './api.js';
 
 /* ======================================================================
-   SetupBox v6 shared client helpers:
+   Telnexa v6 shared client helpers:
    captions preference (OFF by default), analytics events + heartbeat,
    Web Push plumbing, and channel share URLs.
    ====================================================================== */

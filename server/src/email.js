@@ -16,7 +16,7 @@ const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /** Parse "Name <email@example.com>" or a plain address. Returns null if invalid. */
-function parseSender(value, fallbackName = 'SetupBox') {
+function parseSender(value, fallbackName = 'Telnexa') {
   const raw = String(value || '').trim();
   if (!raw) return null;
   const angled = raw.match(/^(.*?)\s*<\s*([^<>\s]+)\s*>$/);
@@ -48,7 +48,7 @@ function linkEmailContent({ subject, link, intro }) {
   const safeLink = escapeHtml(link);
   const html = [
     '<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#102a33">',
-    '<h2 style="margin:0 0 12px">SetupBox</h2>',
+    '<h2 style="margin:0 0 12px">Telnexa</h2>',
     `<p style="line-height:1.5">${escapeHtml(intro)}</p>`,
     `<p style="margin:24px 0"><a href="${safeLink}" style="background:#0e7490;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:999px;display:inline-block;font-weight:bold">${escapeHtml(subject)}</a></p>`,
     `<p style="line-height:1.5;font-size:13px;color:#52666e">Or copy this link:<br><a href="${safeLink}">${safeLink}</a></p>`,
@@ -168,7 +168,7 @@ async function sendLinkEmail({ to, subject, link, intro }, env = process.env, de
   }
 
   if (env.BREVO_API_KEY && !parseSender(env.EMAIL_FROM || env.SMTP_FROM)) {
-    console.error('[email] BREVO_API_KEY is set but EMAIL_FROM is missing/invalid — set EMAIL_FROM to a verified Brevo sender, e.g. SetupBox <you@example.com>');
+    console.error('[email] BREVO_API_KEY is set but EMAIL_FROM is missing/invalid — set EMAIL_FROM to a verified Brevo sender, e.g. Telnexa <you@example.com>');
   }
   return false;
 }

@@ -147,7 +147,7 @@ function createAdminV9(ctx) {
     if (discountPct > 0) {
       const coupon = await stripeApi('/coupons', {
         percent_off: discountPct, duration: 'once',
-        name: `SetupBox promo ${discountPct}% off`,
+        name: `Telnexa promo ${discountPct}% off`,
       });
       params['discounts[0][coupon]'] = coupon.id;
     }
@@ -165,7 +165,7 @@ function createAdminV9(ctx) {
   async function confirmStripeSession(sessionId) {
     const session = await stripeApi(`/checkout/sessions/${encodeURIComponent(sessionId)}`, {}, 'GET');
     const userId = session.client_reference_id || session.metadata?.userId;
-    if (!userId) throw fail(400, 'That checkout session is not linked to a SetupBox user');
+    if (!userId) throw fail(400, 'That checkout session is not linked to a Telnexa user');
     const paid = session.payment_status === 'paid' || session.status === 'complete';
     if (!paid) throw fail(402, 'Payment not completed yet — premium was not granted');
     const invoices = await store.v8List('billing_invoices');
@@ -651,7 +651,7 @@ function createAdminV9(ctx) {
     }
     const rows = await payrollRows(month);
     await logAdmin(req, 'payroll.export', 'export', month, {});
-    sendCsv(res, `setupbox-payroll-${month}`, [
+    sendCsv(res, `telnexa-payroll-${month}`, [
       ['employee', 'email', 'month', 'days', 'regular_hours', 'overtime_hours', 'hourly_rate', 'currency', 'gross_pay'],
       ...rows.map((r) => [r.name, r.email, r.month, r.daysWorked, r.regularHours,
         r.overtimeHours, r.hourlyRate, r.currency, r.grossPay]),

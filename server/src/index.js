@@ -40,7 +40,7 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '10.7.0';
+const VERSION = '10.8.0';
 const v81 = require('./v81');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
@@ -83,7 +83,7 @@ app.use('/api', (req, res, next) => {
   const state = store.dbState();
   return res.status(503).json({
     error: state.state === 'quota'
-      ? 'Database limit reached — SetupBox is in maintenance mode until the database quota resets or is upgraded. Your data is safe.'
+      ? 'Database limit reached — Telnexa is in maintenance mode until the database quota resets or is upgraded. Your data is safe.'
       : 'Database is temporarily unreachable — please retry in a moment.',
     code: state.state === 'quota' ? 'db_quota' : 'db_unavailable',
     degraded: true, db: state.state,
@@ -355,9 +355,9 @@ async function issueVerification(user) {
     verificationExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
   });
   const emailSent = await sendLinkEmail(
-    user.email, 'Verify your SetupBox email',
+    user.email, 'Verify your Telnexa email',
     `${appUrl()}/verify-email?token=${token}`,
-    'Welcome to SetupBox — confirm this email address to unlock sharing, public channels and guest access. The link expires in 24 hours.',
+    'Welcome to Telnexa — confirm this email address to unlock sharing, public channels and guest access. The link expires in 24 hours.',
   );
   return { user: updated || user, emailSent };
 }
@@ -1386,9 +1386,9 @@ app.post('/api/auth/forgot-password', authRateLimit, wrap(async (req, res) => {
       resetExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
     });
     await sendLinkEmail(
-      user.email, 'Reset your SetupBox password',
+      user.email, 'Reset your Telnexa password',
       `${appUrl()}/reset-password?token=${token}`,
-      'Someone asked to reset the password for this SetupBox account. The link expires in 1 hour.',
+      'Someone asked to reset the password for this Telnexa account. The link expires in 1 hour.',
     );
   }
   res.json({ ok: true });
@@ -2938,11 +2938,11 @@ app.get('/api/share/:code', adminV8.guardFlag('share', 'Channel sharing'), wrap(
   const number = channel.channelNumber != null ? `CH ${channel.channelNumber} · ` : '';
   const description = channel.description
     || (data.nowPlaying
-      ? `Now playing: ${data.nowPlaying.title} — watch ${channel.name} on SetupBox`
-      : `Watch ${channel.name} on SetupBox, like a real TV channel`);
+      ? `Now playing: ${data.nowPlaying.title} — watch ${channel.name} on Telnexa`
+      : `Watch ${channel.name} on Telnexa, like a real TV channel`);
   res.set('Content-Type', 'text/html; charset=utf-8');
   res.send(buildShareMetaHtml({
-    title: `${number}${channel.name} on SetupBox`,
+    title: `${number}${channel.name} on Telnexa`,
     description,
     imageUrl: `${publicApiUrl(req)}/api/share/${encodeURIComponent(channel.shareCode)}/og.svg`,
     redirectUrl: `${appUrl()}/c/${encodeURIComponent(channel.shareCode)}`,
@@ -3277,9 +3277,9 @@ app.post('/api/admin/employees', auth, requireSuperAdmin, wrap(async (req, res) 
   });
   await logAdmin(req, 'employee.invite', 'employee_invite', invite.id, { email, preset, permissions });
   const emailSent = await sendLinkEmail(
-    email, 'You have been invited to the SetupBox team',
+    email, 'You have been invited to the Telnexa team',
     `${appUrl()}/login`,
-    'You have been added as a SetupBox employee. Register with this email address and your staff access will be switched on automatically.',
+    'You have been added as a Telnexa employee. Register with this email address and your staff access will be switched on automatically.',
   ).catch(() => false);
   return res.status(201).json({ invite, invited: true, emailSent });
 }));
@@ -3382,7 +3382,7 @@ app.get('/api/admin/export/:kind', auth, requirePermission('data.export'), wrap(
   }
   await logAdmin(req, 'data.export', 'export', kind, {});
   res.set('Content-Type', 'text/csv; charset=utf-8');
-  res.set('Content-Disposition', `attachment; filename="setupbox-${kind}.csv"`);
+  res.set('Content-Disposition', `attachment; filename="telnexa-${kind}.csv"`);
   res.send(rows.map((r) => r.map(csvCell).join(',')).join('\n'));
 }));
 
@@ -3587,7 +3587,7 @@ async function backgroundTick() {
   }
 }
 
-/* ---------- v10: SetupBox AI + uploader routes (aiV10.js) ---------- */
+/* ---------- v10: Telnexa AI + uploader routes (aiV10.js) ---------- */
 async function searchYoutube(query, maxResults = 25) {
   if (!process.env.YOUTUBE_API_KEY) {
     throw fail(501, 'YOUTUBE_API_KEY is not set on the server', 'youtube_key_missing');
@@ -3715,7 +3715,7 @@ async function seedDemo() {
         subtitleLang: 'en',
         subtitleUrl: `data:text/vtt;base64,${Buffer.from([
           'WEBVTT', '',
-          '00:00:01.000 --> 00:00:05.000', 'Welcome to SetupBox subtitles.', '',
+          '00:00:01.000 --> 00:00:05.000', 'Welcome to Telnexa subtitles.', '',
           '00:00:06.000 --> 00:00:10.000', 'Pick Hindi or Gujarati and I will translate.', '',
           '00:00:11.000 --> 00:00:16.000', 'This works for custom videos with a subtitle file.', '',
         ].join('\n')).toString('base64')}`,
@@ -3751,7 +3751,7 @@ async function seedDemo() {
       senderName: 'Demo', text: 'Welcome to the staff chat!', pinned: true,
     });
     await store.v8Create('banners', {
-      title: 'Welcome to SetupBox', text: 'Your channels, live like real TV.',
+      title: 'Welcome to Telnexa', text: 'Your channels, live like real TV.',
       imageUrl: '', linkUrl: '/guide', bg: '#0e7490', fg: '#ffffff',
       kind: 'banner', audience: 'all', startsAt: null, endsAt: null, enabled: true,
       createdBy: user.id,
@@ -3817,7 +3817,7 @@ async function seedDemo() {
       audience: 'free', startsAt: null, endsAt: null, enabled: true, createdBy: user.id,
     });
     await store.v8Create('banners', {
-      title: 'Merry Christmas from SetupBox', text: 'Your Christmas channel plays all day — family can control it from their phones.',
+      title: 'Merry Christmas from Telnexa', text: 'Your Christmas channel plays all day — family can control it from their phones.',
       imageUrl: '', mediaUrl: '', mediaType: 'image', linkUrl: '/guide',
       ctaLabel: 'Open guide', bg: '#0e7490', fg: '#ffffff', kind: 'announcement',
       audience: 'all', startsAt: null, endsAt: null, enabled: true, createdBy: user.id,
@@ -3965,7 +3965,7 @@ async function initDatabase() {
 }
 
 server.listen(PORT, () => {
-  console.log(`Set-top-box server v${VERSION} on http://localhost:${PORT}  (data: ${store.mode}, dbSaver: ${dbSaver.saverEnabled() ? 'on' : 'off'})`);
+  console.log(`Telnexa server v${VERSION} on http://localhost:${PORT}  (data: ${store.mode}, dbSaver: ${dbSaver.saverEnabled() ? 'on' : 'off'})`);
   if (store.mode === 'memory') console.log('No DATABASE_URL set — demo/in-memory mode, data resets on restart.');
   initDatabase().catch(() => {});
 

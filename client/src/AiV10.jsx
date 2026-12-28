@@ -5,7 +5,7 @@ import { loadPrefs } from './mobilePrefs.js';
 import { useGlobalSettings } from './globalConfig.js';
 
 /**
- * v10 — SetupBox AI (built-in smart engine; no AI key needed),
+ * v10 — Telnexa AI (built-in smart engine; no AI key needed),
  * uploader opt-in, per-channel notification bell.
  */
 
@@ -24,7 +24,7 @@ export function BecomeUploader({ user, setUser }) {
     return (
       <section className="panel ai-panel" aria-label="Uploader">
         <h2>Uploader <span className="verified-badge">Active</span></h2>
-        <p className="muted small">Studio is open for you — create channels, add shows, or let SetupBox AI build a channel for you.</p>
+        <p className="muted small">Studio is open for you — create channels, add shows, or let Telnexa AI build a channel for you.</p>
         <Link className="btn btn-primary btn-sm" to="/studio">Open Studio</Link>
       </section>
     );
@@ -105,7 +105,7 @@ export function AiChannelGenerator({ onCreated }) {
   const [premiumOn, setPremiumOn] = useState(false);
   const [freePreview, setFreePreview] = useState(3);
   const [refreshMode, setRefreshMode] = useState('approve');
-  const [engineLabel, setEngineLabel] = useState('SetupBox AI (built-in)');
+  const [engineLabel, setEngineLabel] = useState('Telnexa AI (built-in)');
 
   const preview = async (nextRoll = 0) => {
     setBusy('preview'); setError(''); setNotice('');
@@ -120,7 +120,7 @@ export function AiChannelGenerator({ onCreated }) {
       setLogoStyleId(d.plan?.logoStyles?.[0]?.id || '');
       setPremiumOn(!!d.plan?.premium?.recommended);
       setFreePreview(d.plan?.premium?.freePreviewShows ?? 3);
-      setEngineLabel(d.engineLabel || 'SetupBox AI (built-in)');
+      setEngineLabel(d.engineLabel || 'Telnexa AI (built-in)');
       setWarning(d.warning || '');
     } catch (e) {
       setError(e.status === 404
@@ -250,9 +250,9 @@ export function AiChannelGenerator({ onCreated }) {
                   src={plan.logoStyles.find((x) => x.id === logoStyleId).bannerUrl} />
               )}
               <div className="row">
-                <a className="btn btn-glass btn-sm" download="setupbox-logo.svg"
+                <a className="btn btn-glass btn-sm" download="telnexa-logo.svg"
                   href={plan.logoStyles.find((x) => x.id === logoStyleId)?.logoUrl}>Download logo</a>
-                <a className="btn btn-glass btn-sm" download="setupbox-banner.svg"
+                <a className="btn btn-glass btn-sm" download="telnexa-banner.svg"
                   href={plan.logoStyles.find((x) => x.id === logoStyleId)?.bannerUrl}>Download banner</a>
               </div>
             </>
@@ -351,7 +351,7 @@ export function AiAutoFillPanel({ channel, onChanged }) {
     <section className="panel ai-panel" aria-label="AI auto-fill">
       <h3>AI Auto-fill — auto-add shows</h3>
       <p className="muted small">
-        SetupBox AI finds matching shows for “{channel.name}”, skips duplicates,
+        Telnexa AI finds matching shows for “{channel.name}”, skips duplicates,
         and can top up daily/weekly. Approve each batch, or go full-auto.
       </p>
       {error && <p className="error" role="alert">{error}</p>}
@@ -608,7 +608,7 @@ export function AiHome({ user }) {
   return (
     <section className="home-rows ai-home" aria-label="AI recommendations">
       <div className="section-head">
-        <p className="eyebrow">SetupBox AI (built-in)</p>
+        <p className="eyebrow">Telnexa AI (built-in)</p>
         <h2>For you</h2>
       </div>
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
@@ -689,7 +689,7 @@ export function AiHelp() {
   if (settings?.ai?.enabled === false || settings?.ai?.helpAssistant === false) return null;
   return (
     <section className="panel ai-panel" aria-label="AI help">
-      <h2>Ask SetupBox AI</h2>
+      <h2>Ask Telnexa AI</h2>
       <p className="muted small">How-to help in English or Hinglish — e.g. “awaaz kam kaise karu?” or “how do I become an uploader?”</p>
       <form className="ai-search" onSubmit={ask}>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask anything…" aria-label="Ask AI help" />
@@ -762,8 +762,8 @@ export function AiSmartPanel({ channel, onChanged, setEditForm }) {
           {styles.map((st) => (
             <span key={st.id} className="ai-logo-style">
               <img src={st.logoUrl} alt="" /><small>{st.label}</small>
-              <a className="btn btn-glass btn-sm" download="setupbox-logo.svg" href={st.logoUrl}>Logo</a>
-              <a className="btn btn-glass btn-sm" download="setupbox-banner.svg" href={st.bannerUrl}>Banner</a>
+              <a className="btn btn-glass btn-sm" download="telnexa-logo.svg" href={st.logoUrl}>Logo</a>
+              <a className="btn btn-glass btn-sm" download="telnexa-banner.svg" href={st.bannerUrl}>Banner</a>
             </span>
           ))}
         </div>

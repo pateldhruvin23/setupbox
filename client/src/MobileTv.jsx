@@ -881,7 +881,7 @@ export default function MobileTv({ user }) {
         <div className="auth-card">
           <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
           <h1>Watch on this phone</h1>
-          <p className="muted">Login to watch your channels right here on your phone, in landscape, with SetupBox controls.</p>
+          <p className="muted">Login to watch your channels right here on your phone, in landscape, with Telnexa controls.</p>
           <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
         </div>
       </main>
@@ -977,7 +977,7 @@ export default function MobileTv({ user }) {
             <div className="mtv-title">
               <strong>
                 {channel?.channelNumber != null ? `${channel.channelNumber} · ` : ''}
-                {channel?.name || 'SetupBox'}
+                {channel?.name || 'Telnexa'}
                 {live
                   ? <span className="mtv-live-badge"><i />LIVE</span>
                   : <span className="mtv-catchup-badge">CATCH-UP</span>}
@@ -1254,7 +1254,7 @@ export default function MobileTv({ user }) {
         <div className="mtv-rotate" role="dialog" aria-label="Rotate your phone">
           <span className="mtv-rotate-icon"><Icon d={I.rotate} size={40} /></span>
           <h1>Rotate your phone</h1>
-          <p>TV view is made for landscape — full-screen video with SetupBox controls, right here in the app.</p>
+          <p>TV view is made for landscape — full-screen video with Telnexa controls, right here in the app.</p>
           <button type="button" className="btn btn-primary btn-lg" onClick={goLandscape}>
             Watch in landscape
           </button>

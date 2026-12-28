@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SetupBox v4 — "Cinema"
+   Telnexa v4 — "Cinema"
    Deep petrol teal-navy, layered teal glass, sky-cyan primary, aqua
    highlights, warm off-white type. Sora display + Manrope body.
    Accent slots: violet = Cinema (default teal-cyan), cyan = azure,
@@ -1168,7 +1168,7 @@ button.tv-fullscreen-prompt:hover{border-color:rgba(var(--accent-rgb),.85)}
 }
 
 /* ==========================================================================
-   SetupBox v5 — phone-first polish, profile/store/guide/YouTube, PWA shell
+   Telnexa v5 — phone-first polish, profile/store/guide/YouTube, PWA shell
    ========================================================================== */
 
 /* ---------- PWA shell: solid teal topbar, safe areas, no notch overlap --- */
@@ -2379,7 +2379,7 @@ video.overlay-media-thumb{object-fit:cover}
   .offers-scroll{grid-auto-columns:minmax(230px,86vw)}
 }
 
-/* ---------- v10: SetupBox AI, uploader, notifications, exact volume ---------- */
+/* ---------- v10: Telnexa AI, uploader, notifications, exact volume ---------- */
 .ai-panel{margin:18px 0}
 .ai-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .ai-chip{border:1px solid var(--line,rgba(255,255,255,.16));background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:7px 12px;cursor:pointer;font:inherit;font-size:.86rem}
@@ -2468,3 +2468,6 @@ video.overlay-media-thumb{object-fit:cover}
 .ai-premium-box{border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.07);border-radius:14px;padding:12px;margin:12px 0}
 .ai-chip.on{border-color:#2dd4bf;color:#5eead4}
 @media(max-width:640px){.ai-logo-styles{grid-template-columns:repeat(3,1fr)}.ai-logo-style img{width:56px;height:56px}.ai-banner{max-height:150px}}
+
+/* v10.8 Telnexa brand */
+.auth-logo{width:min(340px,85%);border-radius:16px;display:block;margin-bottom:18px}

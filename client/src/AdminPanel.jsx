@@ -17,7 +17,7 @@ import { AdminChannelHealth, AiSchedulerAdmin, AvailabilityEditor } from './AiV1
 import './admin.css';
 
 /**
- * SetupBox Admin (/admin) — v6.1 white professional dashboard, fully
+ * Telnexa Admin (/admin) — v6.1 white professional dashboard, fully
  * separate from the main app's teal cinema theme.
  *
  * Roles: super_admin (full access, manages employees) and employee
@@ -127,7 +127,7 @@ async function downloadExport(kind, setError) {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `setupbox-${kind}.csv`; a.click();
+    a.href = url; a.download = `telnexa-${kind}.csv`; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { setError(e); }
 }
@@ -286,7 +286,7 @@ function AnalyticsTab({ setError, canExport }) {
       </div>
       {insights && (
         <section className="adm-card">
-          <h3>AI insights <small className="adm-muted">(SetupBox AI, built-in)</small></h3>
+          <h3>AI insights <small className="adm-muted">(Telnexa AI, built-in)</small></h3>
           <p style={{ margin: '0 0 8px' }}>{insights.summary}</p>
           <ul className="adm-mini">
             {(insights.suggestions || []).map((x, i) => <li key={i}><span className="grow">{x}</span></li>)}
@@ -1136,11 +1136,11 @@ export default function AdminPanel({ user }) {
             <span className="adm-brand-mark" style={{ width: 46, height: 46, borderRadius: 12 }}>
               <Icon d={I.shield} size={24} />
             </span>
-            <h1>SetupBox Admin</h1>
+            <h1>Telnexa Admin</h1>
             <p>Login with a staff account to open the admin panel.</p>
             <Link className="adm-btn adm-btn--primary" style={{ width: '100%' }}
               to="/login?next=%2Fadmin">Login</Link>
-            <Link to="/">Back to SetupBox</Link>
+            <Link to="/">Back to Telnexa</Link>
           </div>
         </main>
       </div>
@@ -1164,13 +1164,13 @@ export default function AdminPanel({ user }) {
               <Icon d={I.shield} size={24} />
             </span>
             <h1>Couldn't reach the server</h1>
-            <p>The SetupBox backend may be waking up or restarting.
+            <p>The Telnexa backend may be waking up or restarting.
               Wait a few seconds, then retry.</p>
             <button type="button" className="adm-btn adm-btn--primary" style={{ width: '100%' }}
               onClick={() => { setMeState('loading'); setRetryKey((k) => k + 1); }}>
               Retry
             </button>
-            <Link to="/">Back to SetupBox</Link>
+            <Link to="/">Back to Telnexa</Link>
           </div>
         </main>
       </div>
@@ -1256,8 +1256,8 @@ export default function AdminPanel({ user }) {
       <div className="adm-layout">
         <aside className="adm-side">
           <div className="adm-brand">
-            <span className="adm-brand-mark"><Icon d={I.tv} size={18} /></span>
-            <span><strong>SetupBox</strong><small>Admin</small></span>
+            <span className="adm-brand-mark"><img src="/telnexa-icon.png" alt="" style={{ width: 26, height: 26, borderRadius: 7 }} /></span>
+            <span><strong>Telnexa</strong><small>Admin</small></span>
           </div>
           <nav className="adm-nav" aria-label="Admin sections">{nav}</nav>
           <div className="adm-side-foot">
@@ -1277,8 +1277,8 @@ export default function AdminPanel({ user }) {
           <header className="adm-mobilebar">
             <div className="adm-mobilebar-top">
               <span className="adm-brand" style={{ padding: 0 }}>
-                <span className="adm-brand-mark"><Icon d={I.tv} size={18} /></span>
-                <span><strong>SetupBox</strong><small>Admin</small></span>
+                <span className="adm-brand-mark"><img src="/telnexa-icon.png" alt="" style={{ width: 26, height: 26, borderRadius: 7 }} /></span>
+                <span><strong>Telnexa</strong><small>Admin</small></span>
               </span>
               <Link className="adm-back" to="/"><Icon d={I.back} size={15} /> App</Link>
             </div>

@@ -163,7 +163,7 @@ async function fetchText(fetchImpl, url) {
     const r = await fetchImpl(url, {
       ...(controller ? { signal: controller.signal } : {}),
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; SetupBox/6.2; +https://setupbox-eight.vercel.app)',
+        'User-Agent': 'Mozilla/5.0 (compatible; Telnexa/6.2; +https://setupbox-eight.vercel.app)',
         'Accept-Language': 'en-GB,en;q=0.9',
       },
     });

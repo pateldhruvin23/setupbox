@@ -13,4 +13,4 @@ export function normalizeApiBase(raw) {
 }
 
 export const NETWORK_ERROR_MESSAGE =
-  "Couldn't reach the SetupBox server — it may be waking up or restarting. Wait a few seconds and tap Retry.";
+  "Couldn't reach the Telnexa server — it may be waking up or restarting. Wait a few seconds and tap Retry.";

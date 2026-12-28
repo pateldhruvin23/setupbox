@@ -370,7 +370,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
       clearTimeout(toastTimer.current);
       toastTimer.current = setTimeout(() => setToast(''), 8000);
       if ('Notification' in window && Notification.permission === 'granted') {
-        try { new Notification(n.title || 'SetupBox reminder', { body: msg, icon: '/icon-192.png' }); } catch { /* ignore */ }
+        try { new Notification(n.title || 'Telnexa reminder', { body: msg, icon: '/icon-192.png' }); } catch { /* ignore */ }
       }
       loadReminders();
     };
@@ -445,9 +445,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   return (
     <>
       <header className="nav">
-        <Link to="/" className="logo"><span className="logo-mark">{settings.site.logoUrl
-          ? <img src={settings.site.logoUrl} alt="" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-          : <Icon d={I.tv} size={18} />}</span><span className="logo-word">{settings.site.name || 'SetupBox'}</span></Link>
+        <Link to="/" className="logo"><span className="logo-mark"><img src={settings.site.logoUrl || '/telnexa-icon.png'} alt="" style={{ width: 26, height: 26, objectFit: 'contain', borderRadius: 7 }} /></span><span className="logo-word">{settings.site.name || 'Telnexa'}</span></Link>
         <nav className="nav-links" aria-label="Main">
           {links.map(([to, label]) => link(to, label))}
           {installPrompt && (
@@ -617,7 +615,7 @@ function FeaturedRow({ user }) {
             <Logo channel={c} size={52} />
             <span className="featured-badge">Featured</span>
             <strong>{c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}</strong>
-            <small>{c.description || `by ${c.ownerName || 'a SetupBox user'}`}</small>
+            <small>{c.description || `by ${c.ownerName || 'a Telnexa user'}`}</small>
             <span className="featured-card-actions">
               <Link className="btn btn-primary btn-sm" to="/store">View in Store</Link>
               <ShareMenu channel={c} iconOnly className="btn btn-glass btn-sm share-icon-btn" />
@@ -752,7 +750,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
           <Link className="card" to="/studio">
             <span className="card-icon"><Icon d={I.sliders} size={24} /></span>
             <h2>Channel studio</h2>
-            <p>Create channels with logos and numbers, schedule shows, import playlists, or let SetupBox AI build a whole channel from an idea.</p>
+            <p>Create channels with logos and numbers, schedule shows, import playlists, or let Telnexa AI build a whole channel from an idea.</p>
             <span className="card-link">Design channels →</span>
           </Link>
         ) : (
@@ -771,7 +769,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
           <h2>Up and running in three steps</h2>
         </div>
         <ol className="stagger">
-          <li><strong>Open SetupBox on the television</strong><span>Choose the TV screen there, then scan the QR code or note the pairing code.</span></li>
+          <li><strong>Open Telnexa on the television</strong><span>Choose the TV screen there, then scan the QR code or note the pairing code.</span></li>
           <li><strong>Login on your phone → Remote</strong><span>Pair once — the phone remembers your TV.</span></li>
           <li><strong>Pick a channel</strong><span>The TV starts playing. Change channels from the sofa.</span></li>
         </ol>
@@ -804,12 +802,12 @@ function Login({ setUser }) {
     <main className="page narrow page-in">
       <div className="auth-wrap auth-wrap--split">
         <div className="auth-copy">
-          <p className="eyebrow">SetupBox</p><h2>Your channels,<br />ready when you are.</h2>
+          <img className="auth-logo" src="/telnexa-logo.png" alt="Telnexa — Your TV. Your Channels." /><h2>Your channels,<br />ready when you are.</h2>
           <p className="muted">Live guide, phone remote and your own TV line-up in one place.</p>
           <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         </div>
         <div className="auth-card">
-        <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
+        <span className="logo-mark big"><img src="/telnexa-icon.png" alt="" style={{ width: 40, height: 40, borderRadius: 10 }} /></span>
         {registered ? (
           <>
             <h1>Check your email</h1>
@@ -1035,7 +1033,7 @@ function Store({ user }) {
                 <Logo channel={c} size={52} />
                 <span className="featured-badge">Featured</span>
                 <strong>{c.channelNumber != null ? `${c.channelNumber} · ` : ''}{c.name}</strong>
-                <small>{c.description || `by ${c.ownerName || 'a SetupBox user'} · ${c.showCount ?? 0} shows`}</small>
+                <small>{c.description || `by ${c.ownerName || 'a Telnexa user'} · ${c.showCount ?? 0} shows`}</small>
                 <span className="featured-card-actions">
                   {c.isMine || c.isOwner
                     ? <button className="btn btn-ghost btn-sm" disabled>Your channel</button>
@@ -1063,7 +1061,7 @@ function Store({ user }) {
                 <Logo channel={c} size={54} />
                 <div>
                   <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
-                  <p className="muted small">by {c.ownerName || 'a SetupBox user'} · {c.showCount ?? 0} shows</p>
+                  <p className="muted small">by {c.ownerName || 'a Telnexa user'} · {c.showCount ?? 0} shows</p>
                   <span className="viewonly-badge">Public · View only</span>
                   {c.featured && <span className="featured-badge">Featured</span>}
                 </div>
@@ -1760,8 +1758,8 @@ function TvScreen({ user }) {
       {!show && (
         <div className="tv-idle">
           <div className="tv-idle-glow" aria-hidden="true" />
-          <span className="logo-mark big"><Icon d={I.tv} size={30} /></span>
-          <h1>SetupBox</h1>
+          <img src="/telnexa-logo.png" alt="Telnexa" style={{ width: "min(420px,80vw)", borderRadius: 18 }} />
+          <h1>Telnexa</h1>
           <ScreensaverExtras weather={weather} clock={clock} settings={saverCfg} />
           {saverCfg.showPairing ? (<>
           <p>Pair this TV from your phone</p>
@@ -1919,7 +1917,7 @@ function TvScreen({ user }) {
             try { await (document.exitFullscreen?.() || document.webkitExitFullscreen?.()); } catch { /* ignore */ }
           }
           navigate('/');
-        }} aria-label="Go to SetupBox home">⌂ Home</button>
+        }} aria-label="Go to Telnexa home">⌂ Home</button>
         <i className="tv-controls-sep" />
         <button className="tv-fullscreen-btn" onClick={toggleFullscreen}
           aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
@@ -2299,7 +2297,7 @@ function Remote({ user, theme, onTheme }) {
           </div>
           {buffer && <div className="entry-display" aria-live="polite">{buffer}</div>}
           <div className="remote-row remote-row-top">
-            <span className="remote-brand">SETUPBOX</span>
+            <span className="remote-brand">TELNEXA</span>
           </div>
         </div>
 
@@ -2912,7 +2910,7 @@ function ChannelFields({ form, setForm, setError, idPrefix, showLogoOnVideo = fa
 
 /* ------------------------------------------------------------------ */
 /* Studio: Add from YouTube — search videos & channels, browse a       */
-/* channel, add single / multi-selected videos to a SetupBox channel.  */
+/* channel, add single / multi-selected videos to a Telnexa channel.  */
 /* ------------------------------------------------------------------ */
 const ytVideoId = (v) => v?.youtube_video_id || v?.videoId || v?.id || '';
 const ytChannelId = (c) => c?.youtube_channel_id || c?.channelId || c?.id || '';
@@ -2932,7 +2930,7 @@ const looksLikeChannelRef = (q) => /^@[\w.-]+$/.test(q.trim())
   || /youtube\.com\/(@|channel\/|c\/|user\/)/i.test(q);
 
 
-/* Auto-sync: follow a YouTube channel, new uploads land in a SetupBox
+/* Auto-sync: follow a YouTube channel, new uploads land in a Telnexa
    channel by themselves. Server checks every ~15 minutes, so a new
    upload appears within about 15 minutes of going live on YouTube. */
 const fmtWhen = (iso) => {
@@ -3005,7 +3003,7 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
           </p>
           <p className="muted small">
             Every new video on <strong>{ytChannel.title}</strong> is added to your
-            channel automatically. SetupBox checks about every 15 minutes, so a
+            channel automatically. Telnexa checks about every 15 minutes, so a
             new upload appears within ~15 minutes of going live on YouTube.
           </p>
         </div>
@@ -3510,7 +3508,7 @@ function YouTubeSearch({ channels, selected, onAdded }) {
 
       <div className="yt-target row">
         <label>Add to channel
-          <select aria-label="Target SetupBox channel" value={target?.id || ''}
+          <select aria-label="Target Telnexa channel" value={target?.id || ''}
             disabled={!editable.length}
             onChange={(e) => setTargetId(e.target.value)}>
             {editable.length === 0 && <option value="">No editable channel</option>}
@@ -4690,7 +4688,7 @@ function Profile({ user, setUser, theme, onTheme }) {
         <div className="pref-row">
           <span><span className="pref-label">Subtitle language</span>
             <small>English, Hindi or Gujarati. Custom videos with a subtitle
-              file are translated by SetupBox AI; YouTube uses its own
+              file are translated by Telnexa AI; YouTube uses its own
               caption track where available.</small>
           </span>
           <SubtitleLangPicker user={user} />
@@ -4818,7 +4816,7 @@ function VerifyEmail({ user, setUser }) {
           {state === 'working' && <><h1>Verifying your email…</h1><p className="muted">One moment.</p></>}
           {state === 'done' && (<>
             <h1>Email verified</h1>
-            <p className="muted">All set — every SetupBox feature is now unlocked for your account.</p>
+            <p className="muted">All set — every Telnexa feature is now unlocked for your account.</p>
             <Link className="btn btn-primary btn-lg full" to={user ? '/remote' : '/login'}>
               {user ? 'Open remote' : 'Login'}
             </Link>
@@ -4987,10 +4985,10 @@ function InstallBanner({ isPhone, installPrompt, onInstall }) {
   };
   return (
     <>
-      <div className="install-banner" role="dialog" aria-label="Install SetupBox">
-        <span className="logo-mark"><Icon d={I.tv} size={17} /></span>
+      <div className="install-banner" role="dialog" aria-label="Install Telnexa">
+        <span className="logo-mark"><img src="/telnexa-icon.png" alt="" style={{ width: 24, height: 24, borderRadius: 6 }} /></span>
         <span className="install-banner-copy">
-          <strong>Add SetupBox to Home Screen</strong>
+          <strong>Add Telnexa to Home Screen</strong>
           <small>Full-screen remote, one tap away.</small>
         </span>
         {installPrompt
@@ -5004,11 +5002,11 @@ function InstallBanner({ isPhone, installPrompt, onInstall }) {
         <div className="sheet-backdrop" onClick={() => setIosSheet(false)}>
           <div className="ios-sheet" role="dialog" aria-label="Add to Home Screen instructions"
             onClick={(e) => e.stopPropagation()}>
-            <h2>Add SetupBox to Home Screen</h2>
+            <h2>Add Telnexa to Home Screen</h2>
             <ol>
               <li>Tap the <strong>Share</strong> button in Safari’s toolbar.</li>
               <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-              <li>Tap <strong>Add</strong> — SetupBox now opens full-screen like an app.</li>
+              <li>Tap <strong>Add</strong> — Telnexa now opens full-screen like an app.</li>
             </ol>
             <button className="btn btn-primary full" onClick={() => setIosSheet(false)}>Got it</button>
             <button className="link" onClick={() => { setIosSheet(false); dismiss(); }}>Don’t show again for a while</button>
@@ -5061,7 +5059,7 @@ function AdminBanners({ user }) {
       <main className="page maintenance-page">
         <section className="card maintenance-card">
           <h1>Under maintenance</h1>
-          <p>{config.settings?.maintenanceMessage || config.maintenanceMessage || 'SetupBox is being looked after right now. Please try again soon.'}</p>
+          <p>{config.settings?.maintenanceMessage || config.maintenanceMessage || 'Telnexa is being looked after right now. Please try again soon.'}</p>
           <Link className="btn" to="/login">Staff login</Link>
         </section>
       </main>
@@ -5128,8 +5126,8 @@ function DbDegradedScreen() {
         <h1>{quota ? 'Database limit reached' : 'Database temporarily unavailable'}</h1>
         <p>
           {quota
-            ? 'SetupBox has hit its database quota for this month, so it is in maintenance mode. Your channels, shows and accounts are safe — nothing is deleted.'
-            : 'SetupBox cannot reach its database right now. Your data is safe.'}
+            ? 'Telnexa has hit its database quota for this month, so it is in maintenance mode. Your channels, shows and accounts are safe — nothing is deleted.'
+            : 'Telnexa cannot reach its database right now. Your data is safe.'}
         </p>
         <p className="muted">
           This page checks every 30 seconds and reloads automatically when

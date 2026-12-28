@@ -1,4 +1,4 @@
-# SetupBox — your TV, your channels, your phone is the remote
+# Telnexa — your TV, your channels, your phone is the remote
 
 A set-top-box style website. Design your own channels and shows, open the
 player on any TV, and control it from your phone with a remote that looks
@@ -17,7 +17,7 @@ and feels like the real thing.
 | Phone remote | `/remote` | A realistic physical-style remote: power/mute, guide, back, D-pad, VOL/CH rockers, play/pause, multi-digit number pad (type 102 for channel 102). Everything is controlled from here. |
 | Studio | `/studio` | Create/edit/delete channels and shows, share channels with a code, manage members and roles. |
 | EPG guide | `/guide` | Advanced guide: EPG grid (desktop/TV) + organised cards (mobile), past 7 days catch-up, today live, tomorrow planned. |
-| Personal watch | `/watch` | Catch-up / personal playback in SetupBox's own player — never disturbs the paired TV. |
+| Personal watch | `/watch` | Catch-up / personal playback in Telnexa's own player — never disturbs the paired TV. |
 | Channel store | `/store` | Browse public channels and add them view-only to your account. |
 
 Multiple phones logged into the same account — or different people you give
@@ -27,6 +27,40 @@ channel appear live on everyone else's screen.
 **TV keys:** ↑/↓ channel · ←/→ volume · Backspace / B previous channel · Esc exits fullscreen · **F / Enter fullscreen**.
 The on-screen TV controls and channel banner auto-hide after a few seconds.
 
+
+## v10.8.0 — Telnexa rebrand
+
+Includes all of v10.7.0 — push this one instead.
+**No manual SQL, no new env vars.** Service-worker cache
+`telnexa-shell-v13` (old caches deleted on activate).
+
+- SetupBox is now **Telnexa** everywhere user-facing: topbar
+  (icon + wordmark), login/boot logo, home/guide/remote/studio/admin/
+  profile/TV idle/screensaver, page title/meta/OG/Twitter, PWA
+  manifest name/short_name + icons, favicon, emails, push
+  notifications, share pages, CSV download names, Telnexa AI labels.
+- Brand assets in `client/public/`: `telnexa-logo.png` (2048x1024),
+  `telnexa-icon.png` (1024), generated `icon-192/512.png`,
+  `icons/maskable-192/512.png`, `apple-touch-icon.png`,
+  `favicon.ico`, `og-image.png` (1200x630).
+- Global Settings: default site name Telnexa. A stored name of
+  exactly `SetupBox` (the old default) displays/migrates as Telnexa;
+  an admin-customised name is respected. Same for the exact old
+  default maintenance message.
+- Kept internal identifiers (changing them would break deploy/data,
+  rename later only with a migration): GitHub repo
+  `pateldhruvin23/setupbox`, GHCR image `setupbox-server`, Lightsail
+  service/container `setupbox-server` + its domain, Vercel
+  `setupbox-eight.vercel.app`, Render `setupbox-api` /
+  `setupbox-2xzt.onrender.com`, Aiven `setupbox-db`, Android package
+  `app.setupbox.twa`, package names `set-top-box*`, folder
+  `set-top-box/`, DB tables/columns, `stb_*` localStorage keys,
+  `MEDIA_S3_PREFIX=setupbox/` default (existing objects), demo
+  picsum seeds, backup filenames in docs.
+- Optional: update `EMAIL_FROM` display name to
+  `Telnexa <verified-sender>` in Lightsail env (new deployment) —
+  emails already say Telnexa in subject/body; sender name comes
+  from that env value.
 
 ## v10.7.0 — Desktop web UI fix
 
@@ -65,7 +99,7 @@ Includes all previous versions (WhatsApp OTP stays removed) — push
 this one instead. **No manual SQL, no new env vars.**
 
 - **Instant boot skeleton:** inline critical CSS/HTML in
-  `index.html` shows the SetupBox logo, hero/poster/card shimmer on
+  `index.html` shows the Telnexa logo, hero/poster/card shimmer on
   first paint before the JS bundle loads — no blank white screen.
   Slow-load message + Retry after a delay; reduced-motion turns
   shimmer off. Cached user/guide content shows instantly, then
@@ -206,11 +240,11 @@ until the quota resets or you upgrade.
 1. Open the **Neon console** → your project → **Usage / Billing** and
    see which quota is exhausted (compute, storage, or egress).
 2. **Fastest fix:** upgrade the project to the **Launch** plan — compute
-   unsuspends immediately and SetupBox recovers on its own (v10.2 probes
+   unsuspends immediately and Telnexa recovers on its own (v10.2 probes
    in the background, no restart/redeploy needed). While upgraded, take
    a backup: `pg_dump "$DATABASE_URL" > setupbox-backup.sql`.
 3. **Free fix:** wait for the **monthly quota reset** (Neon console shows
-   the reset date). SetupBox stays in maintenance mode until then and
+   the reset date). Telnexa stays in maintenance mode until then and
    recovers automatically.
 4. Downgrading back to Free later gives a fresh free allowance, but the
    same burn rate would exhaust it again — saver mode (below) is what
@@ -273,7 +307,7 @@ crash-looped the whole server, even `/api/ping`.
 Recommended: **Aiven Free PostgreSQL** — 1 CPU / 1GB RAM / 1GB disk,
 free indefinitely (not a trial), `max_connections` 20, no connection
 pooler. Unlike Neon free there is no monthly compute quota to exhaust,
-so the quota-suspension incident cannot repeat the same way. SetupBox
+so the quota-suspension incident cannot repeat the same way. Telnexa
 v10.2 is Aiven-ready: `DATABASE_URL` with Aiven's `sslmode=require` URI
 works as-is (SSL auto-enabled, pool max 3 in saver mode / 5 otherwise),
 and optional `DATABASE_CA_CERT` (PEM text from the Aiven console)
@@ -304,7 +338,7 @@ pg_restore --dbname "postgresql://USER:PASSWORD@AIVEN_HOST:PORT/defaultdb?sslmod
 ```
 
 **Fresh-start option:** skip migration entirely — point `DATABASE_URL`
-at a brand-new Aiven database and SetupBox auto-creates the full schema
+at a brand-new Aiven database and Telnexa auto-creates the full schema
 on boot (no manual SQL). Register with an email listed in
 `ADMIN_EMAILS` to become super admin. You lose existing
 users/channels/history, so only choose this if starting clean is fine.
@@ -320,7 +354,7 @@ than Aiven. Keep saver mode on either way: it also protects Aiven's
 
 **No manual SQL** (auto-migrates: show subtitle columns, AI link-check
 reports, title-fixer batches). **No new required environment
-variables.** Built-in SetupBox AI, no AI key required; the optional
+variables.** Built-in Telnexa AI, no AI key required; the optional
 `OPENAI_API_KEY` polish from v10 still applies. Every feature below
 has an on/off switch in **Admin → Global Settings** (server-enforced).
 
@@ -337,11 +371,11 @@ has an on/off switch in **Admin → Global Settings** (server-enforced).
   **Profile** default. Shows with a subtitle file/link (Studio →
   channel → **AI tools → Subtitles**, `.vtt`/`.srt` upload or https
   link, custom MP4/HLS included) get translated **overlay captions
-  in the SetupBox UI**, translated by a free keyless endpoint with
+  in the Telnexa UI**, translated by a free keyless endpoint with
   caching, optional `TRANSLATE_API_URL` (LibreTranslate-compatible)
   or `OPENAI_API_KEY`, and an honest fallback message if translation
   is unavailable. **Honest limit:** for YouTube videos, YouTube owns
-  the caption track — SetupBox asks the player for your chosen
+  the caption track — Telnexa asks the player for your chosen
   language (`cc_load_policy` + track language) but availability and
   auto-translate quality are YouTube's; the guaranteed translated
   overlay applies to custom sources / subtitle files.
@@ -385,17 +419,17 @@ has an on/off switch in **Admin → Global Settings** (server-enforced).
   **AI staff scheduler** (`rota.ai`); employee publishes are
   approval-gated like other major actions.
 
-## v10 — SetupBox AI, uploader Studio, notification control, exact volume, faster wake-up
+## v10 — Telnexa AI, uploader Studio, notification control, exact volume, faster wake-up
 
 **No manual SQL.** The server auto-migrates on boot (AI auto-fill
 rules/batches, uploader requests, remembered previous volume).
-**No new required environment variables.** SetupBox AI is a
+**No new required environment variables.** Telnexa AI is a
 **built-in smart engine** (topic understanding + YouTube search
 ranking) and works with no AI key. Optionally set `OPENAI_API_KEY`
 (plus optional `OPENAI_BASE_URL` / `OPENAI_MODEL`) on Render to
 polish AI channel names/descriptions only; if it is missing or
 fails, the built-in engine is used automatically. The UI labels it
-honestly as "SetupBox AI (built-in)".
+honestly as "Telnexa AI (built-in)".
 
 - **AI auto-generated channel (Studio)** — type an idea such as
   "gujarati bhajan morning" or "kids cartoon hindi" (chips,
@@ -450,7 +484,7 @@ honestly as "SetupBox AI (built-in)".
   offer writer with tone options, plain-English analytics
   insights, and a Hinglish-aware help assistant (knowledge base
   first). Each has an on/off switch in Admin → Global settings →
-  SetupBox AI & uploaders.
+  Telnexa AI & uploaders.
 - **Server wake-up** — Render free still sleeps after ~15 idle
   minutes; that cannot be fully removed on the free tier, so v10
   minimises and hides it: keep-alive GitHub workflow every
@@ -674,7 +708,7 @@ with a Content Lead role, a task, staff chat and a banner.
   returns to the broadcast.
 - Desktop/TV player was already locked and is unchanged.
 - Honest limit: third-party **embed** sources cannot be seeked by
-  SetupBox cross-origin, so live-edge correction is best-effort there;
+  Telnexa cross-origin, so live-edge correction is best-effort there;
   YouTube and direct MP4/WebM/HLS sources are fully synced.
 
 
@@ -711,7 +745,7 @@ scheduler is a deterministic rule-based engine on your own server.
   (past day chips or Catch-up highlights). Badges show CATCH-UP and the
   detail panel shows "available until <date>"; expired programmes (>7 days)
   are not offered and the server rejects them.
-- Playback is **personal** (`/watch` on phone/desktop, custom SetupBox UI,
+- Playback is **personal** (`/watch` on phone/desktop, custom Telnexa UI,
   never the phone's native viewer) so it never disturbs anyone watching
   live, or **Send to TV** to play it on your paired TV. Catch-up feeds
   Continue Watching on Home.
@@ -842,17 +876,17 @@ No manual SQL — the server auto-migrates. New optional Render env vars:
 ### Auto-sync YouTube channels (new uploads add themselves)
 
 Yes — follow a YouTube channel and every new upload is added to your
-SetupBox channel automatically:
+Telnexa channel automatically:
 
 - **Studio → Add from YouTube → Channels tab → Auto-sync** (or
   "Auto-sync new uploads" while browsing a channel). Choose the target
-  SetupBox channel (owned/editable only — Store view-only channels
+  Telnexa channel (owned/editable only — Store view-only channels
   cannot be managed), where new uploads go (beginning/end), how many
   existing videos to include now (0/5/10/25), skip Shorts / live
   streams / premieres, a max-shows cap (none/50/100 — prunes the
   oldest auto-added shows only; manual shows and the show currently
   playing on a TV are never pruned), and notifications on/off.
-- Each SetupBox channel in Studio has an **Auto-sync** section listing
+- Each Telnexa channel in Studio has an **Auto-sync** section listing
   followed YouTube channels with status, last checked, last added,
   **Sync now**, **Pause/Resume** and **Remove follow**. Removing a
   follow does not delete shows already added.
@@ -885,7 +919,7 @@ landscape" tries fullscreen + orientation lock; iOS Safari may not
 allow locking, so rotate manually there — the layout works in any
 landscape viewport, safe-area aware).
 
-- Custom SetupBox controls: close/minimise, channel + show title,
+- Custom Telnexa controls: close/minimise, channel + show title,
   guide/channel drawer, remote shortcut, PiP where supported,
   favourite heart, centre prev/play/next, left brightness slider,
   right volume slider, lock controls, seek bar with times,
@@ -988,10 +1022,10 @@ No database or frontend changes; no manual SQL.
    address, then click the confirmation link Brevo emails you. (Single
    sender verification — no domain needed.)
 3. Create an API key: **SMTP & API → API Keys → Generate a new API
-   key**, name it `SetupBox`, copy the key (shown once).
+   key**, name it `Telnexa`, copy the key (shown once).
 4. On Render → your backend service → **Environment**, add:
    - `BREVO_API_KEY` = the key from step 3
-   - `EMAIL_FROM` = `SetupBox <your verified sender email>`
+   - `EMAIL_FROM` = `Telnexa <your verified sender email>`
    - `APP_URL` = your Vercel URL, e.g. `https://setupbox-eight.vercel.app`
 5. **Save Changes** and wait for Render to redeploy. Open
    `https://<your-backend>.onrender.com/api/health` — it should show
@@ -1198,7 +1232,7 @@ First time ever (empty repo)?
 ```bash
 git init
 git add .
-git commit -m "Initial commit: SetupBox website"
+git commit -m "Initial commit: Telnexa website"
 git branch -M main
 git remote add origin https://github.com/pateldhruvin23/setupbox.git
 git push -u origin main
@@ -1224,8 +1258,8 @@ git push -u origin main
    | `YOUTUBE_API_KEY` | Your YouTube API key (needed for search + playlist import; pasting video links works without it) |
    | `CLIENT_ORIGIN` | Leave blank for now — you fill it in step 6 |
 
-4. Deploy and copy your backend URL, e.g. `https://setupbox-api.onrender.com`.
-   Check it works: open `https://setupbox-api.onrender.com/api/health` —
+4. Deploy and copy your backend URL, e.g. `https://telnexa-api.onrender.com`.
+   Check it works: open `https://telnexa-api.onrender.com/api/health` —
    you should see `{"ok":true,...}`.
 
 > Render's free tier sleeps after ~15 minutes idle, so the first load
@@ -1243,14 +1277,14 @@ git push -u origin main
    |---|---|
    | `VITE_API_URL` | Your Render backend URL from step 4, **no slash at the end** |
 
-4. Deploy and copy your frontend URL, e.g. `https://setupbox.vercel.app`.
+4. Deploy and copy your frontend URL, e.g. `https://telnexa.vercel.app`.
 
 ## 6. Connect them (CORS)
 
 Back in Render → your service → **Environment** → set:
 
 ```
-CLIENT_ORIGIN=https://setupbox.vercel.app
+CLIENT_ORIGIN=https://telnexa.vercel.app
 ```
 
 (use your real Vercel URL). Save — Render redeploys automatically.
@@ -1274,7 +1308,7 @@ YOUTUBE_API_KEY=
 **Frontend** (Vercel dashboard; leave empty locally — Vite proxies `/api`):
 
 ```ini
-VITE_API_URL=https://setupbox-api.onrender.com
+VITE_API_URL=https://telnexa-api.onrender.com
 ```
 
 ## Project structure
@@ -1328,7 +1362,7 @@ set-top-box/
 
 ## Android app / PWA install (v6)
 
-SetupBox installs as a proper Android app two ways:
+Telnexa installs as a proper Android app two ways:
 
 - **Install from Chrome (works now):** open
   https://setupbox-eight.vercel.app in Chrome on Android →

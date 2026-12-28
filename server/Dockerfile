@@ -1,4 +1,4 @@
-# SetupBox backend container (v10.3 AWS-ready).
+# Telnexa backend container (v10.3 AWS-ready).
 # Runs on AWS ECS Fargate / ECS Express Mode / Lightsail Containers /
 # App Runner (existing customers) / any Docker host.
 # Build context is this server/ folder:

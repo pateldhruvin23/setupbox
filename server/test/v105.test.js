@@ -135,7 +135,7 @@ test('server: health ai, logo/name endpoints, premium preview lock, refresh sett
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, log.slice(-500));
-    assert.equal(health.version, '10.7.0');
+    assert.equal(health.version, '10.8.0');
     assert.equal(health.features.smartAiChannel, true);
     assert.equal(health.ai.engine, 'builtin');
 

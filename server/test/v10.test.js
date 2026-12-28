@@ -1,6 +1,6 @@
 'use strict';
 /**
- * v10 backend tests: SetupBox AI (built-in) channel generator +
+ * v10 backend tests: Telnexa AI (built-in) channel generator +
  * auto-fill, uploader-only Studio, notification control
  * (master/type/channel), exact integer volume, wake-up health.
  */
@@ -212,7 +212,7 @@ test('integration: v10 uploader gate, AI channel/autofill, notifications, volume
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '10.7.0');
+  assert.equal(health.version, '10.8.0');
   assert.equal(health.features.aiChannelGenerator, true);
   assert.equal(health.features.uploaderStudio, true);
   assert.equal(health.features.exactVolume, true);

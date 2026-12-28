@@ -1,4 +1,4 @@
-# SetupBox on AWS (v10.3.1) — step by step
+# Telnexa on AWS (v10.3.1) — step by step
 
 v10.3.1 adds the no-local-Docker path: GitHub Actions builds
 `server/Dockerfile` and publishes a **public** image to GitHub
@@ -102,7 +102,7 @@ not add. One Micro instance is plenty for a household/small audience.
 
 Recommended: keep `DATABASE_URL` pointing at **Aiven Free PostgreSQL**
 (or your Neon project once its quota resets). No VPC, no RDS bill, and
-SetupBox already auto-migrates the schema on boot — **no manual SQL**.
+Telnexa already auto-migrates the schema on boot — **no manual SQL**.
 
 Only choose RDS/Aurora if you specifically want everything inside AWS:
 RDS db.t4g.micro bills ~$14/mo around the clock; Aurora Serverless v2

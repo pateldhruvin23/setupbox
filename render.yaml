@@ -19,7 +19,7 @@ services:
       # Long random string.
       - key: JWT_SECRET
         generateValue: true
-      # Your Vercel frontend URL, e.g. https://setupbox.vercel.app
+      # Your Vercel frontend URL, e.g. https://telnexa.vercel.app
       # (comma-separate multiple origins if needed)
       - key: CLIENT_ORIGIN
         sync: false
@@ -30,7 +30,7 @@ services:
       - key: YT_SYNC_MINUTES
         value: "15"
       # Public frontend URL for emailed verify/reset links,
-      # e.g. https://setupbox.vercel.app (defaults to CLIENT_ORIGIN).
+      # e.g. https://telnexa.vercel.app (defaults to CLIENT_ORIGIN).
       - key: APP_URL
         sync: false
       # Email (verification + password reset) via Brevo HTTPS API.
@@ -39,7 +39,7 @@ services:
       # email in Brevo, create an API key (SMTP & API -> API Keys).
       - key: BREVO_API_KEY
         sync: false
-      # Verified Brevo sender, e.g. SetupBox <you@example.com>
+      # Verified Brevo sender, e.g. Telnexa <you@example.com>
       - key: EMAIL_FROM
         sync: false
       # Optional SMTP fallback (paid hosts / local only).
@@ -51,7 +51,7 @@ services:
         sync: false
       - key: SMTP_PASS
         sync: false
-      # From address, e.g. SetupBox <you@example.com>
+      # From address, e.g. Telnexa <you@example.com>
       - key: SMTP_FROM
         sync: false
       # v6 Web Push (optional): generate with `npm run vapid` in server/,
@@ -67,7 +67,7 @@ services:
       - key: ADMIN_EMAILS
         sync: false
       # v6 share pages: public base URL of THIS backend (for OG images),
-      # e.g. https://setupbox-api.onrender.com. Defaults to request host.
+      # e.g. https://telnexa-api.onrender.com. Defaults to request host.
       - key: PUBLIC_API_URL
         sync: false
       # v6 Android App Links (/.well-known/assetlinks.json).

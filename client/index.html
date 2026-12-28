@@ -3,18 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="description" content="SetupBox — your TV, your channels, your phone is the remote." />
+    <meta name="description" content="Telnexa — your TV, your channels, your phone is the remote." />
     <meta name="theme-color" content="#06222b" />
     <meta name="msapplication-TileColor" content="#06222b" />
     <meta name="color-scheme" content="dark light" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Telnexa" />
+    <meta property="og:title" content="Telnexa — Your TV, Your Channels" />
+    <meta property="og:description" content="Telnexa — your TV, your channels, your phone is the remote." />
+    <meta property="og:image" content="/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="SetupBox" />
-    <title>SetupBox — Your TV, Your Channels</title>
+    <meta name="apple-mobile-web-app-title" content="Telnexa" />
+    <title>Telnexa — Your TV, Your Channels</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -41,8 +48,8 @@
   </head>
   <body>
     <div id="root">
-      <div class="boot" id="boot-skeleton" aria-busy="true" aria-label="Loading SetupBox">
-        <div class="boot-nav"><span class="boot-mark" aria-hidden="true">▣</span><span class="boot-word">SetupBox</span><span class="boot-status" role="status">Loading your TV…</span></div>
+      <div class="boot" id="boot-skeleton" aria-busy="true" aria-label="Loading Telnexa">
+        <div class="boot-nav"><span class="boot-mark" aria-hidden="true"><img src="/telnexa-icon.png" alt="" width="38" height="38" style="border-radius:12px;display:block" /></span><span class="boot-word">Telnexa</span><span class="boot-status" role="status">Loading your TV…</span></div>
         <section class="boot-hero" aria-hidden="true">
           <div><span class="boot-sk boot-line w35"></span><span class="boot-sk boot-title"></span><span class="boot-sk boot-title boot-short"></span><span class="boot-sk boot-line w80"></span>
             <div class="boot-actions"><span class="boot-sk boot-btn"></span><span class="boot-sk boot-btn"></span></div></div>
@@ -55,7 +62,7 @@
           <div class="boot-card"><span class="boot-sk boot-card-poster"></span><span class="boot-sk boot-line w80"></span><span class="boot-sk boot-line w55"></span></div>
         </section>
         <p class="boot-slow" id="boot-slow" role="status">Still loading — the server may be waking up.<button type="button" onclick="window.location.reload()">Retry</button></p>
-        <noscript><p>SetupBox needs JavaScript enabled to load your TV.</p></noscript>
+        <noscript><p>Telnexa needs JavaScript enabled to load your TV.</p></noscript>
       </div>
     </div>
     <script>

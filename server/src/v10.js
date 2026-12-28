@@ -1,6 +1,6 @@
 'use strict';
 /**
- * v10 — SetupBox AI (built-in smart engine), uploader role,
+ * v10 — Telnexa AI (built-in smart engine), uploader role,
  * notification controls and exact volume maths.
  *
  * The AI here is a deterministic rule-based engine: topic expansion,
@@ -8,7 +8,7 @@
  * It needs NO external AI key. If OPENAI_API_KEY (or a compatible
  * endpoint) is configured, aiV10.js may use it only to polish channel
  * names/descriptions, and always falls back to this engine. The UI
- * labels it honestly as "SetupBox AI (built-in)".
+ * labels it honestly as "Telnexa AI (built-in)".
  */
 
 const clampInt = (v, min, max, fallback) => {
@@ -273,7 +273,7 @@ function planChannel(idea, opts = {}) {
   const description = clean(opts.description, 400) || (
     `${name} — a 24/7 ${topic.category.toLowerCase()} channel`
     + `${langLabel ? ` in ${langLabel}` : ''} for ${topic.audience}, `
-    + `auto-programmed by SetupBox AI from the best matching videos.${moodLine}`
+    + `auto-programmed by Telnexa AI from the best matching videos.${moodLine}`
   );
   return {
     topic, name, description, category: topic.category,
@@ -338,27 +338,27 @@ function describeChannel({ name, category, language, shows = [] } = {}) {
 }
 
 function writeAnnouncement({ topic, tone = 'friendly', kind = 'announcement' } = {}) {
-  const t = clean(topic, 160) || 'something new on SetupBox';
+  const t = clean(topic, 160) || 'something new on Telnexa';
   const templates = {
     friendly: {
       title: `Good news: ${t}`,
-      body: `Hi everyone! ${titleCase(t)} is here on SetupBox. Open the app, check the guide, and enjoy — tell us what you think!`,
+      body: `Hi everyone! ${titleCase(t)} is here on Telnexa. Open the app, check the guide, and enjoy — tell us what you think!`,
     },
     exciting: {
       title: `It's here: ${t}!`,
-      body: `Big moment — ${t} has landed on SetupBox. Don't miss it: open your guide now and start watching!`,
+      body: `Big moment — ${t} has landed on Telnexa. Don't miss it: open your guide now and start watching!`,
     },
     formal: {
       title: `Announcement: ${t}`,
-      body: `We are pleased to announce ${t} on SetupBox. It is available now for all users. Thank you for watching with us.`,
+      body: `We are pleased to announce ${t} on Telnexa. It is available now for all users. Thank you for watching with us.`,
     },
     offer: {
       title: `Special offer: ${t}`,
-      body: `For a limited time: ${t}. Open SetupBox today to claim it before it ends!`,
+      body: `For a limited time: ${t}. Open Telnexa today to claim it before it ends!`,
     },
   };
   const key = kind === 'offer' ? 'offer' : (templates[tone] ? tone : 'friendly');
-  return { ...templates[key], ctaLabel: kind === 'offer' ? 'Claim offer' : 'Open SetupBox' };
+  return { ...templates[key], ctaLabel: kind === 'offer' ? 'Claim offer' : 'Open Telnexa' };
 }
 
 function scheduleOptimiser({ category, shows = [] } = {}) {
@@ -417,9 +417,9 @@ function recommend({ channels = [], favourites = [], recent = [], watchedCategor
     if (favSet.has(c.id)) { score += 5; why.push('one of your favourites'); }
     if (recentSet.has(c.id)) { score += 3; why.push('you watched it recently'); }
     if (c.category && catScore[c.category]) { score += catScore[c.category]; why.push(`you like ${c.category}`); }
-    if (c.featured) { score += 2; why.push('featured by SetupBox'); }
+    if (c.featured) { score += 2; why.push('featured by Telnexa'); }
     if ((c.showCount ?? c.shows?.length ?? 0) >= 10) { score += 1; why.push('lots of shows'); }
-    return { channel: c, score, why: why.length ? `Because ${why.join(' and ')}` : 'Popular on SetupBox' };
+    return { channel: c, score, why: why.length ? `Because ${why.join(' and ')}` : 'Popular on Telnexa' };
   }).sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
@@ -463,7 +463,7 @@ function analyticsInsights(stats = {}) {
 const HELP_TOPICS = [
   { keys: ['clock', 'face', 'attendance', 'haziri'], answer: 'Staff clock in with face scan: Admin → clock screen, register your face the first time, then clock in/out. Super admin can grant a bypass or turn the gate off in Global Settings. / Staff ko face scan se clock in karna hai; pehli baar face register karo.' },
   { keys: ['studio', 'uploader', 'upload', 'channel banana', 'create channel'], answer: 'Studio is for uploaders. Tap "Become an uploader" on Home/Profile, then Studio appears — create channels, add shows, or use AI to generate a whole channel from an idea.' },
-  { keys: ['ai channel', 'auto channel', 'ai se'], answer: 'Studio → AI Channel: type an idea like "gujarati bhajan morning", preview the shows SetupBox AI finds, edit, then create. It sets up 24/7 programming and logo automatically.' },
+  { keys: ['ai channel', 'auto channel', 'ai se'], answer: 'Studio → AI Channel: type an idea like "gujarati bhajan morning", preview the shows Telnexa AI finds, edit, then create. It sets up 24/7 programming and logo automatically.' },
   { keys: ['volume', 'awaaz', 'awaz', 'sound'], answer: 'Remote VOL +/− changes volume in exact 5% steps; the % shows on the remote and TV. Mute remembers your level; volume-up unmutes. Mobile TV volume is separate from TV volume.' },
   { keys: ['notification', 'bell', 'alert'], answer: 'Profile → Notifications: master ON/OFF for everything, per-type switches, and per-channel bells (also on Guide/Store). Master off stops all; channel off stops that channel.' },
   { keys: ['premium', 'promo', 'payment', 'stripe'], answer: 'Profile → Premium shows your plan, expiry and promo-code redeem. Payments need Stripe keys set by the admin on the server.' },
@@ -479,10 +479,10 @@ function helpAnswer(question, kbArticles = []) {
   });
   if (kb) return { answer: clean(kb.body || kb.title, 600), source: `Knowledge base: ${kb.title}` };
   const hit = HELP_TOPICS.find((t) => t.keys.some((k) => q.includes(k)));
-  if (hit) return { answer: hit.answer, source: 'SetupBox AI (built-in)' };
+  if (hit) return { answer: hit.answer, source: 'Telnexa AI (built-in)' };
   return {
     answer: 'I can help with channels, Studio/uploader, AI auto-fill, volume, notifications, premium, pairing, guide/catch-up and staff clock-in. Try asking about one of those — Hinglish bhi chalega!',
-    source: 'SetupBox AI (built-in)',
+    source: 'Telnexa AI (built-in)',
   };
 }
 

@@ -55,7 +55,7 @@ export default function SharePage({ user }) {
   const nextEntry = data?.next || data?.schedule?.next || channel?.schedule?.next || null;
   const nextShow = nextEntry?.show || (nextEntry?.title ? nextEntry : null);
   const ownerName = channel?.ownerName || channel?.owner?.name || data?.owner?.name
-    || data?.ownerName || 'a SetupBox user';
+    || data?.ownerName || 'a Telnexa user';
   const heroPoster = posterOf(nowShow) || shows.map(posterOf).find(Boolean) || '';
   const logoUrl = channel?.logoUrl || channel?.logo_url || '';
   const loginNext = `/login?next=${encodeURIComponent(`/c/${code}`)}`;
@@ -121,7 +121,7 @@ export default function SharePage({ user }) {
     return (
       <main className="page narrow center page-in">
         <div className="auth-card">
-          <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
+          <span className="logo-mark big"><img src="/telnexa-icon.png" alt="Telnexa" style={{ width: 40, height: 40, borderRadius: 10 }} /></span>
           <h1>Channel not found</h1>
           <p className="muted">
             This share link may have expired or the code may have been changed
@@ -129,7 +129,7 @@ export default function SharePage({ user }) {
           </p>
           {error?.message && <p className="error small">{error.message}</p>}
           <Link className="btn btn-primary btn-lg full" to="/store">Browse the Channel Store</Link>
-          <Link className="link" to="/">Go to SetupBox home</Link>
+          <Link className="link" to="/">Go to Telnexa home</Link>
         </div>
       </main>
     );

@@ -149,7 +149,7 @@ const GUIDE_DENSITIES = ['comfortable', 'compact'];
 
 const defaultGlobalSettings = () => ({
   site: {
-    name: 'SetupBox',
+    name: 'Telnexa',
     logoUrl: '',
     supportEmail: '',
     footerText: '',
@@ -191,8 +191,8 @@ const defaultGlobalSettings = () => ({
     limitMultiplier: 5, // premium users get limits x this (0-limit stays unlimited)
     premiumOnlyChannels: true, // premium users may mark channels premium-only
   },
-  maintenanceMessage: 'SetupBox is being looked after right now. Please try again soon.',
-  // v10: SetupBox AI (built-in engine) + uploader approval.
+  maintenanceMessage: 'Telnexa is being looked after right now. Please try again soon.',
+  // v10: Telnexa AI (built-in engine) + uploader approval.
   ai: {
     enabled: true, channelGenerator: true, autoFill: true,
     recommendations: true, smartSearch: true, writer: true,
@@ -230,7 +230,8 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const uploader = { ...b.uploader, ...(src.uploader || {}) };
   return {
     site: {
-      name: cleanStr(site.name, 60) || 'SetupBox',
+      // v10.8 rebrand: stored exact old default migrates; admin-customised names respected.
+      name: (cleanStr(site.name, 60) === 'SetupBox' ? 'Telnexa' : cleanStr(site.name, 60)) || 'Telnexa',
       logoUrl: cleanStr(site.logoUrl, 2048),
       supportEmail: cleanStr(site.supportEmail, 120),
       footerText: cleanStr(site.footerText, 300),
@@ -310,9 +311,10 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
     uploader: {
       approvalRequired: boolOr(uploader.approvalRequired, false),
     },
-    maintenanceMessage: cleanStr(
+    maintenanceMessage: (() => { const m = cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,
-    ) || defaultGlobalSettings().maintenanceMessage,
+    ); return (!m || m === 'SetupBox is being looked after right now. Please try again soon.')
+      ? defaultGlobalSettings().maintenanceMessage : m; })(),
   };
 }
 

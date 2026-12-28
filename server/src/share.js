@@ -39,7 +39,7 @@ function buildShareMetaHtml({ title, description, imageUrl, redirectUrl }) {
 <title>${t}</title>
 <meta name="description" content="${d}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="SetupBox">
+<meta property="og:site_name" content="Telnexa">
 <meta property="og:title" content="${t}">
 <meta property="og:description" content="${d}">
 <meta property="og:image" content="${img}">
@@ -53,7 +53,7 @@ function buildShareMetaHtml({ title, description, imageUrl, redirectUrl }) {
 <meta http-equiv="refresh" content="0;url=${target}">
 </head>
 <body style="font-family:system-ui,sans-serif;background:#062a30;color:#e6fffa">
-<p>Opening <strong>${t}</strong> on SetupBox…</p>
+<p>Opening <strong>${t}</strong> on Telnexa…</p>
 <p><a href="${target}" style="color:#5eead4">Tap here if you are not redirected</a></p>
 <script>window.location.replace(${JSON.stringify(String(redirectUrl || '/')).replace(/</g, '\\u003c')});</script>
 </body>
@@ -67,7 +67,7 @@ const truncate = (s, n) => {
 
 /** 1200x630 teal "premium" preview card as SVG. */
 function buildOgSvg({ channel, ownerName = '', nowPlayingTitle = '' } = {}) {
-  const name = escapeHtml(truncate(channel?.name || 'SetupBox channel', 42));
+  const name = escapeHtml(truncate(channel?.name || 'Telnexa channel', 42));
   const number = channel?.channelNumber != null ? `CH ${escapeHtml(channel.channelNumber)}` : '';
   const owner = ownerName ? escapeHtml(truncate(`by ${ownerName}`, 48)) : '';
   const now = nowPlayingTitle ? escapeHtml(truncate(`Now playing: ${nowPlayingTitle}`, 64)) : '';
@@ -91,7 +91,7 @@ function buildOgSvg({ channel, ownerName = '', nowPlayingTitle = '' } = {}) {
 <rect width="1200" height="630" fill="url(#glow)"/>
 <rect x="0" y="606" width="1200" height="24" fill="#14b8a6"/>
 ${logo}
-<text x="80" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="34" letter-spacing="6" fill="#5eead4">SETUPBOX</text>
+<text x="80" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="34" letter-spacing="6" fill="#5eead4">TELNEXA</text>
 ${number ? `<text x="80" y="230" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="700" fill="#99f6e4">${number}</text>` : ''}
 <text x="80" y="330" font-family="Segoe UI, Arial, sans-serif" font-size="76" font-weight="800" fill="#f0fdfa">${name}</text>
 ${owner ? `<text x="80" y="405" font-family="Segoe UI, Arial, sans-serif" font-size="36" fill="#ccfbf1">${owner}</text>` : ''}

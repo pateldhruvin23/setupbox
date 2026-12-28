@@ -1,8 +1,8 @@
-/* SetupBox service worker.
+/* Telnexa service worker.
    App shell cached; same-origin static GETs stale-while-revalidate;
    /api and socket.io are always network-only (live playback state). */
-const CACHE = 'setupbox-shell-v12';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'telnexa-shell-v13';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/telnexa-icon.png', '/telnexa-logo.png', '/favicon.ico'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -57,9 +57,9 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let payload = {};
   try { payload = e.data ? e.data.json() : {}; } catch {
-    payload = { title: 'SetupBox', body: e.data ? e.data.text() : '' };
+    payload = { title: 'Telnexa', body: e.data ? e.data.text() : '' };
   }
-  const title = payload.title || 'SetupBox';
+  const title = payload.title || 'Telnexa';
   const url = payload.url || payload.data?.url || '/';
   const options = {
     body: payload.body || payload.message || '',
@@ -80,7 +80,7 @@ self.addEventListener('notificationclick', (e) => {
   const target = new URL(rawUrl, self.location.origin).href;
   e.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    // Focus an existing SetupBox tab and navigate it to the target.
+    // Focus an existing Telnexa tab and navigate it to the target.
     if (new URL(target).origin === self.location.origin) {
       for (const client of windows) {
         if (new URL(client.url).origin === self.location.origin && 'focus' in client) {

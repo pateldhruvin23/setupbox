@@ -1,4 +1,4 @@
-/* SetupBox v10.6 — UI polish + loading skeletons.
+/* Telnexa v10.6 — UI polish + loading skeletons.
    Refines the teal cinema identity; loaded after styles.css/admin.css. */
 :root{--sb-space:clamp(14px,2.4vw,26px);--sb-radius:22px;--sb-radius-lg:30px;
   --sb-card:linear-gradient(160deg,rgba(126,211,232,.09),rgba(126,211,232,.035));

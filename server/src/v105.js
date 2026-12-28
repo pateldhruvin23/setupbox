@@ -19,7 +19,7 @@ function aiProviders(env=process.env){
   return providers;
 }
 const aiStatus=(env=process.env)=>({engine:aiProviders(env).length?`builtin+${aiProviders(env)[0].id}`:'builtin',
- label:aiProviders(env).length?`SetupBox AI (${aiProviders(env)[0].label} + built-in fallback)`:'SetupBox AI (built-in)',
+ label:aiProviders(env).length?`Telnexa AI (${aiProviders(env)[0].label} + built-in fallback)`:'Telnexa AI (built-in)',
  providers:aiProviders(env).map(p=>({id:p.id,label:p.label,model:p.model,configured:true})),
  geminiConfigured:!!env.GEMINI_API_KEY,groqConfigured:!!env.GROQ_API_KEY,openaiConfigured:!!env.OPENAI_API_KEY});
 
@@ -29,7 +29,7 @@ async function fetchJson(fetchImpl,url,opts,timeoutMs=7000){
  try{const r=await fetchImpl(url,{...opts,signal:ctrl.signal});if(!r.ok)throw new Error(`AI provider HTTP ${r.status}`);return await r.json();}
  finally{clearTimeout(t);}
 }
-const BRAIN_PROMPT=(idea,opts)=>`You plan a TV channel for SetupBox. User idea may be Hinglish/Hindi/Gujarati/English: "${clean(idea,200)}". Options:${JSON.stringify({language:opts.language,audience:opts.audience,mood:opts.mood,count:opts.count})}. Reply JSON only with keys: name, nameOptions(array 5), tagline, description, category(one of General News Movies Music Kids Sports Comedy Drama Documentary Devotional Education Food Travel Tech Gaming Lifestyle), audience, language, languageMix(object language->percent), mood, tags(array), dayparts(array of {key:morning|afternoon|evening|night,label,queries(array 2)}), queries(array up to 6 YouTube searches), premium({recommended:boolean,reason,priceLabel,planDays,freePreviewShows}). No markdown.`;
+const BRAIN_PROMPT=(idea,opts)=>`You plan a TV channel for Telnexa. User idea may be Hinglish/Hindi/Gujarati/English: "${clean(idea,200)}". Options:${JSON.stringify({language:opts.language,audience:opts.audience,mood:opts.mood,count:opts.count})}. Reply JSON only with keys: name, nameOptions(array 5), tagline, description, category(one of General News Movies Music Kids Sports Comedy Drama Documentary Devotional Education Food Travel Tech Gaming Lifestyle), audience, language, languageMix(object language->percent), mood, tags(array), dayparts(array of {key:morning|afternoon|evening|night,label,queries(array 2)}), queries(array up to 6 YouTube searches), premium({recommended:boolean,reason,priceLabel,planDays,freePreviewShows}). No markdown.`;
 
 async function callAiBrain(idea,opts={},deps={}){
  const env=deps.env||process.env, fetchImpl=deps.fetchImpl||globalThis.fetch;

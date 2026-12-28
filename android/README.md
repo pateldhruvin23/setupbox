@@ -1,6 +1,6 @@
-# SetupBox on Android — PWA install + Play Store (TWA) kit
+# Telnexa on Android — PWA install + Play Store (TWA) kit
 
-SetupBox is already a PWA: anyone can install it from Chrome on Android
+Telnexa is already a PWA: anyone can install it from Chrome on Android
 (**⋮ menu → Install app / Add to Home screen**) and it runs full-screen
 with the shortcuts **Watch TV / Remote / Guide** (long-press the icon).
 
@@ -47,7 +47,7 @@ change after):**
    should already pass).
 3. **Package for stores → Android.** Set:
    - Package ID: `app.setupbox.twa` (or your own — see above)
-   - App name / launcher name: `SetupBox`
+   - App name / launcher name: `Telnexa`
    - Version code `1`, version name `1.0.0`
    - Signing: let PWABuilder generate a signing key **or** upload your
      own keystore (step 2 below). If it generates one, the download
@@ -75,7 +75,7 @@ mkdir ~/setupbox-android && cd ~/setupbox-android
 cp /path/to/set-top-box/android/twa-manifest.json .
 
 # Generate the Android project from the live manifest.
-# Accept/confirm: host setupbox-eight.vercel.app, name SetupBox,
+# Accept/confirm: host setupbox-eight.vercel.app, name Telnexa,
 # package id app.setupbox.twa, version 1 / 1.0.0, notifications Yes.
 bubblewrap init --manifest=https://setupbox-eight.vercel.app/manifest.webmanifest
 
@@ -141,7 +141,7 @@ Important details:
   with the generated `assetlinks.json`** from PWABuilder/Bubblewrap
   (or fill in `android/assetlinks.template.json`), commit, and redeploy
   Vercel **before** your final build/upload. Verify in a browser that
-  the URL shows JSON, not the SetupBox home page (if the SPA rewrite
+  the URL shows JSON, not the Telnexa home page (if the SPA rewrite
   ever intercepts it, exclude `.well-known` in `client/vercel.json`).
 - Include **both** fingerprints in `sha256_cert_fingerprints`:
   1. your **upload key** fingerprint (from Bubblewrap/PWABuilder/keytool), and
@@ -167,7 +167,7 @@ Important details:
    accounts created recently may also need a closed test with a minimum
    number of testers before production access — Play Console will tell
    you during setup.)
-2. **Create app**: name `SetupBox`, default language, app (not game),
+2. **Create app**: name `Telnexa`, default language, app (not game),
    free. Accept **Play App Signing** when prompted (default).
 3. **Test and release → Testing → Internal testing** first: create a
    release, upload `app-release-bundle.aab`, add your own email as a

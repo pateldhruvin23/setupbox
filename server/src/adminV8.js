@@ -138,7 +138,7 @@ function createAdminV8(ctx) {
       const payload = token ? jwt.verify(token, JWT_SECRET) : null;
       if (payload && ['super_admin', 'admin', 'employee'].includes(payload.role)) return next();
     } catch { /* fall through */ }
-    return next(fail(503, settingsCache.maintenanceMessage || 'SetupBox is under maintenance — please try again soon', 'maintenance'));
+    return next(fail(503, settingsCache.maintenanceMessage || 'Telnexa is under maintenance — please try again soon', 'maintenance'));
   });
 
   /* ---------- IP / device restriction gate for /api/admin ---------- */
@@ -857,7 +857,7 @@ function createAdminV8(ctx) {
     const [records, users] = await Promise.all([store.v8List('attendance_records'), store.listAllUsers('', 10000)]);
     const byId = new Map(users.map((u) => [u.id, u]));
     await logAdmin(req, 'attendance.export', 'export', 'attendance', {});
-    sendCsv(res, 'setupbox-attendance', [
+    sendCsv(res, 'telnexa-attendance', [
       ['employee', 'email', 'date', 'clock_in', 'clock_out', 'worked_hours', 'flags'],
       ...records.map((r) => {
         const u = byId.get(r.userId);
@@ -889,7 +889,7 @@ function createAdminV8(ctx) {
     const period = req.query.period === 'month' ? 'month' : 'week';
     const rows = await performanceRows(period);
     await logAdmin(req, 'performance.export', 'export', period, {});
-    sendCsv(res, `setupbox-performance-${period}`, [
+    sendCsv(res, `telnexa-performance-${period}`, [
       ['employee', 'email', 'tasks_assigned', 'tasks_done', 'on_time_rate', 'overdue', 'actions', 'attendance_hours', 'approvals_handled'],
       ...rows.map((r) => [r.name, r.email, r.tasksAssigned, r.tasksDone, r.onTimeRate ?? '', r.tasksOverdue, r.actions, r.attendanceHours, r.approvalsHandled]),
     ]);
@@ -1192,7 +1192,7 @@ function createAdminV8(ctx) {
     ]);
     const data = v8.advancedAnalytics({ users, events, searches, channels, days });
     await logAdmin(req, 'analytics.advanced.export', 'export', 'advanced', { days });
-    sendCsv(res, 'setupbox-advanced-analytics', [
+    sendCsv(res, 'telnexa-advanced-analytics', [
       ['day', 'signups', 'plays'],
       ...data.growth.map((g) => [g.day, g.signups, g.plays]),
       [], ['funnel_step', 'count', 'conversion_pct'],
@@ -1241,7 +1241,7 @@ function createAdminV8(ctx) {
       await notifySupers(`Alert: ${alert.title}`, alert.body);
       if (emailConfigured()) {
         for (const email of adminEmails()) {
-          sendLinkEmail(email, `SetupBox alert: ${alert.title}`, `${appUrl()}/admin`, alert.body).catch(() => false);
+          sendLinkEmail(email, `Telnexa alert: ${alert.title}`, `${appUrl()}/admin`, alert.body).catch(() => false);
         }
       }
     }
@@ -1312,7 +1312,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '10.7.0', uptimeSeconds: Math.round(process.uptime()),
+      version: '10.8.0', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {

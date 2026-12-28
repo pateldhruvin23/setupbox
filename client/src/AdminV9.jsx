@@ -292,7 +292,7 @@ export function ClockGate({ me, onClockedIn }) {
           )}
           <p className="adm-muted adm-small" style={{ marginTop: 14 }}>
             No camera or face not matching? Ask the admin for a one-time
-            bypass or a face reset. <Link to="/">Back to SetupBox</Link>
+            bypass or a face reset. <Link to="/">Back to Telnexa</Link>
           </p>
         </section>
       </main>
@@ -498,7 +498,7 @@ export function IdCard({ user, profile }) {
   return (
     <div className="adm-idcard">
       <div className="adm-idcard-head">
-        <strong>SetupBox</strong><span>STAFF ID</span>
+        <strong>Telnexa</strong><span>STAFF ID</span>
       </div>
       <div className="adm-idcard-body">
         {profile?.photoUrl
@@ -906,7 +906,7 @@ export function PayrollTab({ setError, setNotice, can }) {
       }
       const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
       const a = document.createElement('a');
-      a.href = url; a.download = `setupbox-payroll-${month}.csv`; a.click();
+      a.href = url; a.download = `telnexa-payroll-${month}.csv`; a.click();
       URL.revokeObjectURL(url);
     } catch (e) { setError(e); }
   };

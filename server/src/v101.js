@@ -1,6 +1,6 @@
 'use strict';
 /**
- * v10.1 — SetupBox AI (built-in) round two: what-to-watch chat,
+ * v10.1 — Telnexa AI (built-in) round two: what-to-watch chat,
  * subtitle languages + VTT/SRT parsing, channel health score,
  * best-time poster, title fixer, duplicate/broken checker helpers,
  * playlist-to-channel grouping and the AI staff scheduler.
@@ -482,7 +482,7 @@ function groupVideos(videos = []) {
       .filter(Boolean).join(' '), 60);
     return {
       name,
-      description: `${name} — ${b.videos.length} shows grouped by SetupBox AI`
+      description: `${name} — ${b.videos.length} shows grouped by Telnexa AI`
         + `${langLabel ? ` in ${langLabel}` : ''}, playing 24/7.`,
       category: b.category, language: b.language,
       logoUrl: generatedLogo(name, b.category),

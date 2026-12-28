@@ -30,11 +30,11 @@ function clearS3Env() {
 }
 
 test('cors: Amplify branch previews allowed, lookalikes rejected', () => {
-  const check = makeOriginChecker({ CLIENT_ORIGIN: 'https://setupbox.example.com' });
+  const check = makeOriginChecker({ CLIENT_ORIGIN: 'https://telnexa.example.com' });
   assert.equal(check('https://main.d123abc.amplifyapp.com'), true);
   assert.equal(check('https://d123abc.amplifyapp.com'), true);
-  assert.equal(check('https://setupbox.example.com'), true);
-  assert.equal(check('https://www.setupbox.example.com'), true);
+  assert.equal(check('https://telnexa.example.com'), true);
+  assert.equal(check('https://www.telnexa.example.com'), true);
   assert.equal(check('https://evilamplifyapp.com'), false);
   assert.equal(check('https://amplifyapp.com.evil.example'), false);
   assert.equal(check('https://main.d123abc.amplifyapp.com.evil.example'), false);
@@ -207,7 +207,7 @@ test('health: version 10.3.1, hosting aws, mediaStorage reported', async () => {
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '10.7.0');
+    assert.equal(health.version, '10.8.0');
     assert.equal(health.hosting.provider, 'aws');
     assert.equal(health.hosting.region, 'eu-west-2');
     assert.equal(health.mediaStorage.configured, false);

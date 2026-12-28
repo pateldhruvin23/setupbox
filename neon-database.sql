@@ -184,7 +184,7 @@ ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS restart_override_at TIMESTAM
 CREATE INDEX IF NOT EXISTS channels_public_idx ON channels(is_public) WHERE is_public;
 CREATE INDEX IF NOT EXISTS reminders_user_idx ON reminders(user_id);
 
--- YouTube auto-sync: follow a YouTube channel into a SetupBox channel.
+-- YouTube auto-sync: follow a YouTube channel into a Telnexa channel.
 -- New uploads are added as shows by the server check (every
 -- YT_SYNC_MINUTES, default 15). seen_video_ids/held_videos are JSON
 -- arrays used for dedupe (deleted auto-added shows never re-add).
