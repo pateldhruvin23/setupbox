@@ -139,7 +139,7 @@ export function WhatToWatchFab({ user }) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   if (!user || !aiOn(settings, 'whatToWatch')) return null;
-  if (['/admin', '/tv', '/watch', '/login'].some((p) => pathname.startsWith(p))) return null;
+  if (['/admin', '/tv', '/watch', '/login', '/remote'].some((p) => pathname.startsWith(p))) return null;
   return (
     <>
       <button type="button" className="wtw-fab" aria-label="AI what to watch"

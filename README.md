@@ -1,3 +1,18 @@
+# Telnexa v11.2.1 — pixel UI polish (push THIS, includes v11.2.0)
+
+UI-only polish pass from a full route/size audit (phone 390, tablet
+768/1024, laptop 1440, TV 1920; signed in + out): floating Search/AI/voice
+buttons aligned and clear of content/footer (hidden on login/watch/remote
+where they overlapped), TV pairing stack fits the viewport with the
+fullscreen prompt above the controls, EPG channel column widened with
+one-line names and badges inside programme blocks, admin sidebar nav
+scrolls without the user foot overlapping, wider content on large screens,
+profile selects/file inputs never off-screen on phones, equal-height
+store cards, consistent button/pill/badge heights, scrollbars and focus.
+Layer: `client/src/v1121.css` (loaded last). No manual SQL, no new env
+vars, SW `telnexa-shell-v26`. Deploy: push, Actions green, NEW Lightsail
+deployment, hard-refresh. Keep `server/.env`.
+
 # Telnexa v11.2.0 — fixes + responsive audit (push THIS, includes v11.1.0)
 
 Includes ALL v11.1.0 Advance UX (not yet pushed; live was 11.0.0) — push

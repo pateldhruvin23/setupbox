@@ -1,4 +1,4 @@
-/* Telnexa v11.2.0 — AI report safety, manager, dedupe, collage,
+/* Telnexa v11.2.1 — AI report safety, manager, dedupe, collage,
    announcement audience, small logo, Education category. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,12 +10,12 @@ const v81 = require('../src/v81');
 const root = path.join(__dirname, '..', '..');
 const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
-test('version 11.2.0 + SW v25 + v112 css last', () => {
+test('version 11.2.1 + SW v26 + v112 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.2.0', r);
+    assert.equal(JSON.parse(read(r)).version, '11.2.1', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v25/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.2\.0'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v26/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.2\.1'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v112.css') > main.indexOf('v111.css'));
 });

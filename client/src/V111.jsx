@@ -48,7 +48,7 @@ export function CommandPalette({ user }) {
   const [prefs, setPrefs] = useState(loadPrefs);
   const inputRef = useRef(null);
   const enabled = on(settings, 'commandPalette');
-  const hidden = ['/tv', '/admin'].includes(pathname);
+  const hidden = ['/tv', '/admin', '/login', '/watch'].includes(pathname);
 
   useEffect(() => {
     const onKey = (e) => {
