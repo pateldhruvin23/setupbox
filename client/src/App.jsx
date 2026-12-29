@@ -15,6 +15,7 @@ import ShareMenu from './ShareMenu.jsx';
 import SharePage from './SharePage.jsx';
 import LogoOverlay from './LogoOverlay.jsx';
 import StudioLogoOverlay from './StudioLogoOverlay.jsx';
+import StudioToolsV112 from './V112.jsx';
 import { useGlobalConfig, useGlobalSettings } from './globalConfig.js';
 const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
 const ChannelStats = lazy(() => import('./AdminPanel.jsx').then((m) => ({ default: m.ChannelStats })));
@@ -42,6 +43,7 @@ import {
 import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, BackgroundPlayPanel } from './V109.jsx';
 import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
+import V111 from './V111.jsx';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -810,6 +812,11 @@ function Login({ setUser }) {
         <div className="auth-copy">
           <img className="auth-logo" src="/telnexa-logo.png" alt="Telnexa — Your TV. Your Channels." /><h2>Your channels,<br />ready when you are.</h2>
           <p className="muted">Live guide, phone remote and your own TV line-up in one place.</p>
+          <ul className="auth-points">
+            <li>Live guide with catch-up</li>
+            <li>Phone remote for your TV</li>
+            <li>Public channels from the Store</li>
+          </ul>
           <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
         </div>
         <div className="auth-card">
@@ -977,8 +984,9 @@ function Store({ user }) {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback((query) => {
+    setLoading(true); setError(null);
     api(`/api/store${query ? `?q=${encodeURIComponent(query)}` : ''}`)
-      .then((d) => setChannels(d.channels || []))
+      .then((d) => { setChannels(d.channels || []); setError(null); })
       .catch((e) => setError(asErr(e)))
       .finally(() => setLoading(false));
   }, []);
@@ -1022,9 +1030,14 @@ function Store({ user }) {
             onChange={(e) => setQ(e.target.value)} />
           {q && <button type="button" aria-label="Clear search" onClick={() => setQ('')}><Icon d={I.x} size={14} /></button>}
         </label>
-        <button className="btn btn-glass" onClick={() => load(q.trim())}><Icon d={I.search} size={17} /> Search</button>
       </div>
-      {user ? <GatedNotice error={error} /> : (error && !/login|unauthor|401/i.test(String(error.message || error)) ? <GatedNotice error={error} /> : null)}
+      {/* one state only: error (with Retry) OR empty OR grid — never error+empty together */}
+      {!loading && error && channels.length === 0 && (
+        <div className="store-error"><EmptyState title="Couldn’t load the Store"
+          text="The server didn’t answer just now — it may be waking up. Your channels are safe."
+          onAction={() => load(q.trim())} actionLabel="Retry" /></div>
+      )}
+      {error && channels.length > 0 && <GatedNotice error={error} />}
       {notice && <p className="notice banner" role="status">{notice} <Link className="inline-link" to="/guide">Open guide</Link></p>}
       {loading && channels.length === 0 && <SkeletonRows count={3} className="skeleton-grid" />}
       {channels.some((c) => c.featured && !c.hiddenFromStore) && (
@@ -1056,7 +1069,7 @@ function Store({ user }) {
           </div>
         </section>
       )}
-      {!loading && channels.length === 0 && <EmptyState title="No public channels found" text={q ? `Nothing matches “${q}”. Try another search.` : user ? 'Make one of yours public in Studio to share it here.' : 'Public channels will appear here. Login to add channels to your line-up.'} actionTo={user?.isUploader ? '/studio' : user ? '/guide' : '/login?next=%2Fstore'} actionLabel={user?.isUploader ? 'Open Studio' : user ? 'Open guide' : 'Login'} />}
+      {!loading && !error && channels.length === 0 && <EmptyState title="No public channels found" text={q ? `Nothing matches “${q}”. Try another search.` : user ? 'Make one of yours public in Studio to share it here.' : 'Public channels will appear here. Login to add channels to your line-up.'} actionTo={user?.isUploader ? '/studio' : user ? '/guide' : '/login?next=%2Fstore'} actionLabel={user?.isUploader ? 'Open Studio' : user ? 'Open guide' : 'Login'} />}
       <div className="store-grid stagger">
         {channels.filter((c) => !c.hiddenFromStore).map((c) => {
           const mine = c.isMine || c.isOwner;
@@ -2014,7 +2027,7 @@ function TvScreen({ user }) {
         <span className="tv-controls-vol">{volumeLabel(playback)}</span>
         <button onClick={() => command({ type: 'volumeUp' })} aria-label="Volume up"><Icon d={I.vol} size={18} />+</button>
         <i className="tv-controls-sep" />
-        <button onClick={() => { setOsdOn(v=>!v); clearTimeout(osdTimer.current); osdTimer.current=setTimeout(()=>setOsdOn(false),5000); }} aria-label="Channel info">ⓘ Info</button>
+        <button onClick={() => { setOsdOn(v=>!v); clearTimeout(osdTimer.current); osdTimer.current=setTimeout(()=>setOsdOn(false),5000); }} aria-label="Channel info">ⓘ<span className="tv-ctl-label"> Info</span></button>
         <button onClick={() => command({ type: 'channelDown' })} aria-label="Channel down">CH−</button>
         <button onClick={() => command({ type: 'channelUp' })} aria-label="Channel up">CH+</button>
         <i className="tv-controls-sep" />
@@ -2024,12 +2037,12 @@ function TvScreen({ user }) {
             try { await (document.exitFullscreen?.() || document.webkitExitFullscreen?.()); } catch { /* ignore */ }
           }
           navigate('/');
-        }} aria-label="Go to Telnexa home">⌂ Home</button>
+        }} aria-label="Go to Telnexa home">⌂<span className="tv-ctl-label"> Home</span></button>
         <i className="tv-controls-sep" />
         <button className="tv-fullscreen-btn" onClick={toggleFullscreen}
           aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           aria-pressed={isFullscreen}>
-          <Icon d={isFullscreen ? I.shrink : I.expand} size={18} /> {isFullscreen ? 'Exit' : 'Fullscreen'}
+          <Icon d={isFullscreen ? I.shrink : I.expand} size={18} /><span className="tv-ctl-label"> {isFullscreen ? 'Exit' : 'Fullscreen'}</span>
         </button>
       </div>
     </main>
@@ -2306,9 +2319,10 @@ function Remote({ user, theme, onTheme }) {
       <main className="page narrow center page-in">
         <div className="auth-wrap">
         <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
-        <div className="auth-card">
+        <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.remote} size={26} /></span>
           <h1>Your remote is waiting</h1>
+          <ul className="gate-points"><li>Voice control</li><li>Guest remotes</li><li>QR pairing</li></ul>
           <div className="tabs" role="tablist" aria-label="Remote access">
             <button role="tab" aria-selected={authTab === 'login'} className={authTab === 'login' ? 'on' : ''}
               onClick={() => setAuthTab('login')}>Login</button>
@@ -2707,7 +2721,7 @@ function channelPayload(f) {
     premiumOnly: !!f.premiumOnly,
     category: f.category || 'General',
     // Only the create form sends this; edit uses the Logo on video section.
-    ...(f.logoOnVideo ? { logoOverlay: { enabled: true } } : {}),
+    ...(f.logoOnVideo ? { logoOverlay: { enabled: true, position: 'top-right', sizePct: 6, opacity: 0.9 } } : {}),
   };
 }
 
@@ -3062,8 +3076,8 @@ const followStatusLabel = (f) => (f.status === 'paused' ? 'Paused'
 
 function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCancel, fixedTarget = false }) {
   const [form, setForm] = useState({
-    position: 'end', includeLatest: 5, skipShorts: true, skipLive: true,
-    skipPremieres: false, maxShows: '', notifications: true,
+    position: 'beginning', includeLatest: 5, skipShorts: true, skipLive: true,
+    skipPremieres: true, maxShows: '', notifications: true,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -3177,8 +3191,8 @@ function AutoSyncForm({ ytChannel, editable, target, setTargetId, onDone, onCanc
 
 
 const emptyAutoSync = () => ({
-  input: '', preview: null, position: 'end', includeLatest: 5,
-  skipShorts: true, skipLive: true, skipPremieres: false,
+  input: '', preview: null, position: 'beginning', includeLatest: 5,
+  skipShorts: true, skipLive: true, skipPremieres: true,
   maxShows: '', notifications: true,
 });
 const autoSyncPayload = (v) => {
@@ -3393,9 +3407,11 @@ function ChannelAutoSync({ channel, onChanged }) {
     <div className="auto-sync-section">
       <h3>Auto-sync from YouTube {follows?.length > 0 && <span className="count-pill">{follows.length}</span>}</h3>
       <p className="muted small">
-        Followed YouTube channels add their new uploads here automatically —
-        checked about every {syncMinutes} minutes. Just enter the channel's
-        @handle below — or find it via “Add from YouTube” (Channels tab → Auto-sync).
+        <b>Multiple sources supported</b> — add as many YouTube channels as you
+        like; all of them sync into this one channel, checked about every
+        {' '}{syncMinutes} minutes. Default: <b>latest first</b>, with
+        <b> Skip Shorts / live / premieres ON</b> (change per source when adding).
+        Enter an @handle below for each source.
       </p>
       <DirectAutoSyncAdd channel={channel} onChanged={async (msg) => {
         await load().catch(() => {});
@@ -3421,6 +3437,7 @@ function ChannelAutoSync({ channel, onChanged }) {
                   : ' · nothing added yet'}
                 {` · new uploads at the ${f.position === 'beginning' ? 'beginning' : 'end'}`}
                 {f.maxShows ? ` · keep max ${f.maxShows}` : ''}
+                {` · ${f.position === 'beginning' ? 'latest first' : 'oldest first'} · skip ${(f.skipShorts ?? f.skip_shorts) !== false ? 'Shorts ' : ''}${(f.skipLive ?? f.skip_live) !== false ? 'live ' : ''}${(f.skipPremieres ?? f.skip_premieres) ? 'premieres' : ''}`}
               </small>
               {f.status === 'error' && (f.lastError || f.last_error)
                 && <small className="error">{f.lastError || f.last_error}</small>}
@@ -4176,11 +4193,15 @@ function Studio({ user, setUser }) {
       <main className="page narrow center page-in">
         <div className="auth-wrap">
         <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
-        <div className="auth-card">
+        <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.sliders} size={26} /></span>
           <h1>Channel studio</h1>
           <p className="muted">Login to design your channels and shows.</p>
-          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          <ul className="gate-points"><li>Create channels</li><li>Schedule shows</li><li>AI channel builder</li></ul>
+          <div className="login-gate-actions">
+            <Link className="btn btn-primary btn-lg full" to="/login?next=%2Fstudio">Login</Link>
+            <Link className="btn btn-glass btn-lg full" to="/store">Browse the Store</Link>
+          </div>
         </div>
         </div>
       </main>
@@ -4468,6 +4489,10 @@ function Studio({ user, setUser }) {
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
             )}
             {canEdit && studioTab === 'settings' && (
+              <StudioToolsV112 channel={selected.channel}
+                onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} />
+            )}
+            {canEdit && studioTab === 'settings' && (
               <><TrailerMaker channel={selected.channel} shows={selected.shows} /><TakeoverStudio /><ChannelAutoSync channel={selected.channel}
                 onChanged={() => { loadChannel(selected.channel.id, false).catch(() => {}); loadChannels().catch(() => {}); }} /></>
             )}
@@ -4691,11 +4716,15 @@ function Profile({ user, setUser, theme, onTheme }) {
       <main className="page narrow center page-in">
         <div className="auth-wrap">
           <PosterCollage posters={DEMO_POSTERS} className="poster-collage--auth" />
-          <div className="auth-card">
+          <div className="auth-card login-gate">
             <span className="logo-mark big"><Icon d={I.user} size={26} /></span>
             <h1>Your profile</h1>
             <p className="muted">Login to manage your account.</p>
-            <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+            <ul className="gate-points"><li>Premium</li><li>Notifications</li><li>Your channels</li></ul>
+            <div className="login-gate-actions">
+              <Link className="btn btn-primary btn-lg full" to="/login?next=%2Fprofile">Login</Link>
+              <Link className="btn btn-glass btn-lg full" to="/">Back to home</Link>
+            </div>
           </div>
         </div>
       </main>
@@ -5280,7 +5309,7 @@ function SiteFooter() {
         <Link to="/studio">Studio</Link>
         <Link to="/profile">Profile &amp; Premium</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.0.0 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.1.0 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }
@@ -5381,6 +5410,7 @@ export default function App() {
       <TakeoverOverlay /><Nav user={user} setUser={setUser} theme={theme} onTheme={onTheme}
         installPrompt={installPrompt} onInstall={onInstall} isPhone={isPhone} />
       <DbDegradedScreen />
+      <V111 user={user} />
       <AdminBanners user={user} />
       <UnverifiedBanner user={user} />
       <PushPromptBanner user={user} />

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Telnexa v11.0.0 FINAL — design-token polish layer (loaded last).
+   Telnexa v11.0.2 FINAL — design-token polish layer (loaded last).
    Premium deep-teal identity; fixes hero/auth overlap, edge-hugging pills,
    empty footer, truncation, focus/tap targets, safe-area and contrast
    across desktop 1920/1440, tablet 768, mobile 390, landscape and TV.
@@ -194,3 +194,25 @@ table{max-width:100%}
 .voice-fab{right:max(14px,env(safe-area-inset-right,0px))}
 .wtw-fab{right:max(14px,env(safe-area-inset-right,0px));max-width:calc(100vw - 28px)}
 @media(max-width:480px){.hero-cta .btn{white-space:nowrap;font-size:.93rem;padding-inline:10px}}
+
+/* ---------- v11.0.2 hero fix: artwork column can never cover copy ----------
+   Poster stack width is derived from its own grid column, so it always
+   fits beside the text (1440/1920/tablet) instead of overflowing left. */
+.hero--cinema .poster-collage{width:46%;opacity:.3;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 68%);
+  mask-image:linear-gradient(90deg,transparent,#000 68%)}
+.hero-copy{max-width:600px}
+.hero-copy .hero-sub{max-width:52ch}
+.hero-posters{justify-content:flex-end;padding-inline:6px;max-width:100%}
+@media(min-width:1024px){
+  .hero-poster-wrap{width:min(172px,calc((100% + 84px)/4));margin-left:-32px}
+  .hero-poster-wrap:first-child{margin-left:0}
+}
+@media(max-width:1023px){
+  .hero-posters .hero-poster{width:min(150px,calc((100% + 60px)/4));margin-left:-24px}
+  .hero-posters .hero-poster:first-child{margin-left:0}
+}
+@media(max-width:900px){
+  .hero--cinema .poster-collage{width:100%;opacity:.14}
+  .hero-posters{justify-content:flex-start}
+}

@@ -136,7 +136,7 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  const perDay=rates?.rates?.perDayGbp??settings?.v109?.adPerDayGbp??10;
  const skipAfter=rates?.skipAfterSec??settings?.v109?.adSkipAfterSec??5;
  const gbp=n=>`£${Number(n).toFixed(2)}`;
- const packs=[{name:'Starter',icon:'🌱',imp:1000,days:7,blurb:'Test the water — perfect for a local shop or first campaign.'},{name:'Growth',icon:'🚀',imp:5000,days:14,blurb:'Our most popular push — steady presence across channels.',hot:true},{name:'Big Screen',icon:'👑',imp:20000,days:30,blurb:'Maximum reach — own the living room for a month.'}];
+ const packs=[{name:'Starter',icon:'Starter',imp:1000,days:7,blurb:'Test the water — perfect for a local shop or first campaign.'},{name:'Growth',icon:'Growth',imp:5000,days:14,blurb:'Our most popular push — steady presence across channels.',hot:true},{name:'Big Screen',icon:'Premium',imp:20000,days:30,blurb:'Maximum reach — own the living room for a month.'}];
  const pick=p=>{setF(x=>({...x,impressions:p.imp,days:p.days}));document.getElementById('adv-apply')?.scrollIntoView({behavior:'smooth'})};
  const cta=user?<a className="adv-btn" href="#adv-apply">Apply for your ad ↓</a>:<><Link className="adv-btn" to="/login?next=/advertise">Log in & apply</Link><Link className="adv-btn ghost" to="/login?next=/advertise">Create free account</Link></>;
  return <main className="page v109-ads adv-page">
@@ -144,23 +144,33 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
   <video className="adv-hero-media" src="/advertise-hero.mp4" poster="/advertise-hero.jpg" autoPlay muted loop playsInline aria-hidden="true"/>
   <div className="adv-hero-shade"/>
   <div className="adv-hero-copy">
-   <span className="adv-eyebrow">📣 Advertise on Telnexa</span>
+   <span className="adv-eyebrow">Advertise on Telnexa</span>
    <h1>Your business,<br/>on the big screen.</h1>
    <p>Put your ad inside live TV channels people actually watch — pre-roll, mid-roll and homepage offers, on TV and phone. Apply in minutes, pay securely, and your ad goes live automatically. No agency, no waiting.</p>
    <div className="adv-cta-row">{cta}</div>
    <div className="adv-stats">
     <div><strong>{gbp(per1000)}</strong><span>per 1,000 views</span></div>
     <div><strong>{skipAfter}s</strong><span>then skippable</span></div>
-    <div><strong>TV + 📱</strong><span>every screen</span></div>
+    <div><strong>TV + Phone</strong><span>every screen</span></div>
     <div><strong>Auto-live</strong><span>after payment</span></div>
    </div>
   </div>
+  <aside className="adv-hero-panel" aria-label="Why advertise on Telnexa">
+   <h2>Why Telnexa ads work</h2>
+   <ul>
+    <li>Seen on the living-room TV, not skipped in a feed</li>
+    <li>Target by channel category and audience</li>
+    <li>Viewable impressions only — you pay for real views</li>
+    <li>Live dashboard with clicks, CTR and invoices</li>
+   </ul>
+   <p className="adv-panel-foot">From {gbp(per1000)} per 1,000 views</p>
+  </aside>
  </section>
 
  <section className="adv-section"><h2>How it works</h2><div className="adv-steps">
-  <article><span>1</span><h3>✍️ Apply</h3><p>Tell us about your business, upload your image or video ad, pick who should see it — categories, audience, dates.</p></article>
-  <article><span>2</span><h3>💳 Pay</h3><p>Transparent pricing from {gbp(per1000)} per 1,000 views or {gbp(perDay)}/day. Secure checkout, instant confirmation.</p></article>
-  <article><span>3</span><h3>📺 Auto live</h3><p>Payment verified? Your ad joins the rotation automatically — then track views and clicks in your dashboard below.</p></article>
+  <article><span>1</span><h3>Apply</h3><p>Tell us about your business, upload your image or video ad, pick who should see it — categories, audience, dates.</p></article>
+  <article><span>2</span><h3>Pay</h3><p>Transparent pricing from {gbp(per1000)} per 1,000 views or {gbp(perDay)}/day. Secure checkout, instant confirmation.</p></article>
+  <article><span>3</span><h3>Auto live</h3><p>Payment verified? Your ad joins the rotation automatically — then track views and clicks in your dashboard below.</p></article>
  </div></section>
 
  <section className="adv-section"><h2>Packages</h2><p className="adv-sub">Simple, honest pricing. Bumper ads (6s, non-skippable) are 40% cheaper. Premium viewers are ad-free, so your budget only reaches people who see ads.</p>

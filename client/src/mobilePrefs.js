@@ -12,6 +12,7 @@ const defaults = () => ({
   recentChannels: [], // channel ids, newest first
   continueWatching: [], // {channelId, showId, title, channelName, poster, pos, dur, updatedAt}
   dataSaver: false,
+  myList: [], // v11.1 saved channels {id,name,channelNumber,logoUrl,category}
 });
 
 export function loadPrefs() {
@@ -104,3 +105,21 @@ export function setMiniPlayer(state) {
 export function getMiniPlayer() {
   try { return JSON.parse(sessionStorage.getItem(MINI_KEY) || 'null'); } catch { return null; }
 }
+
+/** v11.1 My List — save a channel for later (per-device, offline-safe). */
+export function toggleMyList(channel) {
+  if (!channel?.id) return loadPrefs();
+  const prefs = loadPrefs();
+  const exists = (prefs.myList || []).some((x) => x.id === channel.id);
+  const myList = exists
+    ? prefs.myList.filter((x) => x.id !== channel.id)
+    : [{ id: channel.id, name: channel.name || 'Channel', channelNumber: channel.channelNumber ?? null,
+         logoUrl: channel.logoUrl || '', category: channel.category || '' },
+       ...(prefs.myList || [])].slice(0, 40);
+  return savePrefs({ myList });
+}
+export function removeMyList(channelId) {
+  const prefs = loadPrefs();
+  return savePrefs({ myList: (prefs.myList || []).filter((x) => x.id !== channelId) });
+}
+export const inMyList = (channelId) => (loadPrefs().myList || []).some((x) => x.id === channelId);

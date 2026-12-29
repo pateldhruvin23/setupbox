@@ -10,7 +10,7 @@
 const jwt = require('jsonwebtoken');
 const {
   PERMISSION_DEFS, PERMISSION_KEYS, PRESETS, normalizePermissions,
-  isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission,
+  isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission, isManager,
 } = require('./permissions');
 const v8 = require('./v8');
 const v81 = require('./v81');
@@ -18,6 +18,7 @@ const v9 = require('./v9');
 const tz = require('./timezone');
 const mediaRefs = require('./mediaRefs');
 const dbSaver = require('./dbSaver');
+const v112 = require('./v112');
 
 function createAdminV8(ctx) {
   const {
@@ -264,14 +265,11 @@ function createAdminV8(ctx) {
   async function sendAnnouncement({ title, body, url = '/', target = 'all', createdBy }) {
     const announcement = await store.createAnnouncement({ title, body, url, createdBy });
     const users = await store.listAllUsers('', 10000);
-    const now = Date.now();
-    const targets = users.filter((u) => {
-      if (u.banned) return false;
-      if (target === 'new') return now - new Date(u.createdAt).getTime() < 7 * 86400000;
-      if (target === 'verified') return !!u.emailVerified;
-      if (target === 'premium') return v9.isPremium(u);
-      return true;
-    });
+    // v11.2: 'all' means every non-banned account. Breakdown is
+    // returned/stored so "sent to X" can never look like missing users
+    // (push reach is separate from in-app recipients).
+    const { targets, breakdown } = v112.announcementAudience(
+      users, target, (u) => v9.isPremium(u));
     // v10: in-app announcements respect master/per-type prefs too.
     const v10 = require('./v10');
     for (const u of targets) {
@@ -282,12 +280,16 @@ function createAdminV8(ctx) {
     const push = flagOn('push')
       ? await sendPushToUsers(targets.map((u) => u.id), { title, body, url }, 'announcements')
       : null;
-    return { announcement, recipients: targets.length, push };
+    return { announcement, recipients: targets.length, breakdown, push };
   }
 
   /* ---------- approvals for major actions ---------- */
   async function approvalRequiredFor(user, action) {
     if (!user || isSuperAdmin(user)) return false;
+    // v11.2 Manager: global settings / announcements / channel work
+    // run directly (no super-admin approval loop). Destructive or
+    // money/export actions still need super-admin approval.
+    if (isManager(user) && !['user.delete', 'bulk.delete', 'data.export', 'payroll.export', 'premium.grant'].includes(action)) return false;
     const meta = metaOf(user);
     if (Array.isArray(meta.approvalRequired)) return meta.approvalRequired.includes(action);
     if (meta.roleId) {
@@ -353,7 +355,7 @@ function createAdminV8(ctx) {
     }
     if (approval.action === 'announcement.all') {
       const r = await sendAnnouncement({ ...p, createdBy: approval.requestedBy });
-      return `Announcement sent to ${r.recipients} users`;
+      return `Announcement sent to ${r.recipients} users — ${r.breakdown?.note || ''}`;
     }
     if (approval.action === 'data.export') return 'Export approved — requester can now download it';
     for (const fn of extraApprovalExecutors) {

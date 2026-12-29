@@ -29,7 +29,7 @@ const defaultLogoOverlay = () => ({
   mediaUrl: '', // '' = use the channel logo
   mediaType: 'image', // image | gif | video
   position: 'top-right',
-  sizePct: 12, // % of player width
+  sizePct: 6, // % of player width (v11.2 small top-right default)
   opacity: 0.9,
   marginPx: 24,
   animation: 'always', // always | periodic | fade
@@ -222,6 +222,8 @@ const defaultGlobalSettings = () => ({
   },
   // v10.11 AI Employees.
   v1011: { aiEmployees: true, dailyBriefing: true, briefingHour: 9 },
+  // v11.1 advance UX.
+  v111: { commandPalette: true, myList: true, onboarding: true, offlineBanner: true, jumpBackIn: true, installPrompt: true },
 });
 
 const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
@@ -247,6 +249,7 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const v109 = { ...b.v109, ...(src.v109 || {}) };
   const v1010 = { ...b.v1010, ...(src.v1010 || {}) };
   const v1011 = { ...b.v1011, ...(src.v1011 || {}) };
+  const v111 = { ...b.v111, ...(src.v111 || {}) };
   return {
     site: {
       // v10.8 rebrand: stored exact old default migrates; admin-customised names respected.
@@ -359,6 +362,14 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       aiEmployees: boolOr(v1011.aiEmployees, true),
       dailyBriefing: boolOr(v1011.dailyBriefing, true),
       briefingHour: Math.round(clampNum(v1011.briefingHour, 0, 23, 9)),
+    },
+    v111: {
+      commandPalette: boolOr(v111.commandPalette, true),
+      myList: boolOr(v111.myList, true),
+      onboarding: boolOr(v111.onboarding, true),
+      offlineBanner: boolOr(v111.offlineBanner, true),
+      jumpBackIn: boolOr(v111.jumpBackIn, true),
+      installPrompt: boolOr(v111.installPrompt, true),
     },
     maintenanceMessage: (() => { const m = cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,

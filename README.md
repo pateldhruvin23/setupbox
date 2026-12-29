@@ -1,3 +1,35 @@
+# Telnexa v11.2.0 — fixes + responsive audit (push THIS, includes v11.1.0)
+
+Includes ALL v11.1.0 Advance UX (not yet pushed; live was 11.0.0) — push
+v11.2.0 instead, never both. No Stripe setup change (temporary flow kept),
+no manual SQL, no new required env vars, auto-migrate, SW `telnexa-shell-v25`.
+
+- **AI TEAM reports are internal only:** approving a report/draft never
+  publishes a homepage offer. Reports live in Admin → AI TEAM → Internal
+  reports. Only an explicit "publish homepage offer" task can publish.
+  Mistaken AI offers auto-hide on AI TEAM open (cleanup button too).
+- **Manager role:** Manager preset = edit ALL channels (incl. owner
+  channels), global settings + announcements without super-admin approval
+  loop; roles/security/flags/billing/payroll stay super-admin. Role label
+  shows Manager; face bypass expiry visible.
+- **Studio tools (Settings tab):** duplicate preview + confirm-remove
+  (never auto-delete), collage logo from auto-sync source avatars /
+  uploads / URLs (channel + overlay logo), multi-source auto-sync clearly
+  labelled, latest-first + skip Shorts/live/premieres defaults.
+- **Announcement recipients:** "everyone" = every non-banned account,
+  with total/eligible/excluded breakdown in the result.
+- **Logo overlay:** small top-right 6% default for new channels.
+- **Education** category selectable in Studio.
+- **Responsive:** phone 390, tablet 768/1024, laptop 1440, TV 1920 audit
+  layer (`client/src/v112.css`, loaded last).
+
+Deploy: push to existing repo, wait Actions green, create a NEW Lightsail
+deployment (does not auto-pull `:latest`), hard-refresh. Keep `server/.env`.
+
+# Telnexa v11.1.0 — Advance UX surprise
+
+Includes all v11.0.2. New: universal search (Ctrl/Cmd+K or /) across channels + actions with keyboard navigation, My List (save channels for later), Jump Back In home row (Continue Watching + My List), first-visit welcome tour (replay from search), offline/reconnect banner, polite PWA install card, focus-visible + reduced-motion accessibility. Every feature has an Admin → Global Settings → v11.1 Advance UX toggle. No manual SQL, no new env vars. Push, wait for Actions, create a NEW Lightsail deployment (Lightsail does not auto-pull), hard-refresh.
+
 # Telnexa — your TV, your channels, your phone is the remote
 
 A set-top-box style website. Design your own channels and shows, open the
@@ -9,7 +41,20 @@ and feels like the real thing.
 - **Database:** PostgreSQL on **Aiven Free**
 - **Video:** YouTube player + optional YouTube search API
 
-## v11.0.0 FINAL — UI/UX polish, custom-domain ready, background play visible
+## v11.0.2 — UI-perfect audit fix (includes v11.0.1 hero fix; push this one)
+
+Audit fixes in `client/src/ui-v1102.css` (loaded last): TV controls fit
+390px (icon-only Home/Fullscreen/Info under 480px), hero collage contained
+with no bleed/clip, Store shows one state only (error with real Retry, or
+empty, or grid), topbar Login dark-on-cyan contrast, balanced desktop nav,
+22px+ theme dots, 44px nav tap targets, richer standard login gates
+(Guide/Remote/Studio/Profile/phone TV), Advertise hero right panel with
+equal stat cards and consistent text icons, filled login left panel with
+mobile form higher, equal mobile hero CTAs/chips, aligned footer, full-width
+store search, one eyebrow/heading rhythm. SW cache `telnexa-shell-v23`.
+No manual SQL, no new env vars.
+
+## v11.0.1 FINAL — UI/UX polish, custom-domain ready, background play visible
 
 Complete final polish pass (no new feature scope): every screen checked
 desktop 1440/1920, tablet 768, mobile 390, landscape and TV — alignment,
@@ -30,9 +75,9 @@ the mobile player, Profile test button + step-by-step lock-screen test,
 lock-screen Media Session show title, and a "Played in background …"
 toast on return (Free gets the Premium upsell; iOS may stop YouTube
 embeds — direct MP4/HLS works best). Service worker cache
-telnexa-shell-v21. No manual SQL, no new required env vars. Deploy:
+telnexa-shell-v23. No manual SQL, no new required env vars. Deploy:
 push (frontend auto-deploys), then a **new Lightsail deployment** for the
-backend and check `/api/health` reports 11.0.0.
+backend and check `/api/health` reports 11.0.2.
 
 ## v10.11.2 — blank-screen fix
 

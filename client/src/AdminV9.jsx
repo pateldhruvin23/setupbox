@@ -287,7 +287,7 @@ export function ClockGate({ me, onClockedIn }) {
                   onClockedIn();
                 } catch (e) { setError(e); }
               }}>
-              Use one-time admin bypass
+              Use one-time admin bypass{status.bypassExpiresAt ? ` (expires ${new Date(status.bypassExpiresAt).toLocaleString('en-GB')})` : ''}
             </button>
           )}
           <p className="adm-muted adm-small" style={{ marginTop: 14 }}>

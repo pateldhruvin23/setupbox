@@ -1,4 +1,4 @@
-/* Telnexa v11.0.0 FINAL — UI/UX polish, domain-ready, background play. */
+/* Telnexa v11.2.0 FINAL — UI/UX polish, domain-ready, background play. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,13 +6,13 @@ const path = require('node:path');
 const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-test('version 11.0.0 everywhere + SW v21', () => {
+test('version 11.2.0 everywhere + SW v25', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.0.0', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.2.0', rel);
   }
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.0\.0'/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v21/);
-  assert.match(read('client/src/main.jsx'), /'11\.0\.0'/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.2\.0'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v25/);
+  assert.match(read('client/src/main.jsx'), /'11\.2\.0'/);
   assert.match(read('client/src/main.jsx'), /ui-v11\.css/);
 });
 
@@ -42,7 +42,7 @@ test('store: guests browse, no pink login banner; adding still needs auth', () =
   assert.match(idx, /app\.post\('\/api\/store\/:id\/add', auth/);
   const app = read('client/src/App.jsx');
   assert.ok(app.includes('Public channels will appear here. Login to add'));
-  assert.equal((app.match(/login\|unauthor\|401/g) || []).length, 1, 'guest-banner guard only in Store');
+  assert.equal((app.match(/login\|unauthor\|401/g) || []).length, 0, 'v11.2.0 single-state store, no guest banner');
 });
 
 test('SEO + domain-ready: robots, sitemap, OG, no hardcoded domain in app', () => {
@@ -107,10 +107,17 @@ test('guest store API + health version (live server, demo mode)', async (t) => {
     if (!health) await new Promise((r) => setTimeout(r, 200));
   }
   assert.ok(health, 'server started');
-  assert.equal(health.version, '11.0.0');
+  assert.equal(health.version, '11.2.0');
   const storeRes = await fetch(`${base}/api/store`);
   assert.equal(storeRes.status, 200, 'guest can browse store');
   assert.ok(Array.isArray((await storeRes.json()).channels));
   const addRes = await fetch(`${base}/api/store/nope/add`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.ok([401, 403].includes(addRes.status), 'adding still needs login');
+});
+
+test('v11.2.0 hero posters fit their column, never cover copy', () => {
+  const css = read('client/src/ui-v11.css');
+  assert.ok(css.includes('width:min(172px,calc((100% + 84px)/4))'));
+  assert.ok(css.includes('.hero-copy{max-width:600px}'));
+  assert.ok(css.includes('.hero-copy .hero-sub{max-width:52ch}'));
 });

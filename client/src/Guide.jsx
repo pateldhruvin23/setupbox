@@ -198,11 +198,15 @@ export default function GuidePage({ user }) {
   if (!user) {
     return (
       <main className="page narrow center page-in"><CricketCard compact />
-        <div className="auth-card">
+        <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
           <h1>TV guide</h1>
           <p className="muted">Login to see what is on, catch up on the last 7 days, and set reminders.</p>
-          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          <ul className="gate-points"><li>Now &amp; next</li><li>7-day catch-up</li><li>Reminders</li></ul>
+          <div className="login-gate-actions">
+            <Link className="btn btn-primary btn-lg full" to="/login?next=%2Fguide">Login</Link>
+            <Link className="btn btn-glass btn-lg full" to="/store">Browse public channels</Link>
+          </div>
         </div>
       </main>
     );

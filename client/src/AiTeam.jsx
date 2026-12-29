@@ -210,8 +210,9 @@ export default function AiTeamTab({ setError, setNotice, can }) {
           <h2>🤖 AI TEAM</h2>
           <p>
             8 AI employees operate Telnexa with real-data reports, drafts and flags.
-            Major actions — publish, post, send, delete, ban, refund, price — always
-            wait in the Approval Inbox.
+            Reports/drafts are <b>internal only</b> — approving one never publishes
+            a homepage offer. Only explicit homepage publish / post / send / delete /
+            ban / refund / price tasks wait in the Approval Inbox.
           </p>
           <p className="ait-brain">
             AI brain: {data.ai?.label || 'Built-in (no key needed)'}
@@ -298,6 +299,33 @@ export default function AiTeamTab({ setError, setNotice, can }) {
               <span className="ait-muted">Needs ai_team.approve permission</span>
             )}
           </div>
+        ))}
+      </section>
+
+      <section className="ait-panel">
+        <h3>📋 Internal reports & drafts (never published)</h3>
+        {data.hiddenLegacyOffers > 0 && (
+          <p className="ait-muted">{data.hiddenLegacyOffers} mistaken AI homepage offer(s) auto-hidden by v11.2 cleanup.</p>
+        )}
+        {canManage && (
+          <button type="button" className="ait-btn ghost" disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const d = await api('/api/admin/ai-team/cleanup-offers', { method: 'POST', body: {} });
+                setNotice(d.note); await load();
+              } catch (e) { setError(e); } finally { setBusy(false); }
+            }}>
+            Hide mistaken AI homepage offers
+          </button>
+        )}
+        {!(data.reports || []).length && <p className="ait-muted">No internal reports yet — give a task above; its report lands here and in Tasks.</p>}
+        {(data.reports || []).map((r) => (
+          <details key={r.id} className="ait-task">
+            <summary><span>{r.title}</span><span className="ait-muted">{r.employeeName} · {fmt(r.createdAt)} · internal</span></summary>
+            <p>{r.summary}</p>
+            <ul>{(r.lines || []).map((l, i) => <li key={i}>{l}</li>)}</ul>
+          </details>
         ))}
       </section>
 

@@ -1,7 +1,7 @@
 /* Telnexa service worker.
    App shell cached; same-origin static GETs stale-while-revalidate;
    /api and socket.io are always network-only (live playback state). */
-const CACHE = 'telnexa-shell-v21';
+const CACHE = 'telnexa-shell-v25';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/telnexa-icon.png', '/telnexa-logo.png', '/favicon.ico'];
 
 self.addEventListener('install', (e) => {

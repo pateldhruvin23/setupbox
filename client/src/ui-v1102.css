@@ -1,0 +1,208 @@
+/* ==========================================================================
+   Telnexa v11.0.2 — UI-perfect audit fix layer (loaded last, after v11).
+   Fixes: TV controls off-screen on phones, hero collage bleed, Store
+   error+empty, nav contrast/tap targets/dead gap, theme dots, signed-out
+   gates, Advertise hero/stats, login balance, mobile hero, footer,
+   store search, eyebrow/heading alignment. No layout regressions:
+   every rule is scoped and uses minmax(0,…) so nothing can overflow.
+   ========================================================================== */
+
+/* ---------- 4+5+6 NAV: contrast, balance, 44px targets, bigger dots ---- */
+/* Login pill: .nav nav>a colour was overriding .btn-primary (white on cyan) */
+.nav a.btn-primary,.nav-mobile-actions a.btn-primary{color:var(--accent-ink)!important;font-weight:900}
+.nav a.btn-primary:hover{color:var(--accent-ink)!important}
+.nav{min-height:64px}
+.nav nav>a{min-height:44px;display:inline-flex;align-items:center;padding:10px 15px}
+.nav .icon-btn{width:44px;height:44px;min-width:44px;min-height:44px}
+.nav .btn-sm{min-height:44px;padding:10px 18px}
+.nav-profile{min-height:44px;display:inline-flex;align-items:center;gap:8px;border-radius:999px}
+.theme-ctl{gap:8px;margin-left:10px;padding:4px 6px;border:1px solid var(--border);border-radius:999px;background:var(--surface)}
+/* theme dots: 14–16px -> 22px visual inside a 32px hit area */
+.theme-ctl .accent-dot{width:22px;height:22px;min-width:22px;border-width:2px;position:relative}
+.theme-ctl .accent-dot::after{content:"";position:absolute;inset:-6px;border-radius:50%}
+.menu-sheet .accent-dot,.remote-theme .accent-dot{width:26px;height:26px}
+@media(min-width:1024px){
+  /* balanced: logo left, links centred as one group, actions right —
+     no dead gap pushing everything to one side */
+  .nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+  .nav-links{justify-self:center;margin-inline:0;flex-wrap:nowrap}
+  .nav nav>a{padding:10px 14px;font-size:.95rem}
+}
+@media(max-width:1023px){
+  .nav-links a{min-height:44px}
+  .bottom-nav-item{min-height:60px;padding:7px 4px}
+  .menu-sheet nav a{min-height:52px;display:flex;align-items:center;gap:12px}
+}
+
+/* ---------- 13 eyebrow / heading alignment (one rhythm everywhere) ----- */
+.eyebrow{display:inline-flex;align-items:center;gap:8px;margin:0 0 10px;line-height:1}
+.section-head,.page-head{align-items:flex-end}
+.section-head>div,.page-head>div{min-width:0}
+.section-head h1,.section-head h2,.page-head h1{margin:0;line-height:1.08}
+.section-head .eyebrow,.page-head .eyebrow{margin-bottom:10px}
+.section-head p,.page-head .muted{margin-top:10px}
+@media(max-width:760px){
+  .section-head,.page-head{align-items:flex-start}
+  .section-head .btn,.page-head .btn{width:auto}
+}
+
+/* ---------- 2+10 HERO: collage contained, mobile bottom filled -------- */
+.hero--cinema{overflow:hidden;isolation:isolate}
+.hero--cinema .poster-collage{right:0;left:auto;top:0;bottom:0;width:44%;opacity:.26;
+  overflow:hidden;border-radius:0 34px 34px 0;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 72%);
+  mask-image:linear-gradient(90deg,transparent,#000 72%)}
+.hero--cinema .poster-collage img{transform:none!important}
+.hero-posters{overflow:visible;max-width:100%}
+.hero-cta{display:flex;flex-wrap:wrap;gap:12px}
+.hero-cta .btn{min-height:54px}
+.pill-row{align-items:center}
+.pill{min-height:36px;display:inline-flex;align-items:center}
+@media(max-width:900px){
+  .hero--cinema{padding:30px 22px 26px;gap:6px}
+  .hero--cinema .poster-collage{width:100%;opacity:.12;border-radius:inherit;
+    -webkit-mask-image:linear-gradient(180deg,transparent 45%,#000 92%);
+    mask-image:linear-gradient(180deg,transparent 45%,#000 92%)}
+  .hero-copy h1{font-size:clamp(2rem,9vw,2.7rem)}
+  .hero-posters{margin-top:18px;padding:2px 0 4px;justify-content:flex-start}
+  .hero-posters .hero-poster{width:min(118px,calc((100% + 42px)/4));margin-left:-18px;aspect-ratio:16/10;object-fit:cover;border-radius:14px}
+  .hero-posters .hero-poster:first-child{margin-left:0}
+}
+@media(max-width:480px){
+  /* equal CTAs: first two share a row, third full width — no uneven wrap */
+  .hero-cta{gap:10px}
+  .hero-cta .btn{flex:1 1 calc(50% - 5px);min-height:52px;padding-inline:10px;font-size:.95rem;white-space:nowrap}
+  .hero-cta .btn:nth-child(3){flex-basis:100%}
+  .pill-row{gap:8px}
+  .pill{flex:1 1 calc(50% - 4px);justify-content:center;padding:8px 10px;font-size:.83rem}
+}
+
+/* ---------- 1 TV CONTROLS: never off-screen at 390px ------------------- */
+.tv-controls{max-width:calc(100vw - 16px);flex-wrap:nowrap;justify-content:center}
+.tv-controls button{flex:none}
+@media(max-width:640px){
+  .tv-controls{gap:4px;padding:6px 8px;bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+  .tv-controls button{min-width:44px;height:44px;padding:0 10px;font-size:.9rem}
+  .tv-controls-vol{min-width:38px;font-size:.85rem}
+  .tv-controls-sep{height:24px}
+}
+@media(max-width:480px){
+  /* icon-only Home / Fullscreen / Info — labels return on wider screens */
+  .tv-controls .tv-ctl-label{display:none}
+  .tv-controls button{min-width:42px;padding:0 8px}
+  .tv-controls{overflow-x:visible}
+}
+/* mobile TV (phone player) top/bottom bars fit 390px too */
+.mtv-top{gap:6px;padding-inline:10px}
+.mtv-title{min-width:0;flex:1}
+.mtv-title strong,.mtv-title>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mtv-top-actions{gap:4px}
+.mtv-iconbtn{width:44px;height:44px;min-width:44px}
+.mtv-bottom{gap:6px;padding-inline:10px}
+@media(max-width:480px){
+  .mtv-top-actions .mtv-iconbtn{width:40px;height:40px;min-width:40px}
+  .mtv-title .v11-bg-pill{display:none}
+}
+
+/* ---------- 3+12 STORE: one state, search field aligned ---------------- */
+.store-search{display:flex;gap:10px;align-items:stretch;margin:0 0 20px;flex-wrap:nowrap}
+.store-search-field{flex:1 1 auto;min-width:0;min-height:54px;display:flex;align-items:center;gap:10px;
+  padding:0 8px 0 18px;border-radius:999px}
+.store-search-field input{min-height:52px;border:0;background:transparent;box-shadow:none!important;padding-inline:0}
+.store-search-field button{width:44px;height:44px;min-width:44px;border-radius:50%;display:grid;place-items:center}
+.store-error{margin:6px 0 20px}
+.store-grid{align-items:stretch}
+.store-card{display:flex;flex-direction:column;height:100%}
+.store-card .share-menu,.store-card>button:last-child{margin-top:auto}
+@media(max-width:560px){.store-search{flex-direction:row}.store-search .btn{width:auto}}
+
+/* ---------- 7+14 LOGIN GATES: one standard card everywhere ------------- */
+.login-gate{max-width:520px;margin-inline:auto;text-align:center;
+  padding:clamp(30px,5vw,44px);border-radius:28px}
+.login-gate h1{font-size:clamp(1.7rem,4vw,2.2rem);margin:0 0 10px}
+.login-gate .muted{max-width:42ch;margin:0 auto 20px}
+.login-gate .logo-mark.big{margin:0 auto 18px}
+.login-gate-actions{display:grid;gap:10px}
+.login-gate-actions .btn{min-height:54px}
+.gate-points{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:0 0 22px;padding:0;list-style:none}
+.gate-points li{padding:7px 13px;border-radius:999px;border:1px solid var(--border-strong);
+  background:var(--surface);font-size:.85rem;font-weight:750;color:var(--muted)}
+.page:has(>.login-gate),.page:has(.login-gate){padding-top:clamp(20px,4vw,44px)}
+.empty-state-v106{max-width:640px;margin-inline:auto}
+.empty-state-v106 h2{margin:0}
+.empty-state-v106 p{max-width:46ch;margin:0 auto}
+.empty-state-v106 .btn{min-height:50px;padding-inline:26px;margin-top:8px}
+
+/* ---------- 8 ADVERTISE: hero right filled, equal stats, no emoji mix -- */
+.adv-hero{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:center}
+.adv-hero-copy{max-width:none}
+.adv-hero-panel{position:relative;z-index:1;margin:clamp(20px,3vw,44px);margin-left:0;
+  border-radius:22px;border:1px solid rgba(165,243,252,.35);background:rgba(2,20,26,.72);
+  backdrop-filter:blur(12px);padding:22px;color:#e0f2fe;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.adv-hero-panel h2{font-size:1.15rem;margin:0 0 14px;color:#fff}
+.adv-hero-panel ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.adv-hero-panel li{display:flex;gap:11px;align-items:flex-start;line-height:1.45;font-size:.95rem}
+.adv-hero-panel li::before{content:"";width:9px;height:9px;border-radius:50%;flex:none;margin-top:7px;
+  background:linear-gradient(135deg,#38c8f0,#2ee6c8);box-shadow:0 0 12px rgba(56,200,240,.8)}
+.adv-hero-panel .adv-panel-foot{margin:16px 0 0;padding-top:14px;border-top:1px solid rgba(165,243,252,.25);
+  font-weight:800;color:#fbbf24}
+.adv-stats{align-items:stretch}
+.adv-stats div{display:flex;flex-direction:column;justify-content:center;min-height:92px;height:100%}
+.adv-stats strong{line-height:1.1}
+.adv-steps article,.adv-packs article,.adv-formats article{height:100%}
+.adv-steps,.adv-packs,.adv-formats{align-items:stretch}
+.adv-pack-icon{font-size:1rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:#7dd3fc}
+.adv-eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:.78rem}
+@media(max-width:900px){
+  .adv-hero{grid-template-columns:minmax(0,1fr)}
+  .adv-hero-panel{margin:0 20px 24px}
+}
+@media(max-width:520px){
+  .adv-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .adv-stats div{min-height:84px}
+  .adv-cta-row .adv-btn{flex:1 1 100%;text-align:center;min-height:52px;display:inline-flex;align-items:center;justify-content:center}
+}
+
+/* ---------- 9 LOGIN: left panel filled, mobile form up ----------------- */
+.auth-wrap--split{align-items:stretch}
+.auth-copy{display:flex;flex-direction:column;justify-content:center}
+.auth-copy .poster-collage{flex:none}
+.auth-points{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:10px}
+.auth-points li{display:flex;gap:10px;align-items:center;font-weight:750;color:var(--muted)}
+.auth-points li::before{content:"";width:8px;height:8px;border-radius:50%;flex:none;
+  background:var(--grad);box-shadow:0 0 10px rgba(var(--accent-rgb),.8)}
+.auth-card{align-self:center}
+@media(max-width:900px){
+  .page:has(.auth-wrap--split){padding-top:14px}
+  .auth-wrap--split{padding:20px 16px;gap:12px}
+  .auth-copy .auth-logo{max-width:168px}
+  .auth-points{display:none}
+  .auth-card{padding:22px 18px}
+  .auth-card .logo-mark.big{display:none}
+}
+
+/* ---------- 11 FOOTER alignment ---------------------------------------- */
+.v11-footer{align-items:start}
+.v11-footer-brand .logo{min-height:44px}
+.v11-footer-links a{min-height:44px;display:flex;align-items:center;padding:8px 2px}
+.v11-footer-meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+@media(max-width:700px){
+  .v11-footer{gap:18px}
+  .v11-footer-links{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* cards / rows: equal heights, aligned actions */
+.cards{align-items:stretch}
+.card{display:flex;flex-direction:column;height:100%}
+.card .card-link{margin-top:auto;padding-top:14px}
+.featured-card{display:flex;flex-direction:column}
+.featured-card-actions{margin-top:auto}
+.tabs button{min-height:44px;padding-inline:22px}
+@media(max-width:480px){
+  .tv-controls{gap:2px;padding:5px 6px}
+  .tv-controls button{min-width:38px;height:42px;padding:0 6px;font-size:.84rem}
+  .tv-controls-vol{min-width:34px;font-size:.82rem}
+  .tv-controls-sep{display:none}
+}
+.store-search-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3.5px rgba(var(--accent-rgb),.26)}
+.store-search-field input:focus{outline:none!important;box-shadow:none!important}

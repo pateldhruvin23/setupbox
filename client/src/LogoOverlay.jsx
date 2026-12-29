@@ -13,7 +13,7 @@ import { useGlobalSettings } from './globalConfig.js';
  */
 export const defaultLogoOverlay = () => ({
   enabled: false, mediaUrl: '', mediaType: 'image',
-  position: 'top-right', sizePct: 12, opacity: 0.9, marginPx: 24,
+  position: 'top-right', sizePct: 6, opacity: 0.9, marginPx: 16,
   animation: 'always', showSec: 8, intervalSec: 60, pill: false,
   durationSec: null,
 });

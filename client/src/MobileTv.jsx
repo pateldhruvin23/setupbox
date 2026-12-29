@@ -894,11 +894,15 @@ export default function MobileTv({ user }) {
   if (!user) {
     return (
       <main className="page narrow center page-in">
-        <div className="auth-card">
+        <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.tv} size={26} /></span>
           <h1>Watch on this phone</h1>
           <p className="muted">Login to watch your channels right here on your phone, in landscape, with Telnexa controls.</p>
-          <Link className="btn btn-primary btn-lg full" to="/login">Login</Link>
+          <ul className="gate-points"><li>Live channels</li><li>Catch-up</li><li>Send to TV</li></ul>
+          <div className="login-gate-actions">
+            <Link className="btn btn-primary btn-lg full" to="/login?next=%2Ftv">Login</Link>
+            <Link className="btn btn-glass btn-lg full" to="/guide">Open TV guide</Link>
+          </div>
         </div>
       </main>
     );

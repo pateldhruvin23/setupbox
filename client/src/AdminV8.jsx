@@ -1338,6 +1338,14 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
 {toggle('Daily AI briefing','Operations briefing once a day (piggybacks, DB-saver friendly)','v1011','dailyBriefing')}
 <div className="adm-form-grid">{field('Briefing hour (London, 0-23)','v1011','briefingHour',{type:'number'})}</div>
 </section>
+<section className="adm-card"><h3>v11.1 Advance UX</h3>
+{toggle('Universal search (Ctrl K)','Search channels + jump anywhere from any page','v111','commandPalette')}
+{toggle('My List','Save channels for later, shown in Jump back in','v111','myList')}
+{toggle('Welcome tour','First-visit walkthrough for new users','v111','onboarding')}
+{toggle('Offline / reconnect banner','Clear message when connection drops and returns','v111','offlineBanner')}
+{toggle('Jump back in row','Continue watching + My List on home','v111','jumpBackIn')}
+{toggle('Install Telnexa prompt','Polite PWA install card (7-day snooze)','v111','installPrompt')}
+</section>
 <section className="adm-card">
         <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">

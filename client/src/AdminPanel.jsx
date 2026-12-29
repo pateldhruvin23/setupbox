@@ -1273,7 +1273,7 @@ export default function AdminPanel({ user }) {
               <Avatar user={me.user} />
               <div>
                 <strong>{me.user.name || me.user.email}</strong>
-                <small>{me.isSuperAdmin ? 'Super admin' : 'Employee'}</small>
+                <small>{me.user?.staffRoleLabel || (me.isSuperAdmin ? 'Super admin' : me.user?.staffPreset === 'manager' ? 'Manager' : 'Employee')}</small>
               </div>
             </div>
             <FaceClockButton setError={setError} setNotice={setNotice} />
@@ -1296,7 +1296,7 @@ export default function AdminPanel({ user }) {
           <main className="adm-main" key={`${tab}-${retryKey}`}>
             <div className="adm-head">
               <div>
-                <p className="adm-eyebrow">{me.isSuperAdmin ? 'Super admin' : 'Employee'}</p>
+                <p className="adm-eyebrow">{me.user?.staffRoleLabel || (me.isSuperAdmin ? 'Super admin' : 'Employee')}{clockStatus?.bypassExpiresAt ? ` · bypass until ${new Date(clockStatus.bypassExpiresAt).toLocaleString('en-GB')}` : ''}</p>
                 <h1>{title}</h1>
                 <p>{subtitle}</p>
               </div>

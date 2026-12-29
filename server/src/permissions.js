@@ -23,6 +23,7 @@ const PERMISSION_DEFS = [
   { key: 'channels.view', group: 'Content', label: 'View channels', hint: 'Browse and search every channel' },
   { key: 'channels.feature', group: 'Content', label: 'Feature / hide channels', hint: 'Feature in Store/home or hide from Store' },
   { key: 'channels.delete', group: 'Content', label: 'Delete channels', hint: 'Permanently delete any channel' },
+  { key: 'channels.editAll', group: 'Content', label: 'Edit all channels (Manager)', hint: 'Edit every channel incl. owner channels, shows, logos and auto-sync' },
   { key: 'announcements.send', group: 'Communication', label: 'Send announcements', hint: 'Push + in-app announcement to everyone opted in' },
   { key: 'audit.view', group: 'System', label: 'View audit log', hint: 'See staff actions and permission changes' },
   { key: 'data.export', group: 'System', label: 'Export data', hint: 'Download users/channels/analytics as CSV' },
@@ -101,8 +102,8 @@ const PRESETS = {
   },
   manager: {
     label: 'Manager',
-    hint: 'Almost everything except roles, security, flags, global settings, billing and payroll rates',
-    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'settings.manage', 'billing.manage', 'payroll.manage', 'ai_team.approve'].includes(k)),
+    hint: 'Manager: all channels + global settings + AI approvals; only super admin manages roles, security, flags, billing and payroll rates',
+    permissions: PERMISSION_KEYS.filter((k) => !['roles.manage', 'security.manage', 'flags.manage', 'billing.manage', 'payroll.manage'].includes(k)),
   },
 };
 
@@ -133,15 +134,26 @@ function effectivePermissions(user) {
   if (isSuperAdmin(user)) return [...PERMISSION_KEYS];
   if (isEmployee(user)) {
     if (user.staffSuspended) return [];
-    return normalizePermissions(user.staffPermissions);
+    const own = normalizePermissions(user.staffPermissions);
+    // v11.2: Manager preset always carries current manager powers, so
+    // existing Manager-preset staff gain edit-all/settings without
+    // re-saving toggles. Super admin stays above (roles/security).
+    if (user.staffPreset === 'manager') return [...new Set([...own, ...PRESETS.manager.permissions])];
+    return own;
   }
   return [];
 }
+/** Manager = super admin, Manager preset, or explicit edit-all grant. */
+const isManager = (user) => !!user && !user.staffSuspended
+  && (isSuperAdmin(user) || user.staffPreset === 'manager'
+    || effectivePermissions(user).includes('channels.editAll'));
+const staffRoleLabel = (user) => (isSuperAdmin(user) ? 'Super Admin'
+  : isManager(user) ? 'Manager' : isEmployee(user) ? 'Employee' : 'User');
 
 const hasPermission = (user, key) => effectivePermissions(user).includes(key);
 
 module.exports = {
   PERMISSION_DEFS, PERMISSION_KEYS, PRESETS,
   normalizePermissions, isSuperAdmin, isEmployee, isStaff,
-  effectivePermissions, hasPermission,
+  effectivePermissions, hasPermission, isManager, staffRoleLabel,
 };

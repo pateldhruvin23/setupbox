@@ -43,13 +43,14 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '11.0.0';
+const VERSION = '11.2.0';
 const v81 = require('./v81');
+const v112 = require('./v112');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
 const { showThumbnail, buildShareMetaHtml, buildOgSvg } = require('./share');
 const {
   PERMISSION_DEFS, PERMISSION_KEYS, PRESETS, normalizePermissions,
-  isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission,
+  isSuperAdmin, isEmployee, isStaff, effectivePermissions, hasPermission, isManager, staffRoleLabel,
 } = require('./permissions');
 
 const PORT = process.env.PORT || 4000;
@@ -141,6 +142,7 @@ const publicUser = (u) => ({
   staffPermissions: normalizePermissions(u.staffPermissions),
   permissions: effectivePermissions(u),
   isSuperAdmin: isSuperAdmin(u), isEmployee: isEmployee(u), isStaff: isStaff(u),
+  isManager: isManager(u), staffRoleLabel: staffRoleLabel(u),
   lastActiveAt: u.lastActiveAt || null, last_active_at: u.lastActiveAt || null,
   staffMeta: safeStaffMeta(u),
   // v9 premium summary (badge / gates); full billing via /api/premium/me.
@@ -441,6 +443,16 @@ function validateImageField(value, label = 'Image') {
 const ROLE_RANK = { viewer: 1, remote: 2, editor: 3, owner: 4 };
 async function requireChannelRole(userId, channelId, minRole) {
   const member = await store.getMember(channelId, userId);
+  // v11.2 Manager/super admin: editor access to EVERY channel
+  // (incl. owner channels 101/104-110) for logos/shows/sync.
+  // Owner-only actions (delete channel, member roles) stay owner/super.
+  if (!member || ROLE_RANK[member.role] < ROLE_RANK[minRole]) {
+    const user = await store.findUserById(userId).catch(() => null);
+    if (user && isManager(user) && minRole !== 'owner') {
+      return { channelId, userId, role: 'editor', source: 'manager' };
+    }
+    if (user && isSuperAdmin(user)) return { channelId, userId, role: 'owner', source: 'super_admin' };
+  }
   if (!member) throw fail(403, 'You do not have access to this channel');
   if (ROLE_RANK[member.role] < ROLE_RANK[minRole]) {
     // Store subscribers / shared viewers are view-only: watching and
@@ -1226,7 +1238,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -2004,6 +2016,44 @@ app.patch('/api/channels/:id', auth, wrap(async (req, res) => {
   const channel = await store.updateChannel(req.params.id, patch);
   await emitChannelUpdated(channel);
   res.json({ channel: decorateChannel(channel, member, req.user.id) });
+}));
+
+/* v11.2 Studio tools: duplicate preview/confirm + collage logo. */
+app.get('/api/channels/:id/duplicates', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const shows = await store.listShows(req.params.id);
+  res.json({ ...v112.dedupePlan(shows), totalShows: shows.length,
+    note: 'Preview only — nothing is deleted until you confirm.' });
+}));
+app.post('/api/channels/:id/duplicates/remove', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  if (req.body?.confirm !== true) throw fail(400, 'Confirm required — duplicates are never auto-deleted.');
+  const shows = await store.listShows(req.params.id);
+  const plan = v112.dedupePlan(shows);
+  const wanted = Array.isArray(req.body?.showIds) && req.body.showIds.length
+    ? plan.removeIds.filter((id) => req.body.showIds.includes(id)) : plan.removeIds;
+  let removed = 0;
+  for (const id of wanted) { await store.deleteShow(id).catch(() => {}); removed += 1; } // eslint-disable-line no-await-in-loop
+  const channel = await store.getChannel(req.params.id);
+  if (channel) await emitChannelUpdated(channel);
+  res.json({ ok: true, removed, remainingDuplicates: plan.duplicateCount - removed });
+}));
+app.post('/api/channels/:id/collage-logo', auth, wrap(async (req, res) => {
+  const member = await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const existing = await store.getChannel(req.params.id);
+  if (!existing) throw fail(404, 'Channel not found');
+  const urls = (Array.isArray(req.body?.avatarUrls) ? req.body.avatarUrls : [])
+    .filter((u) => /^https?:\/\//i.test(String(u || ''))).slice(0, 6);
+  const dataUrl = String(req.body?.dataUrl || '');
+  const logoUrl = dataUrl.startsWith('data:image/')
+    ? validateImageField(dataUrl, 'Collage logo')
+    : v112.collageSvg(urls, existing.name);
+  const overlay = v81.normalizeLogoOverlay(
+    { enabled: true, position: 'top-right', sizePct: 6, opacity: 0.9, mediaUrl: '' },
+    v81.logoOverlayOf(existing));
+  const channel = await store.updateChannel(req.params.id, { logoUrl, logoOverlay: overlay });
+  await emitChannelUpdated(channel);
+  res.json({ channel: decorateChannel(channel, member, req.user.id), sources: urls.length });
 }));
 
 app.delete('/api/channels/:id', auth, wrap(async (req, res) => {
@@ -3274,11 +3324,11 @@ app.post('/api/admin/announcements', auth, requirePermission('announcements.send
       { title, body, url, target }, `Announcement to everyone: ${title}`);
     if (approval) return adminV8.approvalResponse(res, approval);
   }
-  const { announcement, recipients, push } = await adminV8.sendAnnouncement({
+  const { announcement, recipients, breakdown, push } = await adminV8.sendAnnouncement({
     title, body, url, target, createdBy: req.user.id,
   });
-  await logAdmin(req, 'announcement.create', 'announcement', announcement.id, { title, target, recipients });
-  res.status(201).json({ announcement, push, recipients });
+  await logAdmin(req, 'announcement.create', 'announcement', announcement.id, { title, target, recipients, breakdown });
+  res.status(201).json({ announcement, push, recipients, breakdown });
 }));
 
 app.get('/api/admin/audit', auth, requirePermission('audit.view'), wrap(async (req, res) => {

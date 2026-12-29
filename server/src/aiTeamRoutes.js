@@ -9,6 +9,7 @@
  */
 const team = require('./aiTeam');
 const v105 = require('./v105');
+const v112 = require('./v112');
 
 function createAiTeam(ctx) {
   const {
@@ -71,7 +72,7 @@ function createAiTeam(ctx) {
       linkChecks, invoices, promos, promoRedemptions, aiApprovals,
       youtubeConfigured: !!process.env.YOUTUBE_API_KEY,
       system: {
-        version: version || '11.0.0', dbMode: db?.mode || store.mode,
+        version: version || '11.0.2', dbMode: db?.mode || store.mode,
         dbDegraded: !!db?.degraded, saver: !!db?.saver,
         stripeConfigured: !!process.env.STRIPE_SECRET_KEY,
       },
@@ -107,12 +108,16 @@ function createAiTeam(ctx) {
       return { kind: 'approve_ad', adId: ad?.id || null, adTitle: ad?.title || null };
     }
     if (action === 'publish') {
-      const p = (report?.proposals || []).find((x) => x.kind === 'publish_offer');
-      return p ? { kind: 'publish_offer', ...p.payload }
-        : { kind: 'publish_offer', title: '🎉 Telnexa Premium', text: 'Premium channels, background play and ad-free viewing.', ctaUrl: '/profile', ctaText: 'Start Free Trial', offerKind: 'offer' };
+      // v11.2: only explicit homepage/offer/banner publish may publish.
+      if (!v112.explicitPublishIntent(t)) {
+        return { kind: 'internal_report', note: 'Report/draft only — approving saves it internally, nothing is published to homepage offers.' };
+      }
+      const p = (report?.proposals || []).find((x) => ['publish_offer', 'draft_offer'].includes(x.kind));
+      return p ? { kind: 'publish_offer', explicitPublish: true, ...p.payload }
+        : { kind: 'publish_offer', explicitPublish: true, title: '🎉 Telnexa Premium', text: 'Premium channels, background play and ad-free viewing.', ctaUrl: '/profile', ctaText: 'Start Free Trial', offerKind: 'offer' };
     }
     if (action === 'post') {
-      const p = (report?.proposals || []).find((x) => x.kind === 'post_social');
+      const p = (report?.proposals || []).find((x) => ['post_social', 'draft_social'].includes(x.kind));
       return { kind: 'post_social', caption: p?.payload?.caption || 'Your TV. Your channels. #Telnexa' };
     }
     if (action === 'send') {
@@ -177,19 +182,17 @@ function createAiTeam(ctx) {
           label: `${classified.label}: ${team.clean(task.text, 90)}`,
           payload, req,
         }));
-      } else if (profile.autonomy !== 'suggest') {
-        // Proposal-level major actions (publish/post/send/approve ad)
-        // also wait in the inbox; suggest mode only reports them.
-        for (const p of (report.proposals || []).slice(0, 3)) {
-          if (['publish_offer', 'post_social', 'send_message', 'approve_ad'].includes(p.kind)) {
-            // eslint-disable-next-line no-await-in-loop
-            approvals.push(await raiseApproval({
-              task, profile, action: p.kind, label: p.label,
-              payload: { kind: p.kind, ...(p.payload || {}) }, req,
-            }));
-          }
-        }
       }
+      // v11.2: report/draft proposals are INTERNAL only. They never
+      // raise a publish approval and approving a report can never
+      // create a homepage offer. Only an explicit major task above
+      // (e.g. "publish homepage offer") waits in the Approval Inbox.
+      await store.v8Create('ai_reports', {
+        taskId: task.id, employeeKey: profile.key, employeeName: profile.name,
+        title: report.title, summary: report.summary, lines: report.lines || [],
+        proposals: report.proposals || [], metrics: report.metrics || {},
+        visibility: 'internal', published: false, createdAt: nowIso(),
+      }).catch(() => null);
       // Optional AI brain polish — facts only, fallback is the report.
       let aiSummary = null;
       if (adminV8.settings().ai?.smartBrain !== false && v105.aiStatus().providers.length) {
@@ -313,13 +316,19 @@ function createAiTeam(ctx) {
   async function executeApproval(approval, req) {
     const p = approval.payload || {};
     const kind = p.kind || approval.action;
+    if (kind === 'internal_report' || kind === 'draft_offer' || kind === 'draft_social') {
+      return { executed: false, note: 'Approved as internal report/draft only — nothing published to homepage offers, nothing posted.' };
+    }
     if (kind === 'publish_offer') {
+      if (!v112.approvalPublishes(approval)) {
+        return { executed: false, note: 'Not an explicit homepage publish — saved internally only, no homepage offer created.' };
+      }
       const offer = await store.v8Create('banners', {
         title: team.clean(p.title, 120) || 'Telnexa Premium',
         text: team.clean(p.text, 500), kind: p.offerKind || p.kind2 || 'offer',
         audience: 'all', enabled: true, linkUrl: p.ctaUrl || '/profile',
         ctaLabel: p.ctaText || 'Open', bg: '#5b21b6', fg: '#ffffff',
-        createdBy: req.user.id, source: 'ai-team',
+        createdBy: req.user.id, source: 'ai-team', explicitPublish: true,
       });
       return { executed: true, note: `Offer published to homepage offers (${offer.id}).` };
     }
@@ -382,8 +391,19 @@ function createAiTeam(ctx) {
   app.get('/api/admin/ai-team', ...view, wrap(async (req, res) => {
     // DB saver: admin-open piggyback (no extra polling job).
     await maybeDaily('admin-open').catch(() => null);
-    const [all, tasks, approvals, activityRows] = await Promise.all([
-      profiles(), list('ai_tasks'), list('ai_approvals'), list('ai_activity'),
+    // v11.2 cleanup: auto-hide mistaken AI-report homepage offers
+    // (source ai-team without explicit publish). Reversible in
+    // Admin → Homepage offers (re-enable there if ever wanted).
+    let hiddenLegacyOffers = 0;
+    for (const b of await list('banners')) {
+      if (v112.isLegacyAiOffer(b)) {
+        // eslint-disable-next-line no-await-in-loop
+        await store.v8Update('banners', b.id, { enabled: false, hiddenReason: 'v11.2 AI report cleanup' }).catch(() => null);
+        hiddenLegacyOffers += 1;
+      }
+    }
+    const [all, tasks, approvals, activityRows, reports] = await Promise.all([
+      profiles(), list('ai_tasks'), list('ai_approvals'), list('ai_activity'), list('ai_reports'),
     ]);
     const employees = all.map((p) => ({
       ...p, dutyNow: team.isOnDuty(p),
@@ -400,9 +420,10 @@ function createAiTeam(ctx) {
       approvals: approvals.slice(0, 60),
       pendingApprovals: approvals.filter((a) => a.status === 'pending').length,
       activity: activityRows.slice(0, 80),
+      reports: reports.slice(0, 60), hiddenLegacyOffers,
       scopes: team.SCOPES, autonomyLevels: team.AUTONOMY,
       ai: v105.aiStatus(),
-      guardrails: 'Major actions (publish/post/send/delete/ban/refund/price) always wait in the Approval Inbox. Safe auto work is report/draft/flag only.',
+      guardrails: 'Reports/drafts are internal only and never publish to homepage offers. Only explicit homepage/offer publish, post, send, delete, ban, refund or price tasks wait in the Approval Inbox.',
     });
   }));
 
@@ -482,6 +503,19 @@ function createAiTeam(ctx) {
     await audit(req, approve ? 'ai_team.approval.approve' : 'ai_team.approval.reject',
       approval.id, { action: approval.action, executed: result.executed });
     res.json({ approval: updated, ...result });
+  }));
+
+  app.post('/api/admin/ai-team/cleanup-offers', ...manage, wrap(async (req, res) => {
+    let hidden = 0;
+    for (const b of await list('banners')) {
+      if (v112.isLegacyAiOffer(b)) {
+        // eslint-disable-next-line no-await-in-loop
+        await store.v8Update('banners', b.id, { enabled: false, hiddenReason: 'v11.2 AI report cleanup' });
+        hidden += 1;
+      }
+    }
+    await audit(req, 'ai_team.cleanup_offers', 'banners', { hidden });
+    res.json({ ok: true, hidden, note: hidden ? `${hidden} mistaken AI homepage offer(s) hidden.` : 'No mistaken AI homepage offers found.' });
   }));
 
   app.post('/api/admin/ai-team/daily', ...manage, wrap(async (req, res) => {

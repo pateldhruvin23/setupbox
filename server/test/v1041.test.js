@@ -56,7 +56,7 @@ test('server: OTP endpoints 404, health clean, email register/login/reset work',
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.0.0');
+    assert.equal(health.version, '11.2.0');
     assert.equal('whatsappOtp' in health, false);
     assert.equal('whatsappOtp' in health.features, false);
     assert.equal('whatsappOtp' in health.flags, false);

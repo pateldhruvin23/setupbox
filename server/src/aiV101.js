@@ -741,7 +741,7 @@ function createAiV101(deps) {
         isPublic: !!req.body?.isPublic,
         category: v10.clean(p.category, 40) || 'General',
         programmingSettings: normalizeProgramming({ enabled: true, shuffle: true, noRepeatHours: 2 }),
-        logoOverlay: { enabled: true, position: 'top-right', sizePct: 10, opacity: 0.92, pill: true },
+        logoOverlay: { enabled: true, position: 'top-right', sizePct: 6, opacity: 0.92, pill: true },
       });
       const seen = new Set();
       let order = 0;

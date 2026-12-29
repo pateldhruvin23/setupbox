@@ -351,7 +351,7 @@ function buildReport(key, snap = {}, taskText = '') {
         ...(top ? [`📌 Based on your channel: ${top.name} (${top.category || 'General'}).`] : ['📌 No channels yet — draft uses Telnexa Premium as the topic.']),
       ],
       proposals: [{
-        kind: 'publish_offer', label: `Publish offer draft: Free Trial — ${topic}`,
+        kind: 'draft_offer', label: `Offer draft (internal, not published): Free Trial — ${topic}`,
         payload: { title: `🎉 Free Trial — ${topic}`, text: 'Premium channels, background play and ad-free viewing on Telnexa.', ctaUrl: '/profile', ctaText: 'Start Free Trial', kind: 'offer' },
       }],
       metrics: { topic, basedOnChannel: top?.name || null },
@@ -376,7 +376,7 @@ function buildReport(key, snap = {}, taskText = '') {
         '🎬 Reel script: 0-2s “TV remote kho gaya?” → 2-6s phone remote tap, channel changes → 6-10s family watching → end “Telnexa — try free”.',
         ...calendar.map((c) => `🗓️ ${c.day}: ${c.idea}`),
       ],
-      proposals: [{ kind: 'post_social', label: 'Post caption draft to Instagram', payload: { caption: 'Your TV. Your channels. Your phone is the remote 📱✨ #Telnexa' } }],
+      proposals: [{ kind: 'draft_social', label: 'Caption draft (internal, not posted)', payload: { caption: 'Your TV. Your channels. Your phone is the remote 📱✨ #Telnexa' } }],
       metrics: { calendar, basedOnShows: picks.length },
     };
   }

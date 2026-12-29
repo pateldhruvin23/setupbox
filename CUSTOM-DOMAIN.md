@@ -48,7 +48,7 @@ either side later without touching the other.
    - `PUBLIC_API_URL` = `https://api.YOUR-DOMAIN` (share-page OG images,
      Stripe webhook URLs shown in Admin)
 4. After it is healthy, check `https://api.YOUR-DOMAIN/api/health`
-   shows `"version":"11.0.0"`, then set Vercel `VITE_API_URL` to
+   shows `"version":"11.0.2"`, then set Vercel `VITE_API_URL` to
    `https://api.YOUR-DOMAIN` and redeploy the frontend.
 
 Order matters: backend first (step 2.3), frontend second — otherwise the
@@ -86,7 +86,7 @@ new domain loads but every API call is CORS-blocked.
 ## 5. Verify (2 minutes)
 
 1. `https://YOUR-DOMAIN` loads, login works, guide shows channels.
-2. `https://api.YOUR-DOMAIN/api/health` → version `11.0.0`, db ok.
+2. `https://api.YOUR-DOMAIN/api/health` → version `11.0.2`, db ok.
 3. Open a share link `/c/CODE` in a private window — preview + OG image.
 4. Register a test account — verification email link points at
    `https://YOUR-DOMAIN`, not the old Vercel URL.
@@ -98,4 +98,4 @@ new domain loads but every API call is CORS-blocked.
 Frontend auto-deploys on push to GitHub (`pateldhruvin23/setupbox`).
 Backend does **not** auto-pull: after the GitHub Actions image build is
 green, create a **new Lightsail deployment** (same env vars) and check
-`/api/health` reports `11.0.0`. No manual SQL, no new required env vars.
+`/api/health` reports `11.0.2`. No manual SQL, no new required env vars.
