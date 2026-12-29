@@ -1,3 +1,21 @@
+# Telnexa v11.3.0 — organised UI + PIN + episode sort (push THIS, includes v11.2.1)
+
+From owner screenshots: checkboxes fixed to 20px with labels beside them
+(Studio/Remote), theme dots round, floating buttons clear of content,
+Jump back in removed, medium offer cards with Read more (broken images
+hidden, duplicates de-duped on display), compact Store cards (logo, name,
+CH number, Free/Premium badge, bell/share icons, + Add, i info modal),
+organised Studio/Advertise/Profile/Admin/AI TEAM/Staff files/Ad
+campaigns, admin top safe-area space, readable analytics charts.
+PIN security: set in Profile (account password to set/change/remove),
+required for Studio + Advertise, 30-min session unlock; first visit
+prompts to set one. Reminders bell + /reminders page shows reminders,
+announcements and offers past-to-now. Shows auto-organise by Ep /
+Episode / E01 / S01E05 / Part number (Studio button + auto on add/sync).
+PIN column auto-migrates — no manual SQL, no new env vars, SW
+`telnexa-shell-v27`. Deploy: unzip in Downloads, push, Actions green,
+NEW Lightsail deployment, hard-refresh. Keep `server/.env`.
+
 # Telnexa v11.2.1 — pixel UI polish (push THIS, includes v11.2.0)
 
 UI-only polish pass from a full route/size audit (phone 390, tablet

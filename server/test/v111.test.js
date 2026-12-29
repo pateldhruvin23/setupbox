@@ -1,4 +1,4 @@
-/* Telnexa v11.2.1 — advance UX surprise. */
+/* Telnexa v11.3.0 — advance UX surprise. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,14 +7,14 @@ const root = path.join(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 const { defaultGlobalSettings, normalizeGlobalSettings } = require('../src/v81');
 
-test('version 11.2.1 + SW v26 + v111 css last', () => {
+test('version 11.3.0 + SW v26 + v111 css last', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.2.1', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.3.0', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v26/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v27/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v111.css') > main.indexOf('ui-v1102.css'));
-  assert.match(read('server/src/index.js'), /VERSION = '11\.2\.1'/);
+  assert.match(read('server/src/index.js'), /VERSION = '11\.3\.0'/);
   assert.match(read('server/src/index.js'), /advanceUxV111: true/);
 });
 

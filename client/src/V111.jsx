@@ -317,7 +317,7 @@ export function InstallPolish() {
 export default function V111({ user }) {
   return (<>
     <OfflineBanner />
-    <JumpBackIn user={user} />
+    {/* v11.3: Jump back in removed from home at owner's request */}
     <CommandPalette user={user} />
     <WelcomeTour />
     <InstallPolish />

@@ -121,7 +121,7 @@ function memoryStore() {
         resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null,
         banned: false, captionsEnabled: false, notificationPrefs: null,
         staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null,
-        staffMeta: null, ...u,
+        staffMeta: null, accessPinHash: null, ...u,
       };
       row.banned = !!row.banned;
       row.captionsEnabled = !!row.captionsEnabled;
@@ -768,6 +768,8 @@ ALTER TABLE shows ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
 -- tables (id + data + timestamps) for roles/tasks/attendance/chat/
 -- approvals/banners/flags/alerts/search logs/trusted devices.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS staff_meta TEXT;
+-- v11.3: Studio/Advertise access PIN (bcrypt hash only).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS access_pin_hash TEXT;
 CREATE TABLE IF NOT EXISTS staff_roles (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS staff_tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS attendance_records (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -917,7 +919,7 @@ function pgStore(connectionString) {
     staffPreset: r.staff_preset || null,
     staffSuspended: !!r.staff_suspended,
     lastActiveAt: r.last_active_at || null,
-    staffMeta: parseJson(r.staff_meta),
+    staffMeta: parseJson(r.staff_meta), accessPinHash: r.access_pin_hash || null,
   });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
@@ -1125,8 +1127,8 @@ function pgStore(connectionString) {
         searchLogsDeleted, alertsDeleted, chatAttachmentsStripped };
     },
     async createUser(u) {
-      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta,access_pin_hash)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
         [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
           u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
           Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
@@ -1136,7 +1138,7 @@ function pgStore(connectionString) {
           u.notificationPrefs ? JSON.stringify(normalizePrefs(u.notificationPrefs)) : null,
           u.staffPermissions ? JSON.stringify(u.staffPermissions) : null,
           u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null,
-          u.staffMeta ? JSON.stringify(u.staffMeta) : null]));
+          u.staffMeta ? JSON.stringify(u.staffMeta) : null, u.accessPinHash || null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
@@ -1154,7 +1156,7 @@ function pgStore(connectionString) {
           avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
           verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14,
           banned=$15, captions_enabled=$16, notification_prefs=$17,
-          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22
+          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22, access_pin_hash=$23
         WHERE id=$1 RETURNING *`,
         [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
           n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
@@ -1165,7 +1167,7 @@ function pgStore(connectionString) {
           n.notificationPrefs ? JSON.stringify(normalizePrefs(n.notificationPrefs)) : null,
           n.staffPermissions ? JSON.stringify(n.staffPermissions) : null,
           n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null,
-          n.staffMeta ? JSON.stringify(n.staffMeta) : null]));
+          n.staffMeta ? JSON.stringify(n.staffMeta) : null, n.accessPinHash || null]));
     },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',

@@ -23,7 +23,7 @@ function Bars({ byDay }) {
 export function AdvertiserDashboard({ mine, reload, pay, bypass, canBypass, setMsg }) {
   const [invoice, setInvoice] = useState(null);
   if (!mine?.length) {
-    return <p className="adv-sub">No ads yet — your first campaign will appear here with live views, clicks, CTR and invoice.</p>;
+    return <div className="ad-empty"><strong>📺 No campaigns yet</strong><p className="adv-sub">Apply above and your campaign will appear here with live views, clicks, CTR, spent amount and invoice.</p></div>;
   }
   const act = async (fn, msg) => {
     try { await fn(); if (msg) setMsg(msg); reload(); } catch (e) { setMsg(e.message); }

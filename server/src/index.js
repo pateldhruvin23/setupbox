@@ -43,7 +43,8 @@ const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
-const VERSION = '11.2.1';
+const episodeSort = require('./episodeSort');
+const VERSION = '11.3.0';
 const v81 = require('./v81');
 const v112 = require('./v112');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
@@ -156,6 +157,7 @@ const publicUser = (u) => ({
   subtitleLang: ['off', 'en', 'hi', 'gu'].includes(u.staffMeta?.subtitleLang)
     ? u.staffMeta.subtitleLang : 'off',
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
+  hasAccessPin: !!u.accessPinHash, // v11.3 PIN gate (hash never sent)
 });
 
 /* ---------- admin + employees (v6 / v6.1) ---------- */
@@ -1467,6 +1469,36 @@ app.patch('/api/profile', auth, wrap(async (req, res) => {
   res.json({ user: publicUser(user) });
 }));
 
+
+/* ---------- v11.3 Studio/Advertise access PIN ---------- */
+const validPin = (p) => /^\d{4,6}$/.test(String(p || ''));
+app.get('/api/profile/pin', auth, wrap(async (req, res) => {
+  res.json({ hasPin: !!req.dbUser.accessPinHash });
+}));
+app.post('/api/profile/pin', auth, authRateLimit, wrap(async (req, res) => {
+  const { password, pin } = req.body || {};
+  if (!validPin(pin)) throw fail(400, 'PIN must be 4 to 6 digits');
+  if (!(await bcrypt.compare(String(password || ''), req.dbUser.passwordHash))) {
+    throw fail(401, 'Account password is wrong');
+  }
+  const user = await store.updateUser(req.user.id, { accessPinHash: await bcrypt.hash(String(pin), 10) });
+  res.json({ ok: true, hasPin: true, user: publicUser(user), message: 'PIN saved. Studio and Advertise now ask for this PIN.' });
+}));
+app.delete('/api/profile/pin', auth, authRateLimit, wrap(async (req, res) => {
+  if (!(await bcrypt.compare(String(req.body?.password || ''), req.dbUser.passwordHash))) {
+    throw fail(401, 'Account password is wrong');
+  }
+  const user = await store.updateUser(req.user.id, { accessPinHash: null });
+  res.json({ ok: true, hasPin: false, user: publicUser(user), message: 'PIN removed.' });
+}));
+app.post('/api/profile/pin/verify', auth, authRateLimit, wrap(async (req, res) => {
+  if (!req.dbUser.accessPinHash) throw fail(409, 'No PIN set yet — set one in Profile', 'pin_not_set');
+  if (!(await bcrypt.compare(String(req.body?.pin || ''), req.dbUser.accessPinHash))) {
+    throw fail(401, 'Wrong PIN');
+  }
+  res.json({ ok: true, unlocked: true });
+}));
+
 app.post('/api/profile/change-password', auth, wrap(async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!(await bcrypt.compare(String(currentPassword || ''), req.dbUser.passwordHash))) {
@@ -2149,7 +2181,8 @@ app.post('/api/channels/:id/shows', auth, wrap(async (req, res) => {
   // way sort_order is rewritten 0..n-1 in final order.
   const orderedIds = existing.map((x) => x.id);
   orderedIds.splice(position === null ? orderedIds.length : Math.min(position, orderedIds.length), 0, show.id);
-  const shows = await store.reorderShows(req.params.id, orderedIds);
+  let shows = await store.reorderShows(req.params.id, orderedIds);
+  if (position === null) shows = await autoOrganiseShows(req.params.id);
   show = shows.find((x) => x.id === show.id) || show;
   await emitShowUpdated(req.params.id, { show, shows });
   res.status(201).json({ show: publicShow(show), shows: publicShows(shows) });
@@ -2215,13 +2248,30 @@ app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
     position === null ? orderedIds.length : Math.min(position, orderedIds.length),
     0, ...added.map((x) => x.id),
   );
-  const shows = added.length ? await store.reorderShows(req.params.id, orderedIds) : existing;
+  let shows = added.length ? await store.reorderShows(req.params.id, orderedIds) : existing;
+  if (added.length && position === null) shows = await autoOrganiseShows(req.params.id);
   const addedFinal = added.map((x) => shows.find((y) => y.id === x.id) || x);
   if (added.length) await emitShowUpdated(req.params.id, { shows, added: addedFinal });
   res.status(201).json({
     added: publicShows(addedFinal), addedCount: addedFinal.length,
     skipped, skippedCount: skipped.length, shows: publicShows(shows),
   });
+}));
+
+// v11.3: auto-organise by Ep/Episode/E01/Part number in titles.
+async function autoOrganiseShows(channelId) {
+  const all = await store.listShows(channelId);
+  if (!episodeSort.hasEpisodeNumbers(all)) return all;
+  const sorted = episodeSort.sortShowsByEpisode(all);
+  if (sorted.every((s, i) => s.id === all[i].id)) return all;
+  return store.reorderShows(channelId, sorted.map((s) => s.id));
+}
+app.post('/api/channels/:id/shows/auto-organise', auth, wrap(async (req, res) => {
+  await requireChannelRole(req.user.id, req.params.id, 'editor');
+  const shows = await autoOrganiseShows(req.params.id);
+  await emitShowUpdated(req.params.id, { shows, reordered: true });
+  res.json({ ok: true, shows: publicShows(shows),
+    message: 'Shows organised by episode / part number.' });
 }));
 
 // Persist a new show order (owner/editor only). Listed shows get
@@ -2308,6 +2358,7 @@ const ytSync = createSyncEngine({
   store,
   fetchUploads: (follow) => fetchLatestUploads(follow),
   onAdded: async ({ follow, channel, added, pruned, shows, initial }) => {
+    if (added.length) shows = await autoOrganiseShows(channel.id).catch(() => shows);
     await emitShowUpdated(channel.id, { shows, added, autoSync: true });
     await emitFollowUpdated(follow);
     if (!initial && added.length && follow.notifications) {
@@ -2441,6 +2492,7 @@ app.post('/api/channels/:id/youtube-follows/:followId/sync', auth, wrap(async (r
   await requireChannelRole(req.user.id, req.params.id, 'editor');
   const follow = await getFollowOr404(req.params.id, req.params.followId);
   const result = await ytSync.syncFollow(follow, { manual: true });
+  if (result.added?.length) await autoOrganiseShows(req.params.id).catch(() => {});
   await emitFollowUpdated(result.follow);
   res.json({
     follow: publicFollow(result.follow),
@@ -2543,6 +2595,38 @@ app.delete('/api/reminders/:id', auth, wrap(async (req, res) => {
   if (!reminder || reminder.userId !== req.user.id) throw fail(404, 'Reminder not found');
   await store.deleteReminder(req.params.id);
   res.json({ ok: true });
+}));
+
+
+/* v11.3 inbox: announcements + offers + reminders, past to now. */
+app.get('/api/inbox', auth, wrap(async (req, res) => {
+  const [reminders, announcements, banners] = await Promise.all([
+    store.listReminders(req.user.id),
+    store.listAnnouncements(100).catch(() => []),
+    store.v8List('banners').catch(() => []),
+  ]);
+  const enriched = await Promise.all(reminders.map(enrichReminder));
+  const items = [
+    ...enriched.map((r) => ({
+      id: `reminder-${r.id}`, kind: 'reminder', title: r.showTitle || 'Show reminder',
+      text: `${r.channelName || ''}${r.nextStartsAt ? ` · starts ${new Date(r.nextStartsAt).toISOString()}` : ''} · ${r.minutesBefore} min before`,
+      createdAt: r.createdAt, reminder: r,
+    })),
+    ...(announcements || []).map((a) => ({
+      id: `announcement-${a.id}`, kind: 'announcement', title: a.title, text: a.body || '',
+      url: a.url || '/', createdAt: a.createdAt,
+    })),
+    ...(banners || [])
+      .filter((b) => ['offer', 'ad', 'announcement'].includes(b.kind))
+      .map((b) => ({
+        id: `offer-${b.id}`, kind: b.kind, title: b.title, text: b.text || b.body || '',
+        url: b.linkUrl || '', ctaLabel: b.ctaLabel || '', mediaUrl: b.mediaUrl || '',
+        mediaType: b.mediaType || 'image', bg: b.bg || '', fg: b.fg || '',
+        startsAt: b.startsAt || null, endsAt: b.endsAt || null,
+        createdAt: b.createdAt || b.startsAt || null,
+      })),
+  ].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  res.json({ items, reminders: enriched, announcements, offers: items.filter((i) => i.kind !== 'reminder') });
 }));
 
 /* ---------- TVs, pairing, playback ---------- */

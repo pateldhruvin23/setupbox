@@ -44,6 +44,7 @@ import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePa
 import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 import V111 from './V111.jsx';
+import { PinGate, PinSettings, RemindersPage, cleanBrand } from './V113.jsx';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -358,12 +359,14 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
   const [bellOpen, setBellOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reminders, setReminders] = useState([]);
+  const [inboxItems, setInboxItems] = useState([]);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(null);
 
   const loadReminders = useCallback(() => {
     if (!user) return;
     api('/api/reminders').then((d) => setReminders(d.reminders || [])).catch(() => {});
+    api('/api/inbox').then((d) => setInboxItems((d.items || []).filter((i) => i.kind !== 'reminder').slice(0, 4))).catch(() => {});
   }, [user]);
   useEffect(loadReminders, [loadReminders]);
   useEffect(() => { setMenuOpen(false); setBellOpen(false); }, [pathname]);
@@ -427,8 +430,15 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
       </button>
       {bellOpen && (
         <div className="bell-panel" role="dialog" aria-label="Your reminders">
-          <h3>Reminders</h3>
-          {reminders.length === 0 && <p className="muted small">No reminders yet. Tap the bell next to an upcoming show in the Guide.</p>}
+          <h3>Reminders &amp; updates</h3>
+          {reminders.length === 0 && inboxItems.length === 0 && <p className="muted small">Nothing yet. Tap the bell next to an upcoming show in the Guide.</p>}
+          {inboxItems.map((i) => (
+            <div key={i.id} className="reminder-row inbox-mini">
+              <span className="guide-name">{i.kind === 'announcement' ? '📣' : '🎁'} {cleanBrand(i.title)}
+                <small className="clamp-2">{cleanBrand(i.text)}</small>
+              </span>
+            </div>
+          ))}
           {reminders.map((r) => (
             <div key={r.id} className="reminder-row">
               <span className="guide-name">{r.showTitle}
@@ -445,6 +455,7 @@ function Nav({ user, setUser, theme, onTheme, installPrompt, onInstall, isPhone 
               Enable browser notifications
             </button>
           )}
+          <Link className="btn btn-primary btn-sm full" to="/reminders" onClick={() => setBellOpen(false)}>See all reminders &amp; updates</Link>
           <p className="muted small">Reminders pop up while the app or browser tab is open.</p>
         </div>
       )}
@@ -982,6 +993,7 @@ function Store({ user }) {
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [info, setInfo] = useState(null);
 
   const load = useCallback((query) => {
     setLoading(true); setError(null);
@@ -1074,40 +1086,62 @@ function Store({ user }) {
         {channels.filter((c) => !c.hiddenFromStore).map((c) => {
           const mine = c.isMine || c.isOwner;
           const added = c.subscribed || (isViewOnly(c) && !mine && c.access);
+          const premium = !!(c.premiumOnly || c.premium_only);
+          const price = c.priceLabel || c.price || null;
           return (
-            <article key={c.id} className="store-card">
-              <div className="store-card-head">
-                <Logo channel={c} size={54} />
-                <div>
-                  <h2>{c.channelNumber != null && <span className="epg-num">{c.channelNumber}</span>} {c.name}</h2>
-                  <p className="muted small">by {c.ownerName || 'a Telnexa user'} · {c.showCount ?? 0} shows</p>
-                  <span className="viewonly-badge">Public · View only</span>
-                  {c.featured && <span className="featured-badge">Featured</span>}
+            <article key={c.id} className="store-card store-card--compact">
+              <div className="store-card-top">
+                <Logo channel={c} size={48} />
+                <div className="store-card-title">
+                  <h2>{c.name}</h2>
+                  <p className="muted small">{c.channelNumber != null ? `CH ${c.channelNumber} · ` : ''}{c.showCount ?? 0} shows{c.category ? ` · ${c.category}` : ''}</p>
                 </div>
-                {user && <ChannelBell channelId={c.id} channelName={c.name} />}
+                <span className={`plan-badge ${premium ? 'premium' : 'free'}`}>
+                  {premium ? `Premium${price ? ` · ${price}` : ''}` : 'Free'}
+                </span>
               </div>
-              <p className="muted">{c.description || 'No description.'}</p>
-              {mine ? (
-                <button className="btn btn-ghost full" disabled>Your channel</button>
-              ) : !user ? (
-                <Link className="btn btn-primary full" to="/login">Login to add</Link>
-              ) : added ? (
-                <div className="store-added">
-                  <span className="added-pill"><Icon d={I.check} size={15} /> Added to my channels</span>
-                  <button className="btn btn-danger-ghost full" disabled={busyId === c.id} onClick={() => remove(c)}>
-                    {busyId === c.id ? 'Removing…' : 'Remove'}
-                  </button>
-                </div>
-              ) : (
-                <button className="btn btn-primary full" disabled={busyId === c.id} onClick={() => add(c)}>
-                  {busyId === c.id ? 'Adding…' : 'Add to my channels'}
-                </button>
-              )}
-              <ShareMenu channel={c} className="btn btn-glass full" label="Share channel" />
+              <div className="store-card-actions">
+                {mine ? (
+                  <span className="added-pill" title="Your channel">✓ Yours</span>
+                ) : !user ? (
+                  <Link className="store-add-btn" to="/login?next=%2Fstore" aria-label={`Login to add ${c.name}`}>＋ Add</Link>
+                ) : added ? (
+                  <button type="button" className="store-add-btn added" disabled={busyId === c.id}
+                    title="Added — tap to remove" aria-label={`${c.name} added, tap to remove`}
+                    onClick={() => remove(c)}>{busyId === c.id ? '…' : '✓ Added'}</button>
+                ) : (
+                  <button type="button" className="store-add-btn" disabled={busyId === c.id}
+                    aria-label={`Add ${c.name} to my channels`} onClick={() => add(c)}>
+                    {busyId === c.id ? 'Adding…' : '＋ Add'}</button>
+                )}
+                <span className="store-icon-actions">
+                  {user && <ChannelBell channelId={c.id} channelName={c.name} />}
+                  <ShareMenu channel={c} iconOnly className="store-icon-btn" />
+                  <button type="button" className="store-icon-btn" aria-label={`About ${c.name}`}
+                    title="About this channel" onClick={() => setInfo(c)}>i</button>
+                </span>
+              </div>
             </article>
           );
         })}
       </div>
+      {info && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setInfo(null)}>
+          <section className="modal-card store-info" role="dialog" aria-modal="true" aria-label={`About ${info.name}`}
+            onClick={(e) => e.stopPropagation()}>
+            <div className="store-card-top">
+              <Logo channel={info} size={52} />
+              <div className="store-card-title"><h2>{info.name}</h2>
+                <p className="muted small">{info.channelNumber != null ? `Channel ${info.channelNumber} · ` : ''}by {info.ownerName || 'a Telnexa user'} · {info.showCount ?? 0} shows</p></div>
+              <button type="button" className="store-icon-btn" aria-label="Close" onClick={() => setInfo(null)}>×</button>
+            </div>
+            <span className={`plan-badge ${(info.premiumOnly || info.premium_only) ? 'premium' : 'free'}`}>
+              {(info.premiumOnly || info.premium_only) ? 'Premium channel' : 'Free channel'}</span>
+            <p>{cleanBrand(info.description) || 'No description yet.'}</p>
+            <p className="muted small">Public · view-only in your line-up. It stays up to date with the owner's shows.</p>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
@@ -4515,6 +4549,17 @@ function Studio({ user, setUser }) {
 
             {studioTab === 'shows' && <>
             <h3>Shows <span className="count-pill">{selected.shows.length}</span></h3>
+            {canEdit && selected.shows.length > 1 && (
+              <div className="row" style={{ margin: '0 0 8px' }}>
+                <button type="button" className="btn btn-glass" onClick={async () => {
+                  try {
+                    const d = await api(`/api/channels/${selected.channel.id}/shows/auto-organise`, { method: 'POST', body: {} });
+                    setSelected({ ...selected, shows: d.shows }); setNotice(d.message);
+                  } catch (err) { setError(asErr(err)); }
+                }}>🔢 Auto-organise by episode / part</button>
+                <span className="muted small">Ep 1, Episode 2, E03, Part 1… sort automatically; new numbered shows organise on add/sync.</span>
+              </div>
+            )}
             <p className="muted small"><Icon d={I.calendar} size={14} /> Give shows a start time and duration to build a daily repeating schedule — the guide and TV follow it automatically. Shows without a time play in list order — drag, or use ↑ ↓, to reorder any time.</p>
             {selected.shows.length === 0 && <p className="muted">No shows yet — add a video link below and this channel is ready to air.</p>}
             <div className="seg media-filter" role="group" aria-label="Filter shows by type">
@@ -4809,6 +4854,7 @@ function Profile({ user, setUser, theme, onTheme }) {
       </section>
 
       <PremiumPanel user={user} setUser={setUser} />
+      <PinSettings user={user} setUser={setUser} />
       <BackgroundPlayPanel user={user} />
 
       <section className="panel" aria-label="Playback">
@@ -5429,8 +5475,9 @@ export default function App() {
         <Route path="/guide" element={<GuidePage user={user} />} />
         <Route path="/search" element={<SearchPage user={user} />} />
         <Route path="/store" element={<Store user={user} />} />
-        <Route path="/advertise" element={<AdvertisePage user={user} />} />
-        <Route path="/studio" element={<Studio user={user} setUser={setUser} />} />
+        <Route path="/advertise" element={<PinGate user={user} label="Advertise"><AdvertisePage user={user} /></PinGate>} />
+        <Route path="/studio" element={<PinGate user={user} label="Studio"><Studio user={user} setUser={setUser} /></PinGate>} />
+        <Route path="/reminders" element={<RemindersPage user={user} />} />
         <Route path="/admin" element={<Suspense fallback={<PageSkeleton variant="admin" label="Loading admin" />}><AdminPanel user={user} /></Suspense>} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<NotFound />} />

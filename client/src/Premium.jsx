@@ -7,6 +7,7 @@ import { useGlobalSettings } from './globalConfig.js';
 export function HomeOffers({ user }) {
   const settings = useGlobalSettings();
   const [offers, setOffers] = useState([]);
+  const [openId, setOpenId] = useState('');
   useEffect(() => {
     let cancelled = false;
     api('/api/home/offers', getToken() ? {} : { token: '' })
@@ -14,7 +15,13 @@ export function HomeOffers({ user }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [user?.id, user?.isPremium]); // eslint-disable-line
-  if (settings.home?.offers === false || !offers.length) return null;
+  // v11.3: identical duplicate offer cards shown once (data untouched).
+  const seen = new Set();
+  const shown = offers.filter((o) => {
+    const k = `${o.kind}|${o.title}|${o.text || ''}`;
+    if (seen.has(k)) return false; seen.add(k); return true;
+  });
+  if (settings.home?.offers === false || !shown.length) return null;
   return (
     <section className="home-offers" aria-label="Offers and announcements">
       <div className="section-head">
@@ -22,22 +29,29 @@ export function HomeOffers({ user }) {
         <h2>Offers &amp; announcements</h2>
       </div>
       <div className="offers-scroll">
-        {offers.map((o) => (
-          <article key={o.id} className={`offer-card offer-card--${o.kind}`}
+        {shown.map((o) => {
+          const open = openId === o.id;
+          const long = (o.text || '').length > 130;
+          return (
+          <article key={o.id} className={`offer-card offer-card--${o.kind} ${open ? 'open' : ''}`}
             style={{ background: o.bg, color: o.fg }}>
             {o.mediaUrl && (o.mediaType === 'video'
               ? <video src={o.mediaUrl} autoPlay muted loop playsInline />
-              : <img src={o.mediaUrl} alt="" loading="lazy" />)}
+              : <img src={o.mediaUrl} alt="" loading="lazy"
+                  onError={(e) => { e.currentTarget.remove(); }} />)}
             <span className="offer-kind">{o.kind}</span>
             <strong>{o.title}</strong>
-            {o.text && <p>{o.text}</p>}
-            {o.linkUrl && (
-              o.linkUrl.startsWith('/')
-                ? <Link className="btn btn-primary btn-sm" to={o.linkUrl}>{o.ctaLabel || 'Open'}</Link>
-                : <a className="btn btn-primary btn-sm" href={o.linkUrl} target="_blank" rel="noreferrer">{o.ctaLabel || 'Open'}</a>
-            )}
-          </article>
-        ))}
+            {o.text && <p className={open ? '' : 'clamp-3'}>{o.text}</p>}
+            <div className="offer-actions">
+              {long && <button type="button" className="btn btn-glass btn-sm" aria-expanded={open}
+                onClick={() => setOpenId(open ? '' : o.id)}>{open ? 'Show less' : 'Read more'}</button>}
+              {o.linkUrl && (
+                o.linkUrl.startsWith('/')
+                  ? <Link className="btn btn-primary btn-sm" to={o.linkUrl}>{o.ctaLabel || 'Open'}</Link>
+                  : <a className="btn btn-primary btn-sm" href={o.linkUrl} target="_blank" rel="noreferrer">{o.ctaLabel || 'Open'}</a>
+              )}
+            </div>
+          </article>);})}
       </div>
     </section>
   );
@@ -131,7 +145,7 @@ export function PremiumPanel({ user, setUser }) {
           </button>
           {!data.stripeConfigured && (
             <span className="muted small">
-              Online payment is not set up yet (admin: add Stripe keys on Render).
+              Online payment is not set up yet (admin: add Stripe price in Lightsail).
               Promo codes below still work.
             </span>
           )}
