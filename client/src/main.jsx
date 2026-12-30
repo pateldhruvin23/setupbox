@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import { API_BASE } from './api.js';
+import { startR2ViewCounter } from './r2Views.js';
 import './styles.css';
 import './ui-v106.css';
 import './ui-v107.css';
@@ -17,10 +18,12 @@ import './v1121.css'; // v11.2.1 pixel polish
 import './v113.css'; // v11.3.0 organised UI
 import './v1131.css'; // v11.3.1 bell panel + background play
 import './v1132.css'; // v11.3.2 series daily flow
-import './v114.css'; // v11.4.0 legal/security — always last
+import './v114.css'; // v11.4.0 legal/security
+import './v1141.css'; // v11.4.1 R2 free-tier guard — always last
 
 // Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
 // waking the moment the site opens. No UI effect, errors ignored.
+startR2ViewCounter(); // v11.4.1 batched browser Class B estimate
 try { fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {}); } catch { /* ignore */ }
 
 createRoot(document.getElementById('root')).render(
@@ -46,8 +49,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.0') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.4.0');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.1') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.1');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

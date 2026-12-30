@@ -1056,6 +1056,123 @@ export function FlagsTab({ setError, setNotice, can }) {
   );
 }
 
+
+/* ---------- v11.4.1 R2 free-tier guard (usage bars + settings) --- */
+const fmtBytes = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB`
+  : b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.round((b || 0) / 1024)} KB`);
+function R2UsageSection({ usage, busy, act, setMsg, showActions }) {
+  const [thresholds, setThresholds] = useState('');
+  const [guardAt, setGuardAt] = useState('');
+  const [hardGuard, setHardGuard] = useState(true);
+  useEffect(() => {
+    if (usage?.settings) {
+      setThresholds(usage.settings.thresholds.join(', '));
+      setGuardAt(String(usage.settings.guardAtPct));
+      setHardGuard(!!usage.settings.hardGuard);
+    }
+  }, [usage?.settings?.thresholds?.join(','), usage?.settings?.guardAtPct, usage?.settings?.hardGuard]);
+  if (!usage) return null;
+  const bar = (m, usedText, limitText, detail) => (
+    <div className="adm-r2-bar-row" key={m.key}>
+      <div className="adm-r2-bar-head">
+        <strong>{m.label}</strong>
+        <span>{usedText} / {limitText} · {m.pct}%</span>
+      </div>
+      <div className="adm-r2-bar" role="progressbar" aria-valuenow={Math.min(100, m.pct)}
+        aria-valuemin="0" aria-valuemax="100" aria-label={`${m.label} ${m.pct}% of free tier`}>
+        <i className={m.pct >= 95 ? 'bad' : m.pct >= 70 ? 'warn' : ''}
+          style={{ width: `${Math.max(1, Math.min(100, m.pct))}%` }} />
+      </div>
+      <small>{detail}
+        {m.projectedDate ? ` · projected to reach the free limit around ${m.projectedDate}` : ' · no growth rate yet, so no projection'}
+        {m.key !== 'storage' && m.projectedMonthEnd != null
+          ? ` · projected month-end ${fmtNum(m.projectedMonthEnd)}` : ''}
+      </small>
+    </div>
+  );
+  const cf = usage.cloudflare || {};
+  return (
+    <div className="adm-r2-usage">
+      <h4>R2 free-tier guard — {usage.sourceLabel}</h4>
+      <p className="adm-muted adm-small" style={{ margin: '0 0 6px' }}>
+        Free tier: 10 GB storage · 1M Class A (writes)/month · 10M Class B (reads)/month.
+        Alerts at {(usage.settings?.thresholds || [70, 85, 95]).join('/')}%.
+        Ops reset monthly (UTC, now {usage.month}); storage is cumulative.
+        {usage.lastCheckAt ? ` Last check ${fmtDT(usage.lastCheckAt)}.` : ''}
+      </p>
+      {usage.fallbackActive && (
+        <p className="adm-banner adm-banner--error" role="alert">
+          R2 storage guard is ACTIVE{usage.fallbackSince ? ` since ${fmtDT(usage.fallbackSince)}` : ''}:
+          new image uploads are falling back to database storage so R2 stays inside the free tier.
+          The site keeps working. Free up R2 space, upgrade Cloudflare, or turn the guard off below.
+        </p>
+      )}
+      {bar(usage.storage, fmtBytes(usage.storage.used), fmtBytes(usage.storage.limit),
+        `${fmtNum(usage.storage.objectCount)} image(s) Telnexa uploaded to R2 since v11.4.1`)}
+      {bar(usage.classA, fmtNum(usage.classA.used), fmtNum(usage.classA.limit),
+        'Uploads / migration / test probes Telnexa made this month')}
+      {bar(usage.classB, fmtNum(usage.classB.used), fmtNum(usage.classB.limit),
+        `Server reads ${fmtNum(usage.classB.server)} + browser image-load estimate ${fmtNum(usage.classB.browserEstimate)}`)}
+      <p className="adm-muted adm-small">{usage.note}</p>
+      {cf.configured && !cf.error && (
+        <p className="adm-muted adm-small">
+          Cloudflare API ({fmtDT(cf.at)}): storage {fmtBytes(cf.storageBytes || 0)}
+          {cf.storagePct != null ? ` (${cf.storagePct}%)` : ''} · {fmtNum(cf.objectCount || 0)} objects
+          · Class A {fmtNum(cf.classA || 0)} · Class B {fmtNum(cf.classB || 0)} this month.
+        </p>
+      )}
+      {cf.configured && cf.error && (
+        <p className="adm-muted adm-small">Cloudflare API check failed: {cf.error} — showing Telnexa-tracked estimate.</p>
+      )}
+      {!cf.configured && (
+        <p className="adm-muted adm-small">Optional: set CF_API_TOKEN + CF_ACCOUNT_ID on the server for real Cloudflare totals (R2-SETUP.md).</p>
+      )}
+      {showActions && (
+        <>
+          <div className="adm-r2-guard-form">
+            <label className="adm-field">Alert thresholds (%)
+              <input value={thresholds} onChange={(e) => setThresholds(e.target.value)}
+                inputMode="numeric" aria-label="Alert thresholds percent" />
+              <small>Comma list, e.g. 70, 85, 95</small>
+            </label>
+            <label className="adm-field">Hard guard at storage (%)
+              <input value={guardAt} onChange={(e) => setGuardAt(e.target.value)}
+                type="number" min="50" max="100" aria-label="Hard guard at storage percent" />
+              <small>New uploads fall back to DB</small>
+            </label>
+          </div>
+          <Toggle label="Hard guard (stop R2 uploads near the limit)"
+            hint="ON: at the guard % images fall back to database storage; site never breaks"
+            checked={hardGuard} onChange={setHardGuard} />
+          <div className="adm-r2-actions">
+            <button type="button" className="adm-btn adm-btn--primary" disabled={!!busy}
+              onClick={() => act('r2settings', async () => {
+                const d = await api('/api/admin/media/r2-usage/settings', {
+                  method: 'PUT',
+                  body: {
+                    hardGuard,
+                    guardAtPct: Number(guardAt),
+                    thresholds: thresholds.split(',').map((x) => Number(x.trim())).filter(Boolean),
+                  },
+                });
+                setMsg(d.message);
+              })}>
+              {busy === 'r2settings' ? 'Saving…' : 'Save guard settings'}
+            </button>
+            <button type="button" className="adm-btn" disabled={!!busy}
+              onClick={() => act('r2check', async () => {
+                const d = await api('/api/admin/media/r2-usage/check', { method: 'POST', body: {} });
+                setMsg(d.message);
+              })}>
+              {busy === 'r2check' ? 'Checking…' : 'Check R2 usage now'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /* ---------- v11.4.0 Security + R2 images (Health & Security tabs) --- */
 export function SecurityOverviewCard({ setError, showR2Actions = false }) {
   const [data, setData] = useState(null);
@@ -1094,6 +1211,8 @@ export function SecurityOverviewCard({ setError, showR2Actions = false }) {
         {row('PIN lockouts', `${data.counts.pinLockouts} total · ${data.activePinLockouts.length} active now (5 wrong = 15 min)`, data.activePinLockouts.length === 0)}
         {row('Rate limiting', Object.entries(data.rateLimits || {}).map(([k, v]) => `${k}: ${v.blocked} blocked`).join(' · ') || 'on', true)}
       </ul>
+      <R2UsageSection usage={data.r2Usage} busy={busy} act={act} setMsg={setMsg}
+        showActions={showR2Actions} />
       {showR2Actions && (
         <>
           <div className="adm-r2-actions">

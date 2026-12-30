@@ -104,6 +104,8 @@ function memoryStore() {
     'cricket_matches','cricket_follows','takeovers','channel_trailers','ad_campaigns','ad_events',
     'remote_devices','remote_grants','remote_scenes','remote_audit','remote_requests','tv_remote_settings',
     'ai_employees','ai_tasks','ai_approvals','ai_activity','ai_team_state',
+    // v11.4.1: R2 free-tier usage state (single row, id 'main').
+    'r2_usage',
     ];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
@@ -832,7 +834,9 @@ CREATE TABLE IF NOT EXISTS ai_employees (id TEXT PRIMARY KEY, data TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS ai_tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_approvals (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS ai_activity (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
-CREATE TABLE IF NOT EXISTS ai_team_state (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS ai_team_state (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v11.4.1: R2 free-tier guard usage state (auto-migrated, no manual SQL).
+CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -1017,7 +1021,7 @@ function pgStore(connectionString) {
     ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches', ai_refresh_history: 'ai_refresh_history',
     cricket_matches:'cricket_matches',cricket_follows:'cricket_follows',takeovers:'takeovers',channel_trailers:'channel_trailers',ad_campaigns:'ad_campaigns',ad_events:'ad_events',
     remote_devices:'remote_devices',remote_grants:'remote_grants',remote_scenes:'remote_scenes',remote_audit:'remote_audit',remote_requests:'remote_requests',tv_remote_settings:'tv_remote_settings',
-    ai_employees:'ai_employees',ai_tasks:'ai_tasks',ai_approvals:'ai_approvals',ai_activity:'ai_activity',ai_team_state:'ai_team_state',
+    ai_employees:'ai_employees',ai_tasks:'ai_tasks',ai_approvals:'ai_approvals',ai_activity:'ai_activity',ai_team_state:'ai_team_state',r2_usage:'r2_usage',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -1617,6 +1621,11 @@ function withMediaOffload(store) {
     const original = store[method];
     if (typeof original !== 'function') continue;
     store[method] = async (...args) => {
+      // v11.4.1: usage-state writes never carry images; skip the walk
+      // (also avoids any recursion via the usage hook).
+      if ((method === 'v8Create' || method === 'v8Update') && args[0] === 'r2_usage') {
+        return original.apply(store, args);
+      }
       const next = [];
       for (const arg of args) {
         next.push(arg && typeof arg === 'object' ? await mediaStorage.offloadDeep(arg, folder) : arg);

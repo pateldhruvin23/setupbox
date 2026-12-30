@@ -1,4 +1,4 @@
-# Telnexa image storage on Cloudflare R2 (free, images only) — v11.4.0
+# Telnexa image storage on Cloudflare R2 (free, images only) — v11.4.1
 
 Telnexa stores **images only** in R2: channel logos, banners, avatars,
 posters, offer/ad images and staff images. **Videos never go to R2** —
@@ -142,3 +142,40 @@ Admin → System health → **Move existing DB images to R2**.
   object may remain in the bucket until you delete it in Cloudflare.
   Orphaned images are tiny; check bucket size occasionally against
   the 10 GB free limit.
+
+## Free-tier guard — notified before the free tier ends (v11.4.1)
+
+Admin → **System health** → **R2 free-tier guard** shows usage bars for
+the three free limits — **10 GB storage, 1M Class A ops/month,
+10M Class B ops/month** — with % used and a projected date the limit
+is reached at the current rate.
+
+- **What is counted (Telnexa-tracked estimate):** storage bytes of
+  every image Telnexa uploads/moves to R2 (keyed by object, so the
+  same image never counts twice; cumulative, no monthly reset);
+  Class A = uploads/migration/test probes Telnexa makes; Class B =
+  server reads + a **browser estimate** (the site counts image loads
+  from the R2 host and reports one batched count per minute — cached
+  images may not reach R2, so treat Class B as approximate). Ops
+  counters reset each calendar month (UTC). Tracking starts with
+  v11.4.1, so images put in the bucket by other tools are not in the
+  estimate — use the Cloudflare option below for real totals.
+- **Alerts:** at **70%, 85% and 95%** of any limit (editable in the
+  card) the super admin gets an in-app alert + notification, an email
+  (if Brevo/SMTP is configured) and a push (if configured) — once per
+  threshold per month, never repeated spam. A daily check runs on the
+  existing background tick; **Check R2 usage now** runs it immediately.
+- **Hard guard (default ON):** at **95% of storage** (editable) new
+  R2 uploads pause and images fall back to database storage, with a
+  red banner in Admin. The site never breaks and R2 stays inside the
+  free tier until you free space, upgrade Cloudflare, or turn the
+  guard off in the card.
+- **Optional real totals:** set `CF_API_TOKEN` + `CF_ACCOUNT_ID` on
+  Lightsail (new deployment) and the daily check fetches real bucket
+  storage/object/Class A/Class B figures from Cloudflare's GraphQL
+  analytics API, shown under the bars. Create the token at Cloudflare
+  dashboard → My Profile → API Tokens → Create Token with **Account
+  Analytics Read** for your account; `CF_ACCOUNT_ID` is the Account
+  ID on the R2 overview page. Both are server-only secrets — never
+  put them in the frontend or GitHub. Without them everything above
+  still works from Telnexa's own counters.

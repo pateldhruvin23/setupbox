@@ -1,4 +1,4 @@
-/* Telnexa v11.4.0 — bell panel clipping + background play wiring. */
+/* Telnexa v11.4.1 — bell panel clipping + background play wiring. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,15 +7,15 @@ const root = path.join(__dirname, '..', '..');
 const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 const bgImport = () => import(path.join(root, 'client/src/backgroundPlay.js'));
 
-test('version 11.4.0 + SW v28 + v1131 css last', () => {
+test('version 11.4.1 + SW v28 + v1131 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.0', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.1', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v30/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.0'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v31/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.1'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1131.css') > main.indexOf('v113.css'));
-  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.0'/);
+  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.1'/);
 });
 
 test('bell panel fixed inset-inline on phone, never off left edge', () => {

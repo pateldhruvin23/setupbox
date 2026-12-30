@@ -1,3 +1,28 @@
+# Telnexa v11.4.1 — R2 free-tier guard (push THIS, includes v11.4.0)
+
+**Notified before the R2 free tier ends** (10 GB storage, 1M Class A
+ops/month, 10M Class B ops/month). Telnexa tracks its own usage —
+storage bytes of images it uploads/moves to R2 (keyed, never
+double-counted, cumulative), Class A writes, Class B reads (server +
+batched browser image-load estimate) — ops reset monthly (UTC).
+Admin → System health → **R2 free-tier guard**: usage bars with % and
+projected limit date, alert thresholds (default 70/85/95%, editable),
+**Check R2 usage now**. Crossing a threshold alerts the super admin
+in-app + email (Brevo/SMTP if configured) + push (if configured),
+once per threshold per month. **Hard guard default ON:** at 95% of
+storage (editable) new R2 uploads pause and images fall back to
+database storage with an Admin banner — site never breaks, R2 stays
+free. Optional `CF_API_TOKEN` + `CF_ACCOUNT_ID` env adds real
+Cloudflare totals via GraphQL analytics (daily check on the existing
+background tick, quota-saver friendly); without them the card is
+labelled "Telnexa-tracked estimate" (browser Class B is an estimate;
+tracking starts v11.4.1, before R2 goes live). Auto-migrate (new
+`r2_usage` table), no manual SQL, env OPTIONAL, SW
+`telnexa-shell-v31`. Deploy: unzip in Downloads, push, Actions green,
+NEW Lightsail deployment, hard-refresh. Keep `server/.env`. Honest
+limits: real R2/Cloudflare API untested without credentials (parse +
+failure paths unit-tested with fakes); see `R2-SETUP.md`.
+
 # Telnexa v11.4.0 — R2 images-only + security + legal (push THIS, includes v11.3.2)
 
 **Cloudflare R2 free IMAGE storage (optional):** logos, banners,

@@ -1,0 +1,19 @@
+/* v11.4.1 R2 free-tier guard bars (Admin System health) */
+.adm-r2-usage{margin:14px 0 4px;min-width:0}
+.adm-r2-usage h4{margin:0 0 4px}
+.adm-r2-bar-row{margin:10px 0;min-width:0}
+.adm-r2-bar-head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between}
+.adm-r2-bar-head strong{min-width:0;overflow-wrap:anywhere}
+.adm-r2-bar-head span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-r2-bar{height:12px;border-radius:999px;background:rgba(15,60,80,.12);overflow:hidden;margin:4px 0}
+.adm-r2-bar i{display:block;height:100%;border-radius:999px;background:#0e9f6e;transition:width .4s ease}
+.adm-r2-bar i.warn{background:#d97706}
+.adm-r2-bar i.bad{background:#dc2626}
+.adm-r2-bar-row small{display:block;opacity:.78;line-height:1.45;overflow-wrap:anywhere}
+.adm-r2-guard-form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:12px 0 4px}
+.adm-r2-guard-form .adm-field{flex:1 1 150px;min-width:0;margin:0}
+.adm-r2-guard-form input{width:100%;box-sizing:border-box}
+@media (max-width:560px){
+  .adm-r2-guard-form{flex-direction:column;align-items:stretch}
+  .adm-r2-bar-head span{white-space:normal}
+}

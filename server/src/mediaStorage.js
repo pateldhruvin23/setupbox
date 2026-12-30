@@ -54,6 +54,7 @@ function status() {
     configured: configured(), provider: providerOf(c),
     imagesOnly: true, maxImageKb: Math.round(maxImageBytes() / 1024),
     publicBaseConfigured: !!c.publicBaseUrl,
+    guardActive: !!guardReason(), // v11.4.1 free-tier hard guard
   };
 }
 /** Admin-only detail (bucket name is fine behind admin auth). */
@@ -130,6 +131,16 @@ function signedPutRequest({ key, body, contentType, now = new Date() }) {
 }
 
 let fetchImpl = (...args) => fetch(...args);
+/* v11.4.1 R2 free-tier guard hooks (wired in index.js to r2Usage):
+ * guardCheck() -> reason string when uploads must fall back to the DB;
+ * usageHook({key, bytes, ok}) counts every PUT attempt (Class A) and
+ * successful object bytes (storage). Both fail soft. */
+let guardCheck = null;
+let usageHook = null;
+const setGuardCheck = (fn) => { guardCheck = fn || null; };
+const setUsageHook = (fn) => { usageHook = fn || null; };
+const guardReason = () => { try { return guardCheck ? guardCheck() : null; } catch { return null; } };
+const noteUsage = (u) => { try { if (usageHook) usageHook(u); } catch { /* never break upload */ } };
 const _setFetchForTest = (fn) => { fetchImpl = fn || ((...args) => fetch(...args)); };
 
 /**
@@ -144,6 +155,9 @@ const _setFetchForTest = (fn) => { fetchImpl = fn || ((...args) => fetch(...args
  */
 async function maybeStoreDataUrl(value, folder = 'media') {
   if (!configured() || !isDataUrl(value) || value.length <= 2048) return value;
+  // v11.4.1 hard guard: near the R2 free-tier storage limit, keep the
+  // image in the database instead — site keeps working, R2 stays free.
+  if (guardReason()) return value;
   const decoded = decodeDataUrl(value);
   if (!decoded || !decoded.buffer.length) return value;
   if (!isImageType(decoded.contentType)) return value; // video/doc: never R2
@@ -168,6 +182,11 @@ async function uploadImageDataUrl(value, folder = 'media', { force = false } = {
     err.status = 400; err.code = 'r2_images_only'; throw err;
   }
   if (!force && value.length <= 2048) return value;
+  const blocked = guardReason();
+  if (blocked) {
+    const err = new Error(`${blocked} — new R2 uploads are paused by the free-tier guard and images fall back to database storage. See Admin → System health → R2 free-tier guard.`);
+    err.status = 409; err.code = 'r2_guard_fallback'; throw err;
+  }
   return putImage(decoded, folder);
 }
 
@@ -187,16 +206,19 @@ async function putImage(decoded, folder) {
   try {
     res = await fetchImpl(url, { method: 'PUT', headers, body: decoded.buffer });
   } catch (e) {
+    noteUsage({ key, bytes: decoded.buffer.length, ok: false });
     const err = new Error(`Image storage upload failed (network): ${e.message}. Check MEDIA_S3_* settings on the server.`);
     err.status = 502; err.code = 'media_storage_failed';
     throw err;
   }
   if (!res.ok) {
+    noteUsage({ key, bytes: decoded.buffer.length, ok: false });
     const detail = typeof res.text === 'function' ? String(await res.text().catch(() => '')).slice(0, 200) : '';
     const err = new Error(`Image storage upload failed (HTTP ${res.status}). Check bucket name, region and access keys. ${detail}`.trim());
     err.status = 502; err.code = 'media_storage_failed';
     throw err;
   }
+  noteUsage({ key, bytes: decoded.buffer.length, ok: true });
   return publicUrl;
 }
 
@@ -221,5 +243,5 @@ async function offloadDeep(value, folder = 'media', seen = new Set()) {
 module.exports = {
   configured, status, adminStatus, maybeStoreDataUrl, uploadImageDataUrl,
   offloadDeep, signedPutRequest, extFor, isImageType, maxImageBytes,
-  IMAGE_TYPES, _setFetchForTest,
+  IMAGE_TYPES, _setFetchForTest, setGuardCheck, setUsageHook, guardReason, cfg,
 };

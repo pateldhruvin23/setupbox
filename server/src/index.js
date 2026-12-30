@@ -21,7 +21,7 @@ const {
   SOURCE_TYPES, normalizeSourceType, normalizeMediaType,
   resolveShowSource, titleFromSourceUrl,
 } = require('./sources');
-const { emailProvider, emailConfigured, sendLinkEmail: sendProviderLinkEmail } = require('./email');
+const { emailProvider, emailConfigured, sendLinkEmail: sendProviderLinkEmail, sendPlainEmail } = require('./email');
 const {
   normalizeFollowSettings, fetchLatestUploads, createSyncEngine, syncIntervalMinutes,
 } = require('./ytSync');
@@ -44,10 +44,11 @@ const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const security = require('./security');
 const { migrateDbImagesToR2 } = require('./r2Migrate');
+const { createR2UsageTracker } = require('./r2Usage');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
 const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.4.0';
+const VERSION = '11.4.1';
 const LEGAL_UPDATED = '30 December 2026';
 const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
@@ -369,6 +370,49 @@ async function sendLinkEmail(to, subject, link, intro) {
   }
   return false;
 }
+
+/* ---------- v11.4.1 R2 free-tier guard ---------- */
+// Notify super admins BEFORE the R2 free tier ends (70/85/95% default):
+// in-app alert row + socket notice, email (Brevo/SMTP if configured),
+// push (if configured). Once per threshold per month (r2Usage dedupe).
+async function notifyR2Alert(alert) {
+  const users = await store.listAllUsers('', 10000).catch(() => []);
+  const supers = users.filter((u) => isSuperAdmin(u) || isAdminEmail(u.email));
+  await store.v8Create('alerts', {
+    type: 'r2_usage', severity: alert.threshold >= 95 ? 'critical' : 'warning',
+    title: alert.title, body: alert.body, metric: alert.metric,
+    threshold: alert.threshold, pct: alert.pct,
+    acknowledgedAt: null, acknowledgedBy: null,
+  }).catch((e) => console.error('[r2-usage] alert row failed:', e.message));
+  for (const u of supers) {
+    io.to(`user:${u.id}`).emit('notification:staff',
+      { title: alert.title, body: alert.body, url: '/admin' });
+  }
+  if (supers.length) {
+    await sendPushToUsers(supers.map((u) => u.id),
+      { title: alert.title, body: alert.body, url: '/admin' }, null);
+  }
+  if (emailConfigured()) {
+    const emails = [...new Set([...adminEmails(), ...supers.map((u) => u.email)])];
+    for (const to of emails) {
+      // eslint-disable-next-line no-await-in-loop
+      await sendPlainEmail({ to, subject: `Telnexa: ${alert.title}`,
+        text: `${alert.body}\n\nAdmin: ${appUrl()}/admin (System health → R2 free-tier guard)` })
+        .catch(() => false);
+    }
+  }
+  console.warn(`[r2-usage] ${alert.title} — ${alert.body}`);
+}
+const r2Usage = createR2UsageTracker({
+  store, notify: notifyR2Alert,
+  bucketName: () => mediaStorage.adminStatus().bucket || '',
+});
+mediaStorage.setGuardCheck(() => r2Usage.guardReason());
+mediaStorage.setUsageHook((u) => r2Usage.recordUpload(u));
+const r2UsageSummary = () => r2Usage.summary({
+  configured: mediaStorage.configured(),
+  provider: mediaStorage.status().provider,
+});
 
 async function issueVerification(user) {
   const token = newToken();
@@ -1299,7 +1343,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, securityHeaders: true, apiProtection: true, legalPages: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -1310,7 +1354,13 @@ app.get('/api/health', (_req, res) => res
 /* ---------- v10.2 cached media references (egress saver) ---------- */
 function sendMedia(req, res, value) {
   if (!value) return res.status(404).json({ error: 'Media not found' });
-  if (!dbSaver.isDataUrl(value)) return res.redirect(302, value);
+  if (!dbSaver.isDataUrl(value)) {
+    // Redirect to an R2-hosted image: browser GET = 1 Class B op.
+    if (/r2\.dev|r2\.cloudflarestorage\.com|\/setupbox\//.test(value)) {
+      r2Usage.recordServerClassB(1);
+    }
+    return res.redirect(302, value);
+  }
   const decoded = dbSaver.decodeDataUrl(value);
   if (!decoded) return res.status(404).json({ error: 'Media not found' });
   const etag = `"${mediaRefs.versionOf(value)}-${decoded.buffer.length}"`;
@@ -1411,6 +1461,7 @@ app.get('/api/admin/security/overview', auth, requireHealthOrSecurity, wrap(asyn
     version: VERSION,
     headers: security.headersStatus(),
     r2: mediaStorage.adminStatus(),
+    r2Usage: await r2UsageSummary().catch(() => null),
     rateLimits: security.rateLimitStats(),
     counts: {
       failedLogins: count('login_failed'), newDeviceLogins: count('login_new_device'),
@@ -1438,6 +1489,37 @@ app.post('/api/admin/media/migrate-images', auth, requireSuperAdmin, wrap(async 
   }).catch(() => {});
   res.json({ ok: true, report, r2: mediaStorage.adminStatus() });
 }));
+
+/* v11.4.1 R2 free-tier guard: usage bars data, settings, manual check,
+ * and the batched browser Class B estimate beacon. */
+app.get('/api/admin/media/r2-usage', auth, requireHealthOrSecurity, wrap(async (_req, res) => {
+  res.json({ ok: true, r2: mediaStorage.adminStatus(), usage: await r2UsageSummary() });
+}));
+app.put('/api/admin/media/r2-usage/settings', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const settings = await r2Usage.updateSettings(req.body || {});
+  await logAdmin(req, 'media.r2_guard_settings', 'media', 'r2', settings).catch(() => {});
+  await r2Usage.evaluateAlerts().catch(() => []);
+  res.json({ ok: true, settings, usage: await r2UsageSummary(),
+    message: 'R2 free-tier guard settings saved.' });
+}));
+app.post('/api/admin/media/r2-usage/check', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const result = await r2Usage.dailyCheck({ force: true });
+  await logAdmin(req, 'media.r2_usage_check', 'media', 'r2',
+    { alerts: result.alerts.length }).catch(() => {});
+  res.json({ ok: true, alertsCreated: result.alerts.length,
+    usage: await r2UsageSummary(),
+    message: result.alerts.length
+      ? `${result.alerts.length} R2 free-tier alert(s) sent to the super admin.`
+      : 'R2 usage checked — no new threshold crossed.' });
+}));
+// Browser <img> loads from the R2 public host are Class B ops the server
+// cannot see; the client beacons one batched count/min (r2Views.js).
+// Count-only, capped, memory-aggregated — no DB write per request.
+const r2ViewsRateLimit = security.createRateLimiter({ name: 'r2-views', windowMs: 60 * 1000, max: 120 });
+app.post('/api/media/r2-views', r2ViewsRateLimit, (req, res) => {
+  const counted = r2Usage.noteBrowserViews(req.body?.count);
+  res.json({ ok: true, counted });
+});
 
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
   const { email, password, name, agreeTerms } = req.body || {};
@@ -3947,6 +4029,9 @@ async function backgroundTick() {
       // AI daily briefing piggybacks on this 5-min admin tick (DB saver).
       await aiTeam.maybeDaily('jobs').catch(() => null);
       await aiTeam.runQueued().catch(() => 0);
+      // v11.4.1 R2 free-tier daily check piggybacks this existing tick
+      // (once per UTC day inside; quota-saver, no extra DB wakeups).
+      await r2Usage.dailyCheck().catch(() => null);
     }
     // 4) v10.10 scheduled remote scenes (London wall clock, once/minute;
     // rides the existing tick — no extra DB polling job).
@@ -4322,6 +4407,7 @@ async function initDatabase() {
       } catch { /* wake stats are best-effort */ }
     }
     await adminV8.loadFlags();
+    await r2Usage.load().catch(() => null); // v11.4.1 guard state before uploads
     await seedDemo();
     await promoteAdminEmails();
     const wasDegraded = !dbReady && dbInitAttempt > 1;

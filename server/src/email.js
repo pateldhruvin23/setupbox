@@ -173,7 +173,34 @@ async function sendLinkEmail({ to, subject, link, intro }, env = process.env, de
   return false;
 }
 
+/** Plain notification email (v11.4.1 R2 free-tier alerts) via the same
+ * Brevo/SMTP providers. Returns true only when a provider accepted it;
+ * never throws, never logs secrets. */
+async function sendPlainEmail({ to, subject, text }, env = process.env, deps = {}) {
+  const provider = emailProvider(env);
+  const body = String(text || '');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#102a33">`
+    + `<h2 style="margin:0 0 12px">Telnexa</h2><p style="line-height:1.5">${escapeHtml(body)}</p></div>`;
+  try {
+    if (provider === 'brevo') {
+      await sendViaBrevo({ apiKey: env.BREVO_API_KEY,
+        from: parseSender(env.EMAIL_FROM || env.SMTP_FROM),
+        to, subject, text: body, html, fetchImpl: deps.fetchImpl, timeoutMs: deps.timeoutMs });
+      return true;
+    }
+    if (provider === 'smtp') {
+      await sendViaSmtp({ env, from: parseSender(env.SMTP_FROM || env.EMAIL_FROM),
+        to, subject, text: body, html });
+      return true;
+    }
+  } catch (error) {
+    console.error(`[email] ${provider} alert send failed for "${subject}" to ${to}: ${summariseBody(error.message, env.BREVO_API_KEY || env.SMTP_PASS)}`);
+  }
+  return false;
+}
+
 module.exports = {
+  sendPlainEmail,
   BREVO_ENDPOINT,
   parseSender,
   emailProvider,
