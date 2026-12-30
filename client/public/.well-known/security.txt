@@ -1,0 +1,6 @@
+# Telnexa security contact — replace the placeholder below with the real
+# contact email (also set CONTACT_EMAIL on the backend), then redeploy.
+Contact: mailto:security@YOUR-DOMAIN
+Expires: 2027-12-30T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://YOUR-DOMAIN/.well-known/security.txt

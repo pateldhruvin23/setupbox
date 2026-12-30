@@ -710,6 +710,7 @@ export function SecurityTab({ setError, setNotice }) {
   };
   return (
     <>
+      <SecurityOverviewCard setError={setError} />
       <p className="adm-muted adm-small">Per-employee allowed IPs and trusted-device restriction are set in Employees → Edit → Role, approvals &amp; security. New devices appear here for approval. Super admins are exempt.</p>
       <section className="adm-card"><h3>Employee devices</h3>
         {data.devices.length === 0 && <p className="adm-muted">No device requests yet.</p>}
@@ -1055,6 +1056,83 @@ export function FlagsTab({ setError, setNotice, can }) {
   );
 }
 
+/* ---------- v11.4.0 Security + R2 images (Health & Security tabs) --- */
+export function SecurityOverviewCard({ setError, showR2Actions = false }) {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [testUrl, setTestUrl] = useState('');
+  const load = useCallback(() => {
+    api('/api/admin/security/overview').then(setData).catch(() => {});
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return null;
+  const r2 = data.r2 || {};
+  const act = async (key, fn) => {
+    setBusy(key); setMsg('');
+    try { await fn(); } catch (e) { setMsg(e.message); if (setError) setError(e); }
+    finally { setBusy(''); load(); }
+  };
+  const row = (label, value, ok) => (
+    <li key={label}><span className={`adm-dot ${ok ? 'on' : ''}`} />
+      <span className="grow"><strong>{label}</strong><small>{value}</small></span>
+      <span className={`adm-badge ${ok ? 'adm-badge--ok' : 'adm-badge--bad'}`}>{ok ? 'OK' : 'Check'}</span></li>
+  );
+  return (
+    <section className="adm-card">
+      <h3>Security &amp; R2 image storage</h3>
+      <ul className="adm-mini">
+        {row('R2 images (images only)',
+          r2.configured
+            ? `${r2.provider} · bucket ${r2.bucket} · max ${r2.maxImageKb}KB/image · videos never go to R2`
+            : `Not configured — images use database fallback. Missing: ${(r2.missing || []).join(', ') || 'MEDIA_S3_*'} (see R2-SETUP.md)`,
+          r2.configured)}
+        {row('Security headers',
+          `CSP (YouTube allowed) · HSTS · frame-ancestors 'none' · nosniff · Referrer-Policy · camera/mic self-only`,
+          data.headers?.contentSecurityPolicy)}
+        {row('Failed logins (since restart)', `${data.counts.failedLogins} · new-device logins ${data.counts.newDeviceLogins}`, data.counts.failedLogins < 20)}
+        {row('PIN lockouts', `${data.counts.pinLockouts} total · ${data.activePinLockouts.length} active now (5 wrong = 15 min)`, data.activePinLockouts.length === 0)}
+        {row('Rate limiting', Object.entries(data.rateLimits || {}).map(([k, v]) => `${k}: ${v.blocked} blocked`).join(' · ') || 'on', true)}
+      </ul>
+      {showR2Actions && (
+        <>
+          <div className="adm-r2-actions">
+            <button type="button" className="adm-btn" disabled={!!busy || !r2.configured}
+              onClick={() => act('test', async () => {
+                const d = await api('/api/admin/media/r2-test', { method: 'POST', body: {} });
+                setTestUrl(d.url); setMsg(d.message);
+              })}>
+              {busy === 'test' ? 'Uploading…' : 'Test R2 upload (tiny image)'}
+            </button>
+            <button type="button" className="adm-btn" disabled={!!busy || !r2.configured}
+              onClick={() => {
+                if (!window.confirm('Move existing database images to R2? Images only — videos stay as links/DB. Safe to run again; already-moved images are skipped.')) return;
+                act('migrate', async () => {
+                  const d = await api('/api/admin/media/migrate-images', { method: 'POST', body: {} });
+                  setMsg(d.report.message);
+                });
+              }}>
+              {busy === 'migrate' ? 'Moving images…' : 'Move existing DB images to R2'}
+            </button>
+          </div>
+          {!r2.configured && <p className="adm-muted">Set the MEDIA_S3_* env vars on Lightsail (R2-SETUP.md), redeploy, then these buttons unlock. Until then images keep working from the database.</p>}
+          {testUrl && <p className="adm-muted adm-r2-url">Test image: <a href={testUrl} target="_blank" rel="noreferrer">{testUrl}</a></p>}
+          {msg && <p className="adm-muted" role="status">{msg}</p>}
+        </>
+      )}
+      {(data.recentFailedLogins || []).length > 0 && (
+        <>
+          <h4>Recent failed logins</h4>
+          <ul className="adm-mini">{data.recentFailedLogins.slice(0, 5).map((e, i) => (
+            <li key={i}><span className="grow">{e.email || 'unknown'}<small>{e.device || ''} · {e.ip || ''} · {fmtDT(e.at)}</small></span></li>
+          ))}</ul>
+        </>
+      )}
+      <p className="adm-muted adm-small">{data.note} Recent audit: {(data.audit || []).slice(0, 3).map((a) => a.action).join(', ') || 'none'}.</p>
+    </section>
+  );
+}
+
 /* ---------- 26 System health ---------- */
 export function HealthTab({ setError }) {
   const { data, reload } = useLoad('/api/admin/health', setError);
@@ -1102,6 +1180,7 @@ export function HealthTab({ setError }) {
           {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
         </ul>
       </section>
+      <SecurityOverviewCard setError={setError} showR2Actions />
       <section className="adm-card"><h3>Database tables</h3>
         <ul className="adm-mini">{Object.entries(data.database.tables || {}).map(([t, n]) => (
           <li key={t}><span className="grow">{t}</span><strong>{n == null ? '—' : fmtNum(n)}</strong></li>

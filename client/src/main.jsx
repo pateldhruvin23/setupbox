@@ -16,7 +16,8 @@ import './v112.css'; // v11.2.0 fixes + responsive
 import './v1121.css'; // v11.2.1 pixel polish
 import './v113.css'; // v11.3.0 organised UI
 import './v1131.css'; // v11.3.1 bell panel + background play
-import './v1132.css'; // v11.3.2 series daily flow — always last
+import './v1132.css'; // v11.3.2 series daily flow
+import './v114.css'; // v11.4.0 legal/security — always last
 
 // Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
 // waking the moment the site opens. No UI effect, errors ignored.
@@ -45,8 +46,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.3.2') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.3.2');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.0') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.0');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

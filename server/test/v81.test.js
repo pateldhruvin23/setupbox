@@ -91,7 +91,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   assert.equal(health.features.logoOverlay, true);
   assert.equal(health.features.globalSettings, true);
   const call = async (method, url, { token, body } = {}) => {
@@ -117,7 +117,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
     body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
   });
   const reg = await call('POST', '/api/auth/register',
-    { body: { email: 'viewer81@example.com', password: 'viewer1234', name: 'Viewer' } });
+    { body: { email: 'viewer81@example.com', password: 'viewer1234', agreeTerms: true, name: 'Viewer' } });
   const viewer = reg.data.token;
   assert.ok(viewer);
 
@@ -160,7 +160,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
 
   // Another user (not owner/editor) cannot change the overlay.
   const reg2 = await call('POST', '/api/auth/register',
-    { body: { email: 'other@example.com', password: 'other1234', name: 'Other' } });
+    { body: { email: 'other@example.com', password: 'other1234', agreeTerms: true, name: 'Other' } });
   const denied = await call('PATCH', `/api/channels/${chanId}`, {
     token: reg2.data.token, body: { logoOverlay: { enabled: false } },
   });
@@ -214,7 +214,7 @@ test('v8.1 integration: overlay + global settings enforcement', async (t) => {
   });
   assert.equal(r.status, 200);
   const regOff = await call('POST', '/api/auth/register',
-    { body: { email: 'late@example.com', password: 'late12345', name: 'Late' } });
+    { body: { email: 'late@example.com', password: 'late12345', agreeTerms: true, name: 'Late' } });
   assert.equal(regOff.status, 503);
   assert.equal(regOff.data.code, 'feature_disabled');
   const shareOff = await call('POST', `/api/channels/${chanId}/share`,

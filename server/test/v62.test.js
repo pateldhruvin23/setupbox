@@ -260,7 +260,7 @@ test('integration: create-with-sync, add-by-input, duplicate, invalid, unverifie
 
   // Unverified accounts cannot start auto-sync (same gate as sharing).
   const reg = await call('POST', '/api/auth/register', {
-    body: { email: 'newbie@example.com', name: 'Newbie', password: 'password123' },
+    body: { email: 'newbie@example.com', name: 'Newbie', password: 'newbie1234', agreeTerms: true, },
   });
   assert.equal(reg.status, 201, JSON.stringify(reg.json));
   const gated = await call('POST', '/api/channels', {

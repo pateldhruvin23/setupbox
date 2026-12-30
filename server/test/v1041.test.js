@@ -56,7 +56,7 @@ test('server: OTP endpoints 404, health clean, email register/login/reset work',
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.3.2');
+    assert.equal(health.version, '11.4.0');
     assert.equal('whatsappOtp' in health, false);
     assert.equal('whatsappOtp' in health.features, false);
     assert.equal('whatsappOtp' in health.flags, false);
@@ -76,7 +76,7 @@ test('server: OTP endpoints 404, health clean, email register/login/reset work',
 
     // Email register -> login -> forgot-password still work.
     const email = `v1041-${Date.now()}@example.com`;
-    const reg = await post('/api/auth/register', { email, password: 'passw0rd1', name: 'Test' });
+    const reg = await post('/api/auth/register', { email, password: 'passw0rd1', agreeTerms: true, name: 'Test' });
     assert.equal(reg.status, 201, await reg.clone().text());
     const regBody = await reg.json();
     assert.ok(regBody.token);

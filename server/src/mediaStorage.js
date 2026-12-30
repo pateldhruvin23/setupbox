@@ -1,11 +1,15 @@
 'use strict';
-/* v10.3 object-storage media offload (AWS S3 / Cloudflare R2 / any
- * S3-compatible bucket). When MEDIA_S3_* is configured, uploaded data-URL
- * media (logos, avatars, posters, banners, chat/file attachments, overlay
- * GIF/video) is PUT to the bucket and only the public link is stored in
- * the database — media bytes never bloat DB rows or burn DB egress.
- * When not configured, behaviour is exactly as before (data URL in DB,
- * served via cached /api/media refs).
+/* v10.3 object-storage media offload; v11.4.0: IMAGES ONLY (Cloudflare
+ * R2 free tier intended; AWS S3 / any S3-compatible bucket also works).
+ * When MEDIA_S3_* is configured, uploaded data-URL IMAGES (logos,
+ * banners, avatars, posters, offer/ad images, staff images) are PUT to
+ * the bucket and only the public URL is stored in the database.
+ * Videos are NEVER sent to R2 — video stays a YouTube/direct link (or
+ * the existing small DB upload for overlay/ad clips). PDFs/documents
+ * likewise stay out. Tiny (<2KB) generated SVG logos stay inline.
+ * When not configured, behaviour is exactly as before (image data URL
+ * in DB, served via cached /api/media refs) — R2 env is OPTIONAL.
+ * Setup guide: R2-SETUP.md in the project root.
  *
  * No AWS SDK dependency: a single SigV4-signed PUT via global fetch.
  * Works for S3 (virtual-hosted style) and R2 (path style via endpoint).
@@ -40,23 +44,49 @@ const configured = () => {
   return !!(c.bucket && c.accessKeyId && c.secretAccessKey);
 };
 
+const providerOf = (c) => (!configured() ? 'database'
+  : /r2\.cloudflarestorage\.com/i.test(c.endpoint) ? 'cloudflare-r2'
+    : c.endpoint ? 's3-compatible' : 'aws-s3');
+/** Public-safe status (health endpoint): no bucket/keys/hostnames. */
 function status() {
   const c = cfg();
   return {
-    configured: configured(),
-    provider: !configured() ? 'database'
-      : /r2\.cloudflarestorage\.com/i.test(c.endpoint) ? 'cloudflare-r2'
-        : c.endpoint ? 's3-compatible' : 'aws-s3',
+    configured: configured(), provider: providerOf(c),
+    imagesOnly: true, maxImageKb: Math.round(maxImageBytes() / 1024),
+    publicBaseConfigured: !!c.publicBaseUrl,
+  };
+}
+/** Admin-only detail (bucket name is fine behind admin auth). */
+function adminStatus() {
+  const c = cfg();
+  return {
+    ...status(),
     bucket: configured() ? c.bucket : null,
     region: configured() ? c.region : null,
+    endpointConfigured: !!c.endpoint,
+    publicBaseUrl: c.publicBaseUrl || null,
+    prefix: c.prefix,
+    missing: ['MEDIA_S3_BUCKET', 'MEDIA_S3_ACCESS_KEY_ID', 'MEDIA_S3_SECRET_ACCESS_KEY']
+      .filter((k) => !String(process.env[k] || '').trim()),
+    note: configured()
+      ? 'Images upload to the bucket; only the URL is stored in the database. Videos never go to R2.'
+      : 'R2 not configured — images stay in the database (fallback). See R2-SETUP.md; env is optional.',
   };
 }
 
+const IMAGE_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml', 'image/avif',
+]);
+const isImageType = (ct) => IMAGE_TYPES.has(String(ct || '').split(';')[0].trim().toLowerCase());
+/** Per-image cap for bucket uploads (client already compresses to
+ * <300KB; overlay/banner images may be up to ~2MB). */
+const maxImageBytes = () => {
+  const kb = Number(process.env.MEDIA_IMAGE_MAX_KB);
+  return (Number.isFinite(kb) && kb >= 50 ? Math.min(kb, 10240) : 2048) * 1024;
+};
 const EXT = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
   'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/avif': 'avif',
-  'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
-  'application/pdf': 'pdf', 'text/plain': 'txt',
 };
 const extFor = (contentType) => EXT[String(contentType || '').split(';')[0].trim().toLowerCase()] || 'bin';
 
@@ -103,16 +133,50 @@ let fetchImpl = (...args) => fetch(...args);
 const _setFetchForTest = (fn) => { fetchImpl = fn || ((...args) => fetch(...args)); };
 
 /**
- * Upload one data URL; returns the public link to store in the DB.
- * Returns the value unchanged when storage is not configured, the value is
- * not a data URL, or it is a tiny inline asset (generated SVG logos).
- * Throws a friendly 502 when configured storage rejects the upload, so we
- * never silently fall back to bloating the database.
+ * Upload one IMAGE data URL; returns the public link to store in the DB.
+ * v11.4.0 images-only rule: a non-image data URL (video/PDF/doc) is
+ * returned UNCHANGED — it is never sent to R2/S3. Also unchanged when
+ * storage is not configured (DB fallback), the value is not a data URL,
+ * or it is a tiny inline asset (generated SVG logos <2KB).
+ * Throws a friendly 502 when configured storage rejects the upload, so
+ * we never silently fall back to bloating the database, and 413 when
+ * the image is over the cap.
  */
 async function maybeStoreDataUrl(value, folder = 'media') {
   if (!configured() || !isDataUrl(value) || value.length <= 2048) return value;
   const decoded = decodeDataUrl(value);
   if (!decoded || !decoded.buffer.length) return value;
+  if (!isImageType(decoded.contentType)) return value; // video/doc: never R2
+  return putImage(decoded, folder);
+}
+
+/** Strict variant for admin test-upload + migration: throws on
+ * non-image / oversize instead of passing through. `force` uploads
+ * even tiny images (health-check probe). */
+async function uploadImageDataUrl(value, folder = 'media', { force = false } = {}) {
+  if (!configured()) {
+    const err = new Error('R2 image storage is not configured yet — set MEDIA_S3_* on the server (see R2-SETUP.md). Images are using the database fallback meanwhile.');
+    err.status = 409; err.code = 'r2_not_configured'; throw err;
+  }
+  const decoded = isDataUrl(value) ? decodeDataUrl(value) : null;
+  if (!decoded || !decoded.buffer.length) {
+    const err = new Error('That upload is not a readable image data URL');
+    err.status = 400; err.code = 'image_required'; throw err;
+  }
+  if (!isImageType(decoded.contentType)) {
+    const err = new Error(`Only images go to R2 (PNG/JPG/WebP/GIF/SVG/AVIF) — "${decoded.contentType}" was rejected. Videos stay as YouTube/direct links.`);
+    err.status = 400; err.code = 'r2_images_only'; throw err;
+  }
+  if (!force && value.length <= 2048) return value;
+  return putImage(decoded, folder);
+}
+
+async function putImage(decoded, folder) {
+  const max = maxImageBytes();
+  if (decoded.buffer.length > max) {
+    const err = new Error(`Image is too large (${Math.round(decoded.buffer.length / 1024)}KB) — max ${Math.round(max / 1024)}KB for R2 image storage. Compress it or use an image link.`);
+    err.status = 413; err.code = 'image_too_large'; throw err;
+  }
   const c = cfg();
   const hash = sha256hex(decoded.buffer).slice(0, 24);
   const key = `${c.prefix}${folder}/${hash}.${extFor(decoded.contentType)}`;
@@ -123,20 +187,21 @@ async function maybeStoreDataUrl(value, folder = 'media') {
   try {
     res = await fetchImpl(url, { method: 'PUT', headers, body: decoded.buffer });
   } catch (e) {
-    const err = new Error(`Media storage upload failed (network): ${e.message}. Check MEDIA_S3_* settings on the server.`);
+    const err = new Error(`Image storage upload failed (network): ${e.message}. Check MEDIA_S3_* settings on the server.`);
     err.status = 502; err.code = 'media_storage_failed';
     throw err;
   }
   if (!res.ok) {
     const detail = typeof res.text === 'function' ? String(await res.text().catch(() => '')).slice(0, 200) : '';
-    const err = new Error(`Media storage upload failed (HTTP ${res.status}). Check bucket name, region and access keys. ${detail}`.trim());
+    const err = new Error(`Image storage upload failed (HTTP ${res.status}). Check bucket name, region and access keys. ${detail}`.trim());
     err.status = 502; err.code = 'media_storage_failed';
     throw err;
   }
   return publicUrl;
 }
 
-/** Deep-walk a record/patch, offloading every big data URL. */
+/** Deep-walk a record/patch, offloading every big IMAGE data URL.
+ * Video/document data URLs pass through untouched (never R2). */
 async function offloadDeep(value, folder = 'media', seen = new Set()) {
   if (!configured()) return value;
   if (typeof value === 'string') return maybeStoreDataUrl(value, folder);
@@ -154,6 +219,7 @@ async function offloadDeep(value, folder = 'media', seen = new Set()) {
 }
 
 module.exports = {
-  configured, status, maybeStoreDataUrl, offloadDeep, signedPutRequest,
-  extFor, _setFetchForTest,
+  configured, status, adminStatus, maybeStoreDataUrl, uploadImageDataUrl,
+  offloadDeep, signedPutRequest, extFor, isImageType, maxImageBytes,
+  IMAGE_TYPES, _setFetchForTest,
 };

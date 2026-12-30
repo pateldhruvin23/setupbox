@@ -82,7 +82,7 @@ test('series: detect, order, dedupe near-duplicates, no-repeat rotation', () => 
   ];
   const ranked = v105.rankSmart(shows, { keywords: ['comedy'] }, { limit: 10, minScore: 0 });
   assert.deepEqual(ranked.map((x) => x.episodeNumber), [1, 2, 3]);
-  const settings = prog.normalizeProgramming({ enabled: true, seriesOrder: true, seriesDailyFlow: false }) // v11.3.2 flow tested separately;
+  const settings = prog.normalizeProgramming({ enabled: true, seriesOrder: true, seriesDailyFlow: false }) // v11.4.0 flow tested separately;
   const lib = ranked.map((x, i) => ({ id: x.videoId, title: x.title, durationSec: 1200, sortOrder: i }));
   const day = prog.generateDayProgrammes({ programmingSettings: settings }, lib, new Date('2026-12-28T00:00:00Z'));
   assert.ok(day.length); assert.equal(day[0].showId || day[0].show?.id, '1');
@@ -135,12 +135,12 @@ test('server: health ai, logo/name endpoints, premium preview lock, refresh sett
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, log.slice(-500));
-    assert.equal(health.version, '11.3.2');
+    assert.equal(health.version, '11.4.0');
     assert.equal(health.features.smartAiChannel, true);
     assert.equal(health.ai.engine, 'builtin');
 
     const owner = await call('POST', '/api/auth/register',
-      { email: 'boss105@example.com', password: 'passw0rd1', name: 'Owner' });
+      { email: 'boss105@example.com', password: 'passw0rd1', agreeTerms: true, name: 'Owner' });
     assert.equal(owner.status, 201, JSON.stringify(owner.data));
     const token = owner.data.token;
     await call('POST', '/api/uploader/become', {}, token);
@@ -171,7 +171,7 @@ test('server: health ai, logo/name endpoints, premium preview lock, refresh sett
     // Demo owner may need premium to set premiumOnly; accept either gate or success.
     if (applied.status === 200) {
       const viewer = await call('POST', '/api/auth/register',
-        { email: `v105v-${Date.now()}@example.com`, password: 'passw0rd1', name: 'Viewer' });
+        { email: `v105v-${Date.now()}@example.com`, password: 'passw0rd1', agreeTerms: true, name: 'Viewer' });
       const joined = await call('POST', `/api/store/${cid}/add`, {}, viewer.data.token);
       assert.ok([200, 201].includes(joined.status)); assert.equal(joined.data.shows.length, 2);
       const shows = await call('GET', `/api/channels/${cid}/shows`, undefined, viewer.data.token);

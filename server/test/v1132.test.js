@@ -20,11 +20,11 @@ const ep = (n, extra = {}) => ({
 const filler = { id: 'news', title: 'Morning News', durationSec: 1800, sortOrder: 99, createdAt: '2026-12-28T10:00:00Z' };
 const day = (d) => new Date(`${d}T12:00:00Z`);
 
-test('version 11.3.2 + SW v29', () => {
+test('version 11.4.0 + SW v29', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.3.2', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.0', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v29/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v30/);
   assert.match(read('server/src/index.js'), /seriesDailyFlow: true/);
 });
 

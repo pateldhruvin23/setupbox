@@ -40,25 +40,33 @@ function configuredOrigins(env = process.env) {
 // This project's Vercel deployments: production setupbox-eight.vercel.app
 // and previews setupbox-eight-<hash>-<team>.vercel.app.
 const PROJECT_VERCEL_RE = /^https:\/\/setupbox-eight(?:-[a-z0-9-]+)?\.vercel\.app$/;
-// v10.3 AWS Amplify Hosting: https://<branch>.<app-id>.amplifyapp.com
-// (and the app root https://<app-id>.amplifyapp.com). Scoped to the
-// amplifyapp.com suffix only — lookalikes such as evilamplifyapp.com or
-// amplifyapp.com.evil.example do not match. Set CLIENT_ORIGIN to your
-// exact Amplify/custom domain too; this covers branch previews.
+// v11.4.0: the old blanket *.amplifyapp.com allowance is REMOVED — any
+// Amplify app could call the API from a browser. Amplify/custom
+// domains must be listed exactly in CLIENT_ORIGIN. AMPLIFY_RE is kept
+// exported (unused) so older imports do not break.
 const AMPLIFY_RE = /^https:\/\/[a-z0-9][a-z0-9-]*(?:\.[a-z0-9]+)?\.amplifyapp\.com$/;
 const LOCAL_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 function makeOriginChecker(env = process.env) {
   const allowed = configuredOrigins(env);
-  const allowAll = allowed.size === 0; // local/dev default, as before
+  // v11.4.0: allow-all only for local dev. In production with no
+  // CLIENT_ORIGIN set, only this project's Vercel origins + localhost
+  // pass — never every website.
+  const allowAll = allowed.size === 0 && env.NODE_ENV !== 'production';
+  const team = String(env.VERCEL_TEAM_SLUG || '').trim().toLowerCase();
   return function isOriginAllowed(origin) {
     if (!origin) return true; // curl / same-origin / server-to-server
     if (allowAll) return true;
     const normalized = normalizeOrigin(origin);
     if (allowed.has(normalized)) return true;
     if (LOCAL_RE.test(normalized)) return true;
-    if (PROJECT_VERCEL_RE.test(normalized)) return true;
-    if (AMPLIFY_RE.test(normalized)) return true;
+    if (PROJECT_VERCEL_RE.test(normalized)) {
+      // Preview URLs end -<team>.vercel.app; when VERCEL_TEAM_SLUG is
+      // set, previews from another team with a lookalike project name
+      // are rejected. Production origin always passes.
+      if (!team || normalized === 'https://setupbox-eight.vercel.app') return true;
+      return normalized.endsWith(`-${team}.vercel.app`);
+    }
     return false;
   };
 }

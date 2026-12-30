@@ -90,7 +90,7 @@ test('integration: employee permission matrix, toggles, invite flow', async (t) 
     return { status: r.status, json, text };
   };
   const register = (email, name) => call('POST', '/api/auth/register', {
-    body: { email, password: 'secret123', name },
+    body: { email, password: 'secret123', agreeTerms: true, name },
   });
 
   const boss = await register('boss@example.com', 'Boss');

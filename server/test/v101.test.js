@@ -222,7 +222,7 @@ test('integration: v10.1 AI features end to end', async (t) => {
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   for (const flag of ['aiWhatToWatch', 'aiSubtitles', 'aiChannelHealth', 'aiBestTime',
     'aiTitleFixer', 'aiLinkChecker', 'aiPlaylistChannels', 'aiStaffScheduler']) {
     assert.equal(health.features[flag], true, flag);
@@ -243,7 +243,7 @@ test('integration: v10.1 AI features end to end', async (t) => {
     return { status: r.status, json, text };
   };
   const register = (email, name) => call('POST', '/api/auth/register', {
-    body: { email, password: 'secret123', name },
+    body: { email, password: 'secret123', agreeTerms: true, name },
   });
   const boss = (await register('boss101@example.com', 'Boss')).json;
   const demo = (await call('POST', '/api/auth/login', {

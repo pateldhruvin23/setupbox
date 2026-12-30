@@ -218,7 +218,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   assert.equal(health.features.faceClock, true);
   assert.equal(health.features.premium, true);
   assert.equal(health.stripeConfigured, false);
@@ -238,7 +238,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
     return { status: r.status, json, text };
   };
   const register = (email, name) => call('POST', '/api/auth/register', {
-    body: { email, password: 'secret123', name },
+    body: { email, password: 'secret123', agreeTerms: true, name },
   });
   const boss = (await register('boss@example.com', 'Boss')).json;
   const emp = (await register('emp@example.com', 'Emp')).json;
@@ -415,9 +415,12 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
 
   /* --- 16: leave --- */
   const today = tz.dayKey(new Date());
+  // Keep leave inside the current year (balances are per-year; near
+  // New Year today+2 would land in next year and used would read 0).
+  const leaveStart = addDayKey(today, 2).startsWith(today.slice(0, 4)) ? 2 : 0;
   const leave = await call('POST', '/api/admin/v9/leave', {
     token: empT,
-    body: { type: 'annual', startDate: addDayKey(today, 2), endDate: addDayKey(today, 3),
+    body: { type: 'annual', startDate: addDayKey(today, leaveStart), endDate: addDayKey(today, leaveStart + 1),
       reason: 'Family' },
   });
   assert.equal(leave.status, 201);

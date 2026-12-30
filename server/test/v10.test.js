@@ -212,7 +212,7 @@ test('integration: v10 uploader gate, AI channel/autofill, notifications, volume
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   assert.equal(health.features.aiChannelGenerator, true);
   assert.equal(health.features.uploaderStudio, true);
   assert.equal(health.features.exactVolume, true);
@@ -237,7 +237,7 @@ test('integration: v10 uploader gate, AI channel/autofill, notifications, volume
     return { status: r.status, json, text };
   };
   const register = (email, name) => call('POST', '/api/auth/register', {
-    body: { email, password: 'secret123', name },
+    body: { email, password: 'secret123', agreeTerms: true, name },
   });
   const boss = (await register('boss@example.com', 'Boss')).json;
   const viewer = (await register('viewer2@example.com', 'Viewer')).json;

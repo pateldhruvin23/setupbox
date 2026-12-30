@@ -7,10 +7,10 @@ const root = path.join(__dirname, '..', '..');
 const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 test('version 11.3.0 + SW v26 + v1121 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.3.2', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.0', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v29/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.3\.2'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v30/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.0'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1121.css') > main.indexOf('v112.css'));
   const css = read('client/src/v1121.css');

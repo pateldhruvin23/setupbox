@@ -24,7 +24,7 @@ function createAdminV8(ctx) {
   const {
     app, store, io, auth, wrap, fail, logAdmin, publicUser, staffUser,
     sendPushToUsers, sendLinkEmail, appUrl, emailConfigured, emailProvider,
-    pushConfigured, JWT_SECRET, adminEmails, decorateChannel, clockGate,
+    pushConfigured, JWT_SECRET, adminEmails, decorateChannel, clockGate, version,
   } = ctx;
 
   const startedAt = new Date();
@@ -1314,7 +1314,7 @@ function createAdminV8(ctx) {
     const mem = process.memoryUsage();
     res.json({
       status: db.error ? 'degraded' : 'ok',
-      version: '10.10.0', uptimeSeconds: Math.round(process.uptime()),
+      version: version || 'unknown', uptimeSeconds: Math.round(process.uptime()),
       startedAt: startedAt.toISOString(), serverTime: new Date().toISOString(),
       mode: store.mode, database: db,
       youtube: {

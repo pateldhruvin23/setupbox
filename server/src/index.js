@@ -42,10 +42,14 @@ const { deviceLabel } = require('./v8');
 const dbSaver = require('./dbSaver');
 const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
+const security = require('./security');
+const { migrateDbImagesToR2 } = require('./r2Migrate');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
 const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.3.2';
+const VERSION = '11.4.0';
+const LEGAL_UPDATED = '30 December 2026';
+const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
 const v112 = require('./v112');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
@@ -65,6 +69,11 @@ const sendPushToUsers = (userIds, payload, prefKey, channelId = null) =>
     .catch((e) => { console.error('[push]', e.message); return null; });
 
 const app = express();
+app.disable('x-powered-by'); // hide version/framework headers
+// Behind Lightsail/Vercel proxies: trust ONE proxy hop so req.ip is the
+// real client IP for rate limiting (not the proxy, not spoofable chains).
+app.set('trust proxy', 1);
+app.use(security.securityHeaders());
 // CLIENT_ORIGIN can be one URL or comma-separated list
 // (e.g. https://setupbox-eight.vercel.app,http://localhost:5173).
 // v8.0.1: www twins + this project's Vercel preview deployments are
@@ -73,7 +82,23 @@ const app = express();
 const isOriginAllowed = makeOriginChecker(process.env);
 const corsOrigin = (origin, callback) => callback(null, isOriginAllowed(origin));
 app.use(cors({ origin: corsOrigin, ...CORS_OPTIONS }));
-app.use(express.json({ limit: '9mb' })); // room for base64 uploads incl. 5MB logo-overlay video
+// Body limits: auth/PIN payloads are tiny — cap them hard; the general
+// parser keeps room for base64 uploads incl. 5MB logo-overlay video.
+app.use(['/api/auth', '/api/profile/pin', '/api/guest/claim'], express.json({ limit: '16kb' }));
+app.use(express.json({ limit: '9mb' }));
+/* v11.4.0 API protection: generous general limit, stricter admin,
+ * strict IP+account limit on credential endpoints. 429 = JSON +
+ * Retry-After. Counters are in-memory (single Lightsail container). */
+const accountOf = (req) => String(req.body?.email || req.dbUser?.email || '').trim().toLowerCase() || null;
+const generalRateLimit = security.createRateLimiter({ name: 'general', windowMs: 60 * 1000, max: 600 });
+const adminRateLimit = security.createRateLimiter({ name: 'admin', windowMs: 60 * 1000, max: 240 });
+const authRateLimit = security.createRateLimiter({ name: 'auth', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf });
+const pinRateLimit = security.createRateLimiter({ name: 'pin', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf });
+app.use('/api', (req, res, next) => {
+  if (req.path === '/ping' || req.path === '/health') return next();
+  if (req.path.startsWith('/admin')) return adminRateLimit(req, res, next);
+  return generalRateLimit(req, res, next);
+});
 
 /* v10.2 graceful degradation: when Neon is quota-suspended/unreachable the
  * server still answers ping/health and every other API route gets a friendly
@@ -260,7 +285,7 @@ async function logAdmin(req, action, targetType, targetId, details = null) {
 // (logout-all / password change / reset) invalidates every older token.
 const sign = (u) => jwt.sign(
   { sub: u.id, email: u.email, role: u.role, ver: Number(u.tokenVersion) || 0 },
-  JWT_SECRET, { expiresIn: '7d' },
+  JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' },
 );
 
 async function auth(req, _res, next) {
@@ -311,24 +336,13 @@ async function optionalAuth(req, _res, next) {
   next();
 }
 
-/* ---------- rate limiting (simple, in-memory) ---------- */
-const rateBuckets = new Map();
-function rateLimit({ max = 10, windowMs = 15 * 60 * 1000 } = {}) {
-  return (req, _res, next) => {
-    const email = String(req.body?.email || req.dbUser?.email || '').trim().toLowerCase();
-    const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${email}:${req.path}`;
-    const now = Date.now();
-    const hits = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
-    if (hits.length >= max) {
-      return next(fail(429, 'Too many attempts — please wait a few minutes and try again'));
-    }
-    hits.push(now); rateBuckets.set(key, hits);
-    next();
-  };
-}
-const authRateLimit = rateLimit();
-// @handle lookups hit YouTube; keep them polite (30 per 15 min per user/IP).
-const ytResolveRateLimit = rateLimit({ max: 30 });
+/* rate limiting: see security.js (general/admin/auth/pin limiters
+ * wired near the top). YouTube @handle lookups hit YouTube; keep them
+ * polite (30 per 15 min per IP+account). */
+const ytResolveRateLimit = security.createRateLimiter({
+  name: 'yt-resolve', windowMs: 15 * 60 * 1000, max: 30, accountKey: accountOf,
+});
+const analyticsRateLimit = security.createRateLimiter({ name: 'analytics', windowMs: 60 * 1000, max: 300 });
 
 /* ---------- email (verification / password reset) ---------- */
 // Brevo HTTPS API first (Render free blocks outbound SMTP ports), SMTP
@@ -379,6 +393,7 @@ const adminV8 = createAdminV8({
   decorateChannel: (...args) => decorateChannel(...args),
   // v9: employees must clock in (face scan) before staff-area access.
   clockGate: (req, me) => (adminV9 ? adminV9.checkClockGate(req, me) : null),
+  version: VERSION,
 });
 /* ---------- v9 premium/HR/face-clock (see adminV9.js) ---------- */
 adminV9 = createAdminV9({
@@ -403,11 +418,9 @@ function requireVerified(req) {
 }
 
 function validatePasswordStrength(password) {
-  const pw = String(password || '');
-  if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) {
-    throw fail(400, 'Password must be at least 8 characters and include a letter and a number');
-  }
-  return pw;
+  const problem = security.passwordProblem(password);
+  if (problem) throw fail(400, problem, 'weak_password');
+  return String(password);
 }
 
 /** Logo/avatar: http(s) URL (sane length) or data URL up to 500KB decoded. */
@@ -421,15 +434,35 @@ function maxImageBytes() {
   return dbSaver.saverEnabled() ? 300 * 1024 : MAX_IMAGE_BYTES;
 }
 const KEEP_EXISTING_MEDIA = '__keep_existing_media__';
+/** Magic-byte sniff so a renamed non-image cannot pass as an image. */
+function imageMagicOk(type, buf) {
+  if (!buf || buf.length < 4) return false;
+  switch (type) {
+    case 'image/png': return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    case 'image/jpeg': return buf[0] === 0xff && buf[1] === 0xd8;
+    case 'image/gif': return buf.toString('ascii', 0, 4) === 'GIF8';
+    case 'image/webp': return buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+    case 'image/avif': return buf.toString('ascii', 4, 8) === 'ftyp';
+    case 'image/svg+xml': return buf.toString('utf8', 0, 512).trimStart().startsWith('<');
+    default: return false;
+  }
+}
 function validateImageField(value, label = 'Image') {
   const v = String(value ?? '').trim();
   if (!v) return '';
   // v10.2: edit forms send back our cached /api/media/... reference —
   // that means "unchanged", never overwrite the stored original with it.
   if (v.includes('/api/media/')) return KEEP_EXISTING_MEDIA;
-  const dataUrl = /^data:image\/[\w.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(v);
+  const dataUrl = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(v);
   if (dataUrl) {
-    const bytes = Buffer.byteLength(dataUrl[1].replace(/\s/g, ''), 'base64');
+    if (!mediaStorage.isImageType(dataUrl[1])) {
+      throw fail(400, `${label} must be a PNG, JPG, WebP, GIF, SVG or AVIF image`);
+    }
+    const buf = Buffer.from(dataUrl[2].replace(/\s/g, ''), 'base64');
+    if (!imageMagicOk(dataUrl[1].toLowerCase(), buf)) {
+      throw fail(400, `${label} file content does not match its image type`);
+    }
+    const bytes = buf.length;
     const max = maxImageBytes();
     if (bytes > max) {
       throw fail(413, `${label} image is too large (${Math.round(bytes / 1024)}KB) — max ${Math.round(max / 1024)}KB (admin upload limit)`);
@@ -438,6 +471,8 @@ function validateImageField(value, label = 'Image') {
   }
   if (/^https?:\/\//i.test(v)) {
     if (v.length > 2048) throw fail(400, `${label} URL is too long (max 2048 characters)`);
+    const problem = security.publicUrlProblem(v); // SSRF: no private/metadata hosts
+    if (problem) throw fail(400, `${label} URL blocked: ${problem}`, 'ssrf_blocked');
     return v;
   }
   throw fail(400, `${label} must be an http(s) URL or an uploaded image`);
@@ -1220,6 +1255,28 @@ app.get('/api/ping', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/legal', (_req, res) => res.json({
+  updated: LEGAL_UPDATED, contactEmail: contactEmail() || null,
+  pages: ['/terms', '/privacy', '/cookies'],
+}));
+const securityTxt = (_req, res) => {
+  const contact = contactEmail();
+  res.set('Content-Type', 'text/plain; charset=utf-8');
+  res.send([
+    contact ? `Contact: mailto:${contact}` : '# Contact: set CONTACT_EMAIL on the server',
+    `Expires: ${new Date(Date.now() + 365 * 86400000).toISOString()}`,
+    'Preferred-Languages: en',
+    `Canonical: ${appUrl()}/.well-known/security.txt`,
+    '',
+  ].join('\n'));
+};
+app.get('/.well-known/security.txt', securityTxt);
+app.get('/security.txt', securityTxt);
+app.get('/robots.txt', (_req, res) => {
+  res.set('Content-Type', 'text/plain; charset=utf-8');
+  res.send('User-agent: *\nDisallow: /api/\nDisallow: /admin\n');
+});
+
 app.get('/api/health', (_req, res) => res
   // 503 while DB init/seed is still running so callers wait for ready;
   // 200 once ready OR degraded (degraded body explains itself).
@@ -1236,12 +1293,13 @@ app.get('/api/health', (_req, res) => res
   mode: store.mode,
   hosting: hostingInfo(),
   mediaStorage: mediaStorage.status(),
+  security: { headers: true, rateLimiting: true, pinLockout: true, legal: ['/terms', '/privacy', '/cookies'] },
   sourceTypes: SOURCE_TYPES,
   youtubeSearch: !!process.env.YOUTUBE_API_KEY,
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -1340,9 +1398,54 @@ app.post('/api/admin/db-saver/cleanup', auth, requirePermission('health.view'), 
   res.json({ ok: true, result });
 }));
 
+/* ---------- v11.4.0 Admin Security + R2 images ---------- */
+const requireHealthOrSecurity = (req, _res, next) => {
+  const u = staffUser(req);
+  if (hasPermission(u, 'health.view') || hasPermission(u, 'security.manage')) return next();
+  return next(fail(403, 'You do not have permission: health.view', 'permission_denied'));
+};
+app.get('/api/admin/security/overview', auth, requireHealthOrSecurity, wrap(async (_req, res) => {
+  const ev = security.events();
+  const count = (t) => ev.filter((e) => e.type === t).length;
+  res.json({
+    version: VERSION,
+    headers: security.headersStatus(),
+    r2: mediaStorage.adminStatus(),
+    rateLimits: security.rateLimitStats(),
+    counts: {
+      failedLogins: count('login_failed'), newDeviceLogins: count('login_new_device'),
+      pinFailures: count('pin_failed'), pinLockouts: count('pin_lockout'),
+      rateLimited: count('rate_limited'),
+    },
+    activePinLockouts: security.activePinLockouts(),
+    recentFailedLogins: ev.filter((e) => e.type === 'login_failed').slice(0, 10),
+    recentEvents: ev.slice(0, 15),
+    audit: await store.listAdminAudit(10).catch(() => []),
+    note: 'Counters/events are since server start (single container). Full staff actions are in the Audit log tab.',
+  });
+}));
+// 1x1 transparent PNG probe (admin-only). Proves bucket+keys+public URL.
+const R2_PROBE_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+app.post('/api/admin/media/r2-test', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const url = await mediaStorage.uploadImageDataUrl(R2_PROBE_PNG, 'health-check', { force: true });
+  await logAdmin(req, 'media.r2_test', 'media', 'r2', { url }).catch(() => {});
+  res.json({ ok: true, url, r2: mediaStorage.adminStatus(), message: 'Test image uploaded to R2. Open the URL to confirm it is public.' });
+}));
+app.post('/api/admin/media/migrate-images', auth, requireSuperAdmin, wrap(async (req, res) => {
+  const report = await migrateDbImagesToR2(store, { maxImages: req.body?.maxImages });
+  await logAdmin(req, 'media.migrate_images_r2', 'media', 'r2', {
+    moved: report.moved, failed: report.failed, remaining: report.remaining,
+  }).catch(() => {});
+  res.json({ ok: true, report, r2: mediaStorage.adminStatus() });
+}));
+
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
-  const { email, password, name } = req.body || {};
-  if (!email || !password || password.length < 6) throw fail(400, 'Email and a password of 6+ characters are required');
+  const { email, password, name, agreeTerms } = req.body || {};
+  if (!email || !password) throw fail(400, 'Email and password are required');
+  validatePasswordStrength(password);
+  if (agreeTerms !== true) {
+    throw fail(400, 'Please agree to the Terms & Conditions and Privacy Policy to create an account', 'terms_required');
+  }
   const normalizedEmail = String(email).trim().toLowerCase();
   if (await store.findUserByEmail(normalizedEmail)) throw fail(409, 'That email is already registered');
   // v6.1: a pending employee invite for this email makes the new
@@ -1365,6 +1468,7 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
       accent: adminV8.settings().defaults.accent,
     },
     emailVerified: false,
+    staffMeta: { termsAcceptedAt: new Date().toISOString(), termsVersion: LEGAL_UPDATED },
   });
   if (invite) await store.deleteEmployeeInvite(invite.id).catch(() => {});
   const { user, emailSent } = await issueVerification(created);
@@ -1377,18 +1481,49 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
 app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
   const { email, password } = req.body || {};
   const found = email && await store.findUserByEmail(String(email).trim().toLowerCase());
-  if (!found || !(await bcrypt.compare(password || '', found.passwordHash))) throw fail(401, 'Wrong email or password');
+  if (!found || !(await bcrypt.compare(password || '', found.passwordHash))) {
+    security.recordEvent('login_failed', {
+      email: String(email || '').trim().toLowerCase().slice(0, 80),
+      ip: security.maskIp(security.clientIp(req)),
+      device: deviceLabel(req.headers['user-agent']),
+    });
+    throw fail(401, 'Wrong email or password');
+  }
   if (found.banned) throw fail(403, 'This account has been suspended', 'account_banned');
   let user = await ensureAdminRole(found);
+  const label = deviceLabel(req.headers['user-agent']);
+  const { sessions, isNewDevice, entry } = security.noteLoginSession(user.staffMeta, req, label);
+  const notices = Array.isArray(user.staffMeta?.securityNotices) ? user.staffMeta.securityNotices : [];
+  if (isNewDevice) {
+    security.recordEvent('login_new_device', { userId: user.id, email: user.email, device: label, ip: entry.ip });
+    notices.unshift({
+      id: `nd-${Date.now()}`, type: 'new_device', at: new Date().toISOString(),
+      message: `New device signed in: ${label}${entry.ip ? ` (${entry.ip})` : ''}. If this was not you, change your password and use Profile → Log out everywhere.`,
+    });
+  }
   user = (await store.updateUser(user.id, {
     staffMeta: {
       ...(user.staffMeta || {}), lastLoginAt: new Date().toISOString(),
       lastCountry: String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || (user.staffMeta || {}).lastCountry || 'Unknown'),
-      lastDevice: deviceLabel(req.headers['user-agent']),
+      lastDevice: label, lastIp: entry.ip, sessions,
+      securityNotices: notices.slice(0, 10),
     },
   }).catch(() => null)) || user;
+  if (isNewDevice) {
+    // In-app notice is saved above; also email + push when configured.
+    if (emailConfigured()) {
+      sendLinkEmail(user.email, 'New device signed in to Telnexa',
+        `${appUrl()}/profile`,
+        `A new device (${label}) just signed in to your Telnexa account. If this was not you, open Profile, change your password and tap "Log out everywhere".`)
+        .catch(() => {});
+    }
+    sendPushToUsers([user.id], {
+      title: 'New device signed in', body: `${label} signed in to your Telnexa account.`,
+      url: '/profile', tag: 'security-new-device',
+    }, 'announcements').catch(() => {});
+  }
   user = await ensureUploader(user);
-  res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified });
+  res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified, newDevice: isNewDevice });
 }));
 
 app.post('/api/auth/verify-email', authRateLimit, wrap(async (req, res) => {
@@ -1476,7 +1611,7 @@ const validPin = (p) => /^\d{4,6}$/.test(String(p || ''));
 app.get('/api/profile/pin', auth, wrap(async (req, res) => {
   res.json({ hasPin: !!req.dbUser.accessPinHash });
 }));
-app.post('/api/profile/pin', auth, authRateLimit, wrap(async (req, res) => {
+app.post('/api/profile/pin', auth, pinRateLimit, wrap(async (req, res) => {
   const { password, pin } = req.body || {};
   if (!validPin(pin)) throw fail(400, 'PIN must be 4 to 6 digits');
   if (!(await bcrypt.compare(String(password || ''), req.dbUser.passwordHash))) {
@@ -1485,22 +1620,34 @@ app.post('/api/profile/pin', auth, authRateLimit, wrap(async (req, res) => {
   const user = await store.updateUser(req.user.id, { accessPinHash: await bcrypt.hash(String(pin), 10) });
   res.json({ ok: true, hasPin: true, user: publicUser(user), message: 'PIN saved. Studio and Advertise now ask for this PIN.' });
 }));
-app.delete('/api/profile/pin', auth, authRateLimit, wrap(async (req, res) => {
+app.delete('/api/profile/pin', auth, pinRateLimit, wrap(async (req, res) => {
   if (!(await bcrypt.compare(String(req.body?.password || ''), req.dbUser.passwordHash))) {
     throw fail(401, 'Account password is wrong');
   }
   const user = await store.updateUser(req.user.id, { accessPinHash: null });
   res.json({ ok: true, hasPin: false, user: publicUser(user), message: 'PIN removed.' });
 }));
-app.post('/api/profile/pin/verify', auth, authRateLimit, wrap(async (req, res) => {
+app.post('/api/profile/pin/verify', auth, pinRateLimit, wrap(async (req, res) => {
   if (!req.dbUser.accessPinHash) throw fail(409, 'No PIN set yet — set one in Profile', 'pin_not_set');
-  if (!(await bcrypt.compare(String(req.body?.pin || ''), req.dbUser.accessPinHash))) {
-    throw fail(401, 'Wrong PIN');
+  const lockedFor = security.pinLockRemaining(req.user.id);
+  if (lockedFor) {
+    res.set('Retry-After', String(lockedFor));
+    throw fail(429, `PIN locked after too many wrong tries — try again in ${Math.ceil(lockedFor / 60)} minute(s)`, 'pin_locked');
   }
+  if (!(await bcrypt.compare(String(req.body?.pin || ''), req.dbUser.accessPinHash))) {
+    const { fails, lockedForSec } = security.pinFailed(req.user.id);
+    security.recordEvent('pin_failed', { userId: req.user.id, email: req.dbUser.email, ip: security.maskIp(security.clientIp(req)) });
+    if (lockedForSec) {
+      res.set('Retry-After', String(lockedForSec));
+      throw fail(429, 'PIN locked for 15 minutes after 5 wrong tries', 'pin_locked');
+    }
+    throw fail(401, `Wrong PIN (${security.PIN_MAX_FAILS - fails} tries left before a 15-minute lock)`);
+  }
+  security.pinSucceeded(req.user.id);
   res.json({ ok: true, unlocked: true });
 }));
 
-app.post('/api/profile/change-password', auth, wrap(async (req, res) => {
+app.post('/api/profile/change-password', auth, authRateLimit, wrap(async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!(await bcrypt.compare(String(currentPassword || ''), req.dbUser.passwordHash))) {
     throw fail(401, 'Current password is wrong');
@@ -1525,6 +1672,18 @@ app.post('/api/profile/change-email', auth, wrap(async (req, res) => {
   const updated = await store.updateUser(req.user.id, { email: newEmail, emailVerified: false });
   const { user, emailSent } = await issueVerification(updated);
   res.json({ ok: true, user: publicUser(user), verificationRequired: true, emailSent });
+}));
+
+app.get('/api/profile/sessions', auth, wrap(async (req, res) => {
+  const meta = req.dbUser.staffMeta || {};
+  const currentKey = security.deviceKey(req);
+  res.json({
+    lastLoginAt: meta.lastLoginAt || null, lastDevice: meta.lastDevice || null,
+    lastIp: meta.lastIp || null, lastCountry: meta.lastCountry || null,
+    sessions: (Array.isArray(meta.sessions) ? meta.sessions : [])
+      .map(({ key, ...rest }) => ({ ...rest, current: key === currentKey })),
+    notices: Array.isArray(meta.securityNotices) ? meta.securityNotices : [],
+  });
 }));
 
 app.post('/api/profile/logout-all', auth, wrap(async (req, res) => {
@@ -2746,7 +2905,7 @@ app.delete('/api/tvs/:id/guests/:guestId', auth, wrap(async (req, res) => {
 }));
 
 // Guest claims access with the code + PIN the owner gave them.
-app.post('/api/guest/claim', adminV8.guardFlag('guestMode', 'Guest remote mode'), wrap(async (req, res) => {
+app.post('/api/guest/claim', authRateLimit, adminV8.guardFlag('guestMode', 'Guest remote mode'), wrap(async (req, res) => {
   const guestCodeIn = String(req.body?.guestCode || '').trim().toUpperCase();
   const attemptKey = `guest:${req.ip || 'ip'}:${guestCodeIn}`;
   if (remoteAccess.limiter.blocked(attemptKey)) {
@@ -3183,17 +3342,6 @@ const analyticsBuffer = dbSaver.createAnalyticsBuffer({
     });
   },
 });
-const analyticsBuckets = new Map();
-function analyticsRateLimit(req, _res, next) {
-  const key = `${req.ip || req.socket?.remoteAddress || 'unknown'}:${req.user?.id || 'anon'}`;
-  const now = Date.now();
-  const hits = (analyticsBuckets.get(key) || []).filter((t) => now - t < 60000);
-  if (hits.length >= 300) return next(fail(429, 'Too many analytics events — slow down'));
-  hits.push(now);
-  analyticsBuckets.set(key, hits);
-  return next();
-}
-
 app.post('/api/analytics/events', optionalAuth, analyticsRateLimit, wrap(async (req, res) => {
   const body = req.body || {};
   const type = String(body.type || '');

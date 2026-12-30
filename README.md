@@ -1,3 +1,45 @@
+# Telnexa v11.4.0 — R2 images-only + security + legal (push THIS, includes v11.3.2)
+
+**Cloudflare R2 free IMAGE storage (optional):** logos, banners,
+avatars, posters, offer/ad and staff images upload to R2 (10GB free)
+and the database stores only the URL. **Videos never go to R2** —
+YouTube/direct links only. Without R2 env, images keep working from
+the database (fallback). Step-by-step: **`R2-SETUP.md`** (bucket
+`telnexa-images`, public r2.dev/custom domain, Object Read & Write
+token, exact `MEDIA_S3_*` env names, Lightsail new deployment).
+Admin → System health: R2 status, **Test R2 upload**, and
+**Move existing DB images to R2** (idempotent, interrupt-safe,
+images only, count report).
+
+**Security:** CSP (YouTube embeds/yt3/fonts/socket/API allowed,
+frame-ancestors 'none'), HSTS, X-Frame-Options DENY, nosniff,
+Referrer-Policy, Permissions-Policy (camera/mic self) on Vercel +
+backend; rate limits (auth/PIN strict IP+account, general generous,
+admin stricter, 429 JSON), PIN lockout 5 wrong = 15 min server-side,
+JWT expiry + token-version revoke (password change / Log out
+everywhere), password min 8 + common-password block, body limits,
+image type/magic-byte/size validation, SSRF guard on user-URL fetches
+(private/metadata IPs blocked), CORS tightened (CLIENT_ORIGIN +
+this project's Vercel previews; blanket Amplify removed), new-device
+login notice (in-app + email/push when configured), Profile
+Security & sessions, Admin Security overview (failed logins,
+lockouts, rate-limit hits, headers, R2, audit). `/.well-known/
+security.txt`, robots.txt, X-Powered-By hidden, health secret-free.
+
+**Legal:** `/terms`, `/privacy`, `/cookies` (plain English,
+Telnexa-tailored: content rights/YouTube embeds, Premium/ads,
+acceptable use, takedown, UK law), footer links, register
+agree-checkbox (server-enforced), contact via `CONTACT_EMAIL` env
+(placeholder shown until set). No manual SQL (auto-migrate as
+before), R2/`CONTACT_EMAIL` env OPTIONAL, SW `telnexa-shell-v30`.
+Deploy: unzip in Downloads, push, Actions green, NEW Lightsail
+deployment, hard-refresh. Keep `server/.env`. Honest limits:
+rate-limit/PIN-lockout/security-event counters are in-memory
+(single Lightsail container; restart clears them); SSRF DNS check
+cannot fully prevent DNS-rebinding TOCTOU; legal pages are a
+plain-English starting point, not legal advice — set CONTACT_EMAIL
+and have them reviewed before charging at scale.
+
 # Telnexa v11.3.2 — Series Daily Flow (push THIS, includes v11.3.1)
 
 Like real TV: numbered series air one episode per day at a fixed

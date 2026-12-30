@@ -1,5 +1,5 @@
 'use strict';
-const v109=require('./v109'); const v9=require('./v9');
+const v109=require('./v109'); const v9=require('./v9'); const {safeFetch}=require('./security');
 function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,requirePermission,logAdmin,sendPushToUsers,appUrl,requireChannelRole,staffUser,hasPermission}=ctx;
  const S=()=>adminV8.settings().v109||{}; const guard=k=>{if(S()[k]===false)throw fail(503,'This feature is turned off by the admin','feature_disabled')};
  const rates=()=>({per1000ImpressionsGbp:S().adPer1000Gbp,perDayGbp:S().adPerDayGbp});
@@ -62,7 +62,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    try {
      const ctrl = new AbortController();
      const t = setTimeout(() => ctrl.abort(), 4000);
-     const r = await fetch(url, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' });
+     const r = await safeFetch(url, { method: 'HEAD', signal: ctrl.signal });
      clearTimeout(t);
      if (r.status >= 400) return `Media link returned ${r.status} — check the link works`;
    } catch { return null; } // network hiccup: warn-free, creative check still applies

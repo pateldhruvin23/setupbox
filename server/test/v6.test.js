@@ -219,12 +219,12 @@ test('integration: admin authz, share, analytics, push subscribe, ban', async (t
 
   // Register a normal user and the ADMIN_EMAILS admin.
   const normal = await call('POST', '/api/auth/register', {
-    body: { email: 'normal@example.com', password: 'secret123', name: 'Normal' },
+    body: { email: 'normal@example.com', password: 'secret123', agreeTerms: true, name: 'Normal' },
   });
   assert.equal(normal.status, 201);
   assert.equal(normal.json.user.captionsEnabled, false);
   const boss = await call('POST', '/api/auth/register', {
-    body: { email: 'boss@example.com', password: 'secret123', name: 'Boss' },
+    body: { email: 'boss@example.com', password: 'secret123', agreeTerms: true, name: 'Boss' },
   });
   assert.equal(boss.json.user.role, 'super_admin', 'ADMIN_EMAILS auto-promotes on register');
 

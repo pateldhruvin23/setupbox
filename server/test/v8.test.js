@@ -97,7 +97,7 @@ test('v8 integration: roles, approvals, tasks, attendance, bulk, flags, chat, IP
     return { status: r.status, json, text };
   };
   // Boss (super admin via ADMIN_EMAILS) + employee + normal user.
-  const boss = (await call('POST', '/api/auth/register', { body: { email: 'boss@example.com', password: 'secret1', name: 'Boss' } })).json;
+  const boss = (await call('POST', '/api/auth/register', { body: { email: 'boss@example.com', password: 'secret123', agreeTerms: true, name: 'Boss' } })).json;
   assert.equal(boss.user.role, 'super_admin');
   // v9: staff must clock in (face) before admin access by default.
   // This suite tests v8 features, so the boss turns the clock gate
@@ -106,8 +106,8 @@ test('v8 integration: roles, approvals, tasks, attendance, bulk, flags, chat, IP
     token: boss.token,
     body: { settings: { staff: { clockInRequired: false, faceClockRequired: false } } },
   });
-  const empReg = (await call('POST', '/api/auth/register', { body: { email: 'emp@example.com', password: 'secret1', name: 'Emp' } })).json;
-  const victim = (await call('POST', '/api/auth/register', { body: { email: 'victim@example.com', password: 'secret1', name: 'Vic' } })).json;
+  const empReg = (await call('POST', '/api/auth/register', { body: { email: 'emp@example.com', password: 'secret123', agreeTerms: true, name: 'Emp' } })).json;
+  const victim = (await call('POST', '/api/auth/register', { body: { email: 'victim@example.com', password: 'secret123', agreeTerms: true, name: 'Vic' } })).json;
 
   // Custom role with chat/tasks/channels.delete; assign with override.
   const roleRes = await call('POST', '/api/admin/roles', {
@@ -187,7 +187,7 @@ test('v8 integration: roles, approvals, tasks, attendance, bulk, flags, chat, IP
   assert.equal(msg.status, 201);
   const pin = await call('POST', `/api/admin/chat/messages/${msg.json.message.id}/pin`, { token: boss.token });
   assert.equal(pin.json.message.pinned, true);
-  const normal = (await call('POST', '/api/auth/register', { body: { email: 'normal@example.com', password: 'secret1' } })).json;
+  const normal = (await call('POST', '/api/auth/register', { body: { email: 'normal@example.com', password: 'secret123', agreeTerms: true, } })).json;
   assert.equal((await call('GET', '/api/admin/chat/channels', { token: normal.token })).status, 403);
 
   // Bulk verify (no approval) + bulk delete (approval).

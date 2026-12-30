@@ -9,6 +9,7 @@ import {
   driftAction, serverSkewMs, MODE_LIVE,
 } from './livePlayback.js';
 import GuidePage from './Guide.jsx';
+import LegalPage from './Legal.jsx';
 import { VoiceAssistantPanel, VoiceAssistantFab } from './VoiceAssistant.jsx';
 import MiniPlayer from './MiniPlayer.jsx';
 import ShareMenu from './ShareMenu.jsx';
@@ -806,11 +807,13 @@ function Login({ setUser }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState(null); // {email, emailSent, verificationRequired}
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const navigate = useNavigate();
   const submit = async (e) => {
     e.preventDefault(); setError(''); setBusy(true);
     try {
-      const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: form });
+      if (isRegister && !agreeTerms) { setError('Please agree to the Terms & Conditions and Privacy Policy.'); setBusy(false); return; }
+      const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: isRegister ? { ...form, agreeTerms } : form });
       setToken(d.token); setUser(d.user); resetSocket();
       if (isRegister && d.verificationRequired) {
         setRegistered({ email: form.email, emailSent: d.emailSent !== false });
@@ -859,7 +862,13 @@ function Login({ setUser }) {
             <form onSubmit={submit} className="form">
               {isRegister && <label>Name<input placeholder="Your name" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>}
               <label>Email<input name="email" inputMode="email" placeholder="you@example.com" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-              <label>Password<input name="password" placeholder="Your password" type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+              <label>Password<input name="password" placeholder={isRegister ? '8+ characters, letter + number' : 'Your password'} type="password" autoComplete={isRegister ? 'new-password' : 'current-password'} required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+              {isRegister && (
+                <label className="terms-check">
+                  <input type="checkbox" checked={agreeTerms} onChange={(e) => setAgreeTerms(e.target.checked)} />
+                  <span>I agree to the <Link to="/terms" target="_blank" rel="noreferrer">Terms &amp; Conditions</Link> and <Link to="/privacy" target="_blank" rel="noreferrer">Privacy Policy</Link>, and I will only add videos/images I have the right to use.</span>
+                </label>
+              )}
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
             </form>
@@ -4762,6 +4771,38 @@ function StrengthMeter({ value }) {
   );
 }
 
+/* v11.4.0 Profile security: last login, device sessions, new-device
+ * notices. "Log out everywhere" (below) revokes every token. */
+function SecuritySessionsPanel() {
+  const [data, setData] = useState(null);
+  useEffect(() => { api('/api/profile/sessions').then(setData).catch(() => setData(null)); }, []);
+  if (!data) return null;
+  const fmt = (t) => (t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+  return (
+    <section className="panel" aria-label="Security and sessions">
+      <h2>Security &amp; sessions</h2>
+      {(data.notices || []).slice(0, 3).map((n) => (
+        <p key={n.id} className="security-notice" role="alert">{n.message} <small>({fmt(n.at)})</small></p>
+      ))}
+      <p className="muted small">
+        Last sign-in: {fmt(data.lastLoginAt)}{data.lastDevice ? ` · ${data.lastDevice}` : ''}
+        {data.lastIp ? ` · IP ${data.lastIp}` : ''}{data.lastCountry && data.lastCountry !== 'Unknown' ? ` · ${data.lastCountry}` : ''}
+      </p>
+      {(data.sessions || []).length > 0 && (
+        <ul className="sessions-list">
+          {data.sessions.map((sess, i) => (
+            <li key={`${sess.firstSeenAt}-${i}`}>
+              <strong>{sess.label}{sess.current ? ' · this device' : ''}</strong>
+              <small>{sess.ip || 'IP hidden'}{sess.country ? ` · ${sess.country}` : ''} · last seen {fmt(sess.lastSeenAt)}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="muted small">See a device you do not recognise? Change your password below, then “Log out everywhere”.</p>
+    </section>
+  );
+}
+
 function Profile({ user, setUser, theme, onTheme }) {
   const navigate = useNavigate();
   const [captionsOn, setCaptionsOn] = useCaptions(user);
@@ -4876,6 +4917,7 @@ function Profile({ user, setUser, theme, onTheme }) {
 
       <PremiumPanel user={user} setUser={setUser} />
       <PinSettings user={user} setUser={setUser} />
+      <SecuritySessionsPanel />
       <BackgroundPlayPanel user={user} />
 
       <section className="panel" aria-label="Playback">
@@ -5375,8 +5417,11 @@ function SiteFooter() {
         <Link to="/advertise">Advertise</Link>
         <Link to="/studio">Studio</Link>
         <Link to="/profile">Profile &amp; Premium</Link>
+        <Link to="/terms">Terms &amp; Conditions</Link>
+        <Link to="/privacy">Privacy Policy</Link>
+        <Link to="/cookies">Cookies</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.1.0 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.0 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }
@@ -5499,6 +5544,9 @@ export default function App() {
         <Route path="/advertise" element={<PinGate user={user} label="Advertise"><AdvertisePage user={user} /></PinGate>} />
         <Route path="/studio" element={<PinGate user={user} label="Studio"><Studio user={user} setUser={setUser} /></PinGate>} />
         <Route path="/reminders" element={<RemindersPage user={user} />} />
+        <Route path="/terms" element={<LegalPage kind="terms" />} />
+        <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+        <Route path="/cookies" element={<LegalPage kind="cookies" />} />
         <Route path="/admin" element={<Suspense fallback={<PageSkeleton variant="admin" label="Loading admin" />}><AdminPanel user={user} /></Suspense>} />
         <Route path="/c/:code" element={<SharePage user={user} />} />
         <Route path="*" element={<NotFound />} />

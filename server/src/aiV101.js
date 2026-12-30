@@ -13,6 +13,7 @@ const { normalizeProgramming } = require('./programming');
 const { hasPermission } = require('./permissions');
 const { youtubeId, parsePlaylistId, parseIsoDuration } = require('./youtube');
 const { fetchLatestUploads } = require('./ytSync');
+const { safeFetch } = require('./security'); // v11.4 SSRF guard
 
 function createAiV101(deps) {
   const {
@@ -198,7 +199,7 @@ function createAiV101(deps) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 8000);
       try {
-        const r = await fetch(url, { signal: ctrl.signal });
+        const r = await safeFetch(url, { signal: ctrl.signal });
         if (!r.ok) throw fail(502, `Subtitle link returned ${r.status}`);
         text = (await r.text()).slice(0, 2000000);
       } catch (e) {
@@ -504,7 +505,7 @@ function createAiV101(deps) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 5000);
         // eslint-disable-next-line no-await-in-loop
-        const r = await fetch(s.sourceUrl, { method: 'HEAD', signal: ctrl.signal, redirect: 'follow' });
+        const r = await safeFetch(s.sourceUrl, { method: 'HEAD', signal: ctrl.signal });
         clearTimeout(timer);
         if (r.status === 404 || r.status === 410) {
           issues.push({

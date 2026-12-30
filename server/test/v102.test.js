@@ -138,7 +138,7 @@ test('integration: DB unreachable -> server stays up, ping/health answer, 503 db
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
   assert.equal(child.exitCode, null, 'server must NOT crash-loop');
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   assert.equal(health.degraded, true);
   assert.equal(health.db.state, 'unreachable');
   assert.equal(health.dbSaver.enabled, true);
@@ -164,7 +164,7 @@ test('integration: media refs, analytics queue, db-saver admin, cleanup', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.3.2');
+  assert.equal(health.version, '11.4.0');
   assert.equal(health.degraded, false);
   assert.equal(health.features.dbQuotaSaver, true);
   assert.ok(health.dbSaver.jobs.some((j) => j.name === 'youtube-sync'
@@ -185,12 +185,12 @@ test('integration: media refs, analytics queue, db-saver admin, cleanup', async 
     return { status: r.status, json, text, headers: r.headers };
   };
   const boss = (await call('POST', '/api/auth/register', {
-    body: { email: 'boss102@example.com', password: 'secret123', name: 'Boss' },
+    body: { email: 'boss102@example.com', password: 'secret123', agreeTerms: true, name: 'Boss' },
   })).json;
   assert.ok(boss.token);
 
   // Big uploaded logo -> list payload carries only a media reference.
-  const bigLogo = `data:image/png;base64,${Buffer.alloc(60000, 7).toString('base64')}`;
+  const bigLogo = `data:image/png;base64,${Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), Buffer.alloc(59992, 7)]).toString('base64')}`;
   const created = await call('POST', '/api/channels', {
     token: boss.token, body: { name: 'Saver Channel', logoUrl: bigLogo },
   });

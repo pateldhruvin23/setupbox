@@ -16,11 +16,11 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "test": "node --test test/email.test.js test/ytSync.test.js test/v6.test.js test/v61.test.js test/v62.test.js test/v7.test.js test/v71.test.js test/v8.test.js test/v801.test.js test/v802.test.js test/v81.test.js test/v9.test.js test/v10.test.js test/v101.test.js test/v102.test.js test/v103.test.js test/v1041.test.js test/v105.test.js test/v106.test.js test/v107.test.js test/v108.test.js test/v109.test.js test/v1091.test.js test/v1092.test.js test/v1010.test.js test/v1011.test.js test/v10112.test.js test/v11.test.js test/v1102.test.js test/v111.test.js test/v112.test.js test/v1121.test.js test/v113.test.js test/v1131.test.js test/v1132.test.js",
+    "test": "node --test test/email.test.js test/ytSync.test.js test/v6.test.js test/v61.test.js test/v62.test.js test/v7.test.js test/v71.test.js test/v8.test.js test/v801.test.js test/v802.test.js test/v81.test.js test/v9.test.js test/v10.test.js test/v101.test.js test/v102.test.js test/v103.test.js test/v1041.test.js test/v105.test.js test/v106.test.js test/v107.test.js test/v108.test.js test/v109.test.js test/v1091.test.js test/v1092.test.js test/v1010.test.js test/v1011.test.js test/v10112.test.js test/v11.test.js test/v1102.test.js test/v111.test.js test/v112.test.js test/v1121.test.js test/v113.test.js test/v1131.test.js test/v1132.test.js test/v114.test.js",
     "vapid": "node scripts/generate-vapid.js"
   },
   "type": "commonjs",
-  "version": "11.3.2",
+  "version": "11.4.0",
   "engines": {
     "node": ">=20"
   },

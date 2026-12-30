@@ -13,5 +13,8 @@ Disallow: /login
 Disallow: /verify-email
 Disallow: /forgot-password
 Disallow: /reset-password
+Allow: /terms
+Allow: /privacy
+Allow: /cookies
 
 Sitemap: https://YOUR-DOMAIN/sitemap.xml
