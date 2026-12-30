@@ -329,3 +329,6 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (id TEXT PRIMARY KEY, data TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- v11.4.1: R2 free-tier guard usage state (also auto-migrated in store.js).
 CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+
+-- v11.4.2: ad-free promo expiry (also auto-migrated in store.js).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_free_until TIMESTAMPTZ;

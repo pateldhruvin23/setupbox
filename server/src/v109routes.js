@@ -247,6 +247,10 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
  app.get('/api/ads/serve', optionalAuth, wrap(async (req, res) => {
    guard('ads');
    const premium = req.dbUser ? v9.isPremium(req.dbUser) : false;
+   const adFree = req.dbUser ? v9.isAdFree(req.dbUser) : false;
+   if (adFree) return res.json({ ad: null, house: false, premium, adFree: true,
+     adFreeUntil: v9.adFreeStatus(req.dbUser).until, variant: 'A', serveToken: null,
+     skipAfterSec: S().adSkipAfterSec ?? 5 });
    const events = await store.v8List('ad_events');
    const recent = req.user ? events
      .filter((e) => e.userId === req.user.id && e.type === 'impression' && e.counted !== false)
@@ -299,7 +303,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
          title: ad.creativeB.title || ad.title, ctaUrl: ad.creativeB.ctaUrl || ad.ctaUrl };
      }
    }
-   res.json({ ad, house, premium, variant, serveToken, skipAfterSec: S().adSkipAfterSec ?? 5 });
+   res.json({ ad, house, premium, adFree, variant, serveToken, skipAfterSec: S().adSkipAfterSec ?? 5 });
  }));
  app.post('/api/ads/:id/event', optionalAuth, wrap(async (req, res) => {
    const type = ['impression', 'click', 'skip', 'complete'].includes(req.body?.type)

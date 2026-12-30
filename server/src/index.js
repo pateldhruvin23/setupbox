@@ -48,7 +48,7 @@ const { createR2UsageTracker } = require('./r2Usage');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
 const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.4.1';
+const VERSION = '11.4.2';
 const LEGAL_UPDATED = '30 December 2026';
 const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
@@ -176,6 +176,7 @@ const publicUser = (u) => ({
   // v9 premium summary (badge / gates); full billing via /api/premium/me.
   premium: v9.premiumStatus(u),
   isPremium: v9.isPremium(u),
+  adFree: v9.adFreeStatus(u), isAdFree: v9.isAdFree(u), adFreeUntil: v9.adFreeStatus(u).until,
   // v10 uploader (Studio) status; grandfathering resolved by
   // ensureUploader on login/me and live in requireUploader.
   uploaderStatus: v10.uploaderStatus(u),
@@ -1343,7 +1344,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, securityHeaders: true, apiProtection: true, legalPages: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -4409,6 +4410,15 @@ async function initDatabase() {
     await adminV8.loadFlags();
     await r2Usage.load().catch(() => null); // v11.4.1 guard state before uploads
     await seedDemo();
+    // v11.4.2: ADFREE3 launch code (3 days ad-free, NO Premium).
+    // Idempotent: created once, never overwrites admin edits/disabling.
+    try {
+      const promos = await store.v8List('promo_codes');
+      if (!promos.some((x) => x.code === 'ADFREE3')) {
+        await store.v8Create('promo_codes', { code: 'ADFREE3', kind: 'ad_free_days', value: 3,
+          campaign: 'Ad-free launch', maxUses: 0, expiresAt: null, enabled: true, createdBy: 'system:v11.4.2' });
+      }
+    } catch (e) { console.error('[adfree3 seed]', e.message); }
     await promoteAdminEmails();
     const wasDegraded = !dbReady && dbInitAttempt > 1;
     dbReady = true;

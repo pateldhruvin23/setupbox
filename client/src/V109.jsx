@@ -6,6 +6,9 @@ import { useGlobalSettings } from './globalConfig.js';
 import { backgroundPlayState, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS } from './backgroundPlay.js';
 
 export const isPremiumUser=(u)=>!!(u?.isPremium||u?.premium?.active||(u?.premium?.until&&new Date(u.premium.until)>new Date()));
+/* v11.4.2: ad-free promo benefit — ads off only, NOT Premium. */
+export const isAdFreeUser=(u)=>!!(u?.isAdFree||u?.adFree?.active||((u?.adFreeUntil||u?.adFree?.until)&&new Date(u.adFreeUntil||u.adFree.until)>new Date()));
+export const adsOffUser=(u)=>isPremiumUser(u)||isAdFreeUser(u);
 export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSeek,onStop,position,duration,playbackRate,playing}={}){
  try{
   if(!('mediaSession'in navigator))return;

@@ -56,6 +56,7 @@ function stripRow(collection, row) {
   if (!row || typeof row !== 'object') return row;
   const walk = (v, fieldPath) => {
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${fieldPath}.${i}`));
+    if (v instanceof Date) return v.toISOString();
     if (v && typeof v === 'object') {
       return Object.fromEntries(Object.entries(v)
         .map(([k, x]) => [k, walk(x, fieldPath ? `${fieldPath}.${k}` : k)]));

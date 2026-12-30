@@ -1,3 +1,7 @@
+# Telnexa v11.4.2 — ADFREE3 ad-free promo (push THIS, includes v11.4.1)
+
+Promo code **ADFREE3** gives **3 days ad-free WITHOUT Premium**: ads/pre-roll/mid-roll/house ads are skipped while `ad_free_until` is in the future, but Premium features (premium channels, limits, background play, badge) are NOT granted. The code is seeded automatically on boot (idempotent, admin can disable/edit it in Admin → Promo codes) and Admin can create more ad-free codes (type “Ad-free days (no Premium)”, days/expiry/max uses). Users redeem in Profile → Premium and see “Ads OFF until …” status there. Auto-migrate (`users.ad_free_until`), no manual SQL, no new env vars. Admin UI/UX polish + Staff Files is now Drive-style (folder/PDF/TXT/CSV/Word/Excel/image/video icons, grid/list toggle, file search, first folder open). Announcement-ready copy: “Use code ADFREE3 in Profile for 3 days with no ads — free, no Premium needed!”
+
 # Telnexa v11.4.1 — R2 free-tier guard (push THIS, includes v11.4.0)
 
 **Notified before the R2 free tier ends** (10 GB storage, 1M Class A

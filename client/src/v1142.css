@@ -1,0 +1,46 @@
+/* v11.4.2 ad-free promo status (Profile) */
+.adfree-status{display:flex;gap:10px;align-items:flex-start;margin:12px 0;padding:12px 14px;border:1px solid var(--border,rgba(255,255,255,.14));border-radius:14px;background:rgba(255,255,255,.04)}
+.adfree-status strong{white-space:nowrap}
+.adfree-status span{opacity:.85;line-height:1.45}
+.adfree-status.is-on{border-color:rgba(45,212,191,.55);background:rgba(45,212,191,.10)}
+@media(max-width:560px){.adfree-status{flex-direction:column;gap:4px}}
+/* v11.4.2 Admin advanced polish + Staff Drive */
+.adm-card{border-radius:18px;box-shadow:0 10px 30px rgba(15,23,42,.06);transition:box-shadow .18s ease,transform .18s ease}
+.adm-card:hover{box-shadow:0 16px 40px rgba(15,23,42,.09)}
+.adm-btn{border-radius:11px;font-weight:650;transition:transform .12s ease,box-shadow .12s ease,background .12s ease}
+.adm-btn:hover{transform:translateY(-1px)}
+.adm-btn--primary{box-shadow:0 8px 20px rgba(13,148,136,.25)}
+.adm-field input,.adm-field select,.adm-field textarea,.drive-search{border-radius:11px!important}
+.adm-field input:focus,.adm-field select:focus,.adm-field textarea:focus,.drive-search:focus{outline:2px solid rgba(13,148,136,.45);outline-offset:1px;border-color:#0d9488!important}
+.adm-table tbody tr{transition:background .12s ease}
+.adm-badge{border-radius:999px}
+.drive-toolbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.drive-toolbar>div:first-child{flex:1 1 220px;min-width:0}
+.drive-search{flex:1 1 200px;min-height:42px;padding:9px 13px;border:1px solid var(--adm-border,#dbe4ea);background:#fff;font:inherit}
+.drive-view-toggle{display:flex;background:#eef2f5;border-radius:12px;padding:3px}
+.drive-view-toggle button{border:0;background:transparent;padding:8px 13px;border-radius:9px;font:inherit;font-weight:700;cursor:pointer;color:#475569}
+.drive-view-toggle button.is-on{background:#fff;color:#0f172a;box-shadow:0 3px 10px rgba(15,23,42,.12)}
+.drive-folder h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.drive-folder .adm-link-btn{display:inline-flex;align-items:center;gap:10px;font-size:1.02rem}
+.drive-folder-icon{display:inline-flex;width:42px;height:32px;flex:none;filter:drop-shadow(0 4px 7px rgba(245,158,11,.35))}
+.drive-folder-icon svg{width:100%;height:100%}
+.drive-files--grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
+.drive-files--list{display:flex;flex-direction:column;gap:8px}
+.drive-file{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid #e2e8f0;border-radius:16px;background:linear-gradient(180deg,#fff,#f8fafc);min-width:0;transition:transform .14s ease,box-shadow .14s ease,border-color .14s ease}
+.drive-file:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(15,23,42,.10);border-color:#99f6e4}
+.drive-files--list .drive-file{flex-direction:row;align-items:center;padding:10px 12px}
+.drive-file-main{display:flex;flex-direction:column;gap:10px;color:inherit;text-decoration:none;min-width:0;flex:1}
+.drive-files--list .drive-file-main{flex-direction:row;align-items:center}
+.drive-file-text{display:flex;flex-direction:column;gap:3px;min-width:0}
+.drive-file-text strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drive-file-text small{color:#64748b;line-height:1.35;overflow-wrap:anywhere}
+.drive-file-actions{display:flex;gap:7px;flex-wrap:wrap}
+.drive-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;width:52px;height:62px;border-radius:12px;flex:none;overflow:hidden}
+.drive-icon.is-large{width:72px;height:86px}
+.drive-icon svg{position:absolute;inset:5px;width:calc(100% - 10px);height:calc(100% - 10px)}
+.drive-icon b{position:relative;z-index:1;font-size:.82rem;letter-spacing:.02em}
+.drive-icon.is-large b{font-size:1rem}
+.drive-icon em{position:absolute;left:0;right:0;bottom:0;z-index:1;font-style:normal;font-size:.58rem;font-weight:800;letter-spacing:.08em;text-align:center;background:rgba(255,255,255,.72);padding:2px}
+.drive-icon--thumb{background:#f1f5f9}
+.drive-icon--thumb img{width:100%;height:100%;object-fit:cover}
+@media(max-width:640px){.drive-files--grid{grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:10px}.drive-toolbar{align-items:stretch}.drive-view-toggle{width:100%}.drive-view-toggle button{flex:1}.drive-files--list .drive-file{align-items:flex-start;flex-direction:column}}

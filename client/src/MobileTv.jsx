@@ -7,7 +7,7 @@ import {
   useSubtitleLang, SubtitleOverlay, applyYouTubeSubtitleLang, SUBTITLE_LANGS,
 } from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser } from './V109.jsx';
+import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser, isAdFreeUser, adsOffUser } from './V109.jsx';
 import { mediaSeekTarget } from './backgroundPlay.js';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
@@ -203,9 +203,9 @@ export default function MobileTv({ user }) {
   // v10.10 pre-roll sequencing: main video does not load/play behind
   // the ad. Premium starts instantly; free viewers finish/skip the ad
   // first, then playback joins the live edge / catch-up resume point.
-  const premiumUser = isPremiumUser(user);
+  const premiumUser = isPremiumUser(user); const adFreeUser = isAdFreeUser(user); const adsOff = adsOffUser(user);
   const [adDone,setAdDone]=useState(false);
-  const adGateOpen = premiumUser || adDone;
+  const adGateOpen = adsOff || adDone;
   const adGateRef = useRef(false); adGateRef.current = adGateOpen; const [infoOn,setInfoOn]=useState(false); const [preview,setPreview]=useState(null); const midAdRef=useRef(false); const [midAd,setMidAd]=useState(false);
   const [mode, setMode] = useState(MODE_LIVE); // 'live' (like TV) | 'catchup' (seekable)
   const [pausedLive, setPausedLive] = useState(false);
@@ -434,7 +434,7 @@ export default function MobileTv({ user }) {
   const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show),
     position:pos,duration:dur,playbackRate:live?1:speed,onSeek:bgSeek,
     adActive:!adGateOpen||midAd,onResume:bgResume,onHidden:bgHidden});
-  useEffect(()=>{if(!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
+  useEffect(()=>{if(!adsOff&&!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
   useEffect(()=>{ if(!adGateOpen || midAd) pause(); },[adGateOpen,midAd,pause]);
   const userSeek = useCallback((seconds) => {
     if (!canSeek(modeRef.current)) {
@@ -467,7 +467,7 @@ export default function MobileTv({ user }) {
     const { shows: list, showIndex: i } = stateRef.current;
     if (!list?.length) return;
     const next = list[(i + delta + list.length) % list.length];
-    if (!isLiveMode(modeRef.current) && !isPremiumUser(stateRef.current.user)) setAdDone(false);
+    if (!isLiveMode(modeRef.current) && !adsOffUser(stateRef.current.user)) setAdDone(false);
     setShowId(next.id);
     showToast(next.title);
     pokeControls();
@@ -488,7 +488,7 @@ export default function MobileTv({ user }) {
     setPausedLive(false);
     setSpeed(1);
     setChannelId(c.id);
-    if (!premiumUser) setAdDone(false); // pre-roll before new channel
+    if (!adsOff) setAdDone(false); // pre-roll before new channel (ad-free skips)
     const liveShowId = liveProgrammeOf(c)?.showId;
     const pick = c.shows.find((s) => s.id === liveShowId)
       || entryShow(c.schedule?.now) || c.shows[0];
@@ -1001,8 +1001,8 @@ export default function MobileTv({ user }) {
         </div>
       )}
 
-      {!premiumUser && !adDone && show && <AdPlayer placement="preroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setAdDone(true); if(live){const edge=liveEdgeSec(); if(edge!==null) setTimeout(()=>seekTo(edge),350);} }} />}
-      {midAd && <AdPlayer placement="midroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setMidAd(false); play();}} />}
+      {!adsOff && !adDone && show && <AdPlayer placement="preroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setAdDone(true); if(live){const edge=liveEdgeSec(); if(edge!==null) setTimeout(()=>seekTo(edge),350);} }} />}
+      {!adsOff && midAd && <AdPlayer placement="midroll" channelId={channel?.id} category={channel?.category} onDone={()=>{setMidAd(false); play();}} />}
       {bg.notice}<TakeoverOverlay channelId={channel?.id} />
       {infoOn && live && channel && <div className="tv-info-banner" role="status">{channel.logoUrl&&<img src={channel.logoUrl} alt="" width="54" height="54"/>}<div><strong>{channel.channelNumber} · {channel.name} <span className="mtv-live-badge"><i/>LIVE</span></strong><div>Now: {show?.title} {liveProgramme?`${fmtClock(liveProgramme.startsAt)}–${fmtClock(liveProgramme.endsAt)}`:''}</div><div>Next: {entryShow(channel.schedule?.next)?.title||'—'}</div><div className="mtv-live-progress"><i style={{width:`${progress}%`}}/></div></div></div>}
       {toast && <div className="mtv-toast" role="status">{toast}</div>}

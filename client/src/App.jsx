@@ -41,7 +41,7 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
-import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, BackgroundPlayPanel } from './V109.jsx';
+import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, adsOffUser, BackgroundPlayPanel } from './V109.jsx';
 import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 import V111 from './V111.jsx';
@@ -1214,7 +1214,7 @@ function TvScreen({ user }) {
   // v10.10 pre-roll sequencing on TV (v10.11.2: these states live in
   // TvScreen — they were mistakenly declared in Nav, crashing /tv blank).
   const [adDone, setAdDone] = useState(false);
-  const adGateOpen = isPremiumUser(user) || adDone;
+  const adGateOpen = adsOffUser(user) || adDone; // v11.4.2 ad-free skips pre-roll
   const adGateRef = useRef(false); adGateRef.current = adGateOpen;
   const clock = useClock();
   const weather = useWeather(saverCfg.showWeather ? saverCfg.city : '');
@@ -1704,7 +1704,7 @@ function TvScreen({ user }) {
   useEffect(() => {
     const cid = state?.channel?.id || playback?.channelId;
     if (cid && adChannelRef.current && adChannelRef.current !== cid
-      && !isPremiumUser(user)) setAdDone(false); // pre-roll on channel change
+      && !adsOffUser(user)) setAdDone(false); // pre-roll on channel change
     if (cid) adChannelRef.current = cid;
   }, [state?.channel?.id, playback?.channelId, user]);
   useEffect(() => { applyToPlayer(); }, [state, soundOn, applyToPlayer, adGateOpen]);
@@ -5421,7 +5421,7 @@ function SiteFooter() {
         <Link to="/privacy">Privacy Policy</Link>
         <Link to="/cookies">Cookies</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.1 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.2 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }

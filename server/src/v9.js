@@ -45,7 +45,28 @@ function premiumUntil(user, days, now = new Date()) {
 }
 
 /* ---------------- promo codes ---------------- */
-const PROMO_KINDS = ['premium_days', 'percent_off'];
+/* v11.4.2 ad-free benefit: separate from Premium. Redeeming an
+   ad_free_days promo sets ad_free_until only — no premium plan,
+   premium channels, limits or background play are granted. */
+function adFreeStatus(user, now = new Date()) {
+  const raw = user?.adFreeUntil || user?.ad_free_until || metaOf(user).adFree?.until || null;
+  const until = raw ? new Date(raw) : null;
+  const valid = until && !Number.isNaN(until.getTime());
+  const active = !!(valid && until.getTime() > new Date(now).getTime());
+  return { active, until: valid ? until.toISOString() : null,
+    source: metaOf(user).adFree?.source || null, code: metaOf(user).adFree?.code || null,
+    daysLeft: active ? Math.ceil((until.getTime() - new Date(now).getTime()) / 86400000) : 0 };
+}
+const isAdFree = (user, now) => adFreeStatus(user, now).active;
+function adFreeUntil(user, days, now = new Date()) {
+  const st = adFreeStatus(user, now);
+  const base = st.active ? new Date(st.until).getTime() : new Date(now).getTime();
+  return new Date(base + Math.max(1, Math.round(days) || 3) * 86400000).toISOString();
+}
+const promoBenefitLabel = (promo) => promo?.kind === 'ad_free_days'
+  ? `${promo.value} ad-free day${promo.value === 1 ? '' : 's'} (no Premium)`
+  : promo?.kind === 'percent_off' ? `${promo.value}% off` : `${promo?.value} premium days`;
+const PROMO_KINDS = ['premium_days', 'percent_off', 'ad_free_days'];
 function normalizePromo(input = {}) {
   const code = clean(input.code, 40).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   if (!code || code.length < 3) throw err(400, 'Promo code must be at least 3 characters (letters, numbers, - or _)');
@@ -426,7 +447,7 @@ function folderVisible(folder, permissions = [], isSuper = false) {
 
 module.exports = {
   clean, clampNum, err, metaOf,
-  premiumStatus, isPremium, premiumUntil,
+  premiumStatus, isPremium, premiumUntil, adFreeStatus, isAdFree, adFreeUntil, promoBenefitLabel,
   PROMO_KINDS, normalizePromo, promoError, promoStats,
   IMAGE_MIMES, VIDEO_MIMES, DOC_MIMES, MAX_ATTACHMENT_BYTES,
   attachmentKind, validateAttachment, validateAttachments,

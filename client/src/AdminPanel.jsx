@@ -1091,14 +1091,14 @@ const TITLES = {
   onboarding: ['Onboarding', 'New-employee checklists, documents and sign-off.'],
   'attendance-control': ['Attendance control', 'Manage any staff attendance, fix records, face and bypass.'],
   billing: ['Premium & billing', 'Premium users, Stripe checkout and invoices.'],
-  promo: ['Promo codes', 'Free premium days and % off codes with campaign usage.'],
+  promo: ['Promo codes', 'Premium days, % off and ad-free days (ADFREE3) codes with campaign usage.'],
   payroll: ['Payroll', 'Monthly payslips from attendance, overtime and rates.'],
   ads: ['Ad campaigns','Advertiser applications, payment status, pause/reject.'],
   cricket: ['Cricket live','Matches and live score updates.'],
   offers: ['Homepage offers', 'Ads, offers and announcements on the user homepage.'],
   kb: ['Knowledge base', 'Staff SOPs and guides.'],
   meetings: ['Meetings', 'Book meetings, minutes and action items that become tasks.'],
-  files: ['Staff files', 'Shared folders with permission toggles.'],
+  files: ['Staff files', 'Drive-style folders & files — blank permission = all staff can view.'],
 };
 
 export default function AdminPanel({ user }) {

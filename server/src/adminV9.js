@@ -102,6 +102,7 @@ function createAdminV9(ctx) {
       .filter((i) => i.userId === req.user.id);
     res.json({
       premium: v9.premiumStatus(req.dbUser),
+      adFree: v9.adFreeStatus(req.dbUser),
       plan: {
         priceLabel: settings().premium.priceLabel,
         planDays: settings().premium.planDays,
@@ -222,12 +223,25 @@ function createAdminV9(ctx) {
       promoId: promo.id, code: promo.code, userId: req.user.id,
       kind: promo.kind, value: promo.value, via: 'profile',
     });
+    if (promo.kind === 'ad_free_days') {
+      const until = v9.adFreeUntil(req.dbUser, promo.value);
+      const fresh = await store.findUserById(req.user.id);
+      const updated = await store.updateUser(req.user.id, {
+        adFreeUntil: until,
+        staffMeta: { ...(metaOf(fresh)), adFree: { until, code: promo.code, source: `promo:${promo.code}`, grantedAt: new Date().toISOString() } },
+      });
+      io.to(`user:${req.user.id}`).emit('adfree:updated', { adFree: v9.adFreeStatus(updated) });
+      return res.json({
+        premium: v9.premiumStatus(updated), adFree: v9.adFreeStatus(updated),
+        message: `${promo.value} days ad-free added — no ads until ${new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. Premium features are not included.`,
+      });
+    }
     if (promo.kind === 'premium_days') {
       const { user } = await grantPremium(req.dbUser, {
         days: promo.value, source: `promo:${promo.code}`, amountLabel: `Promo ${promo.code}`,
       });
       return res.json({
-        premium: v9.premiumStatus(user),
+        premium: v9.premiumStatus(user), adFree: v9.adFreeStatus(user),
         message: `${promo.value} days of Premium added. Enjoy!`,
       });
     }
@@ -235,7 +249,7 @@ function createAdminV9(ctx) {
       pendingDiscount: { percentOff: promo.value, code: promo.code, at: new Date().toISOString() },
     });
     return res.json({
-      premium: v9.premiumStatus(req.dbUser),
+      premium: v9.premiumStatus(req.dbUser), adFree: v9.adFreeStatus(req.dbUser),
       message: `${promo.value}% off saved — it will apply at checkout.`,
     });
   }));

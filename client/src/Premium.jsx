@@ -93,6 +93,7 @@ export function PremiumPanel({ user, setUser }) {
     </section>
   );
   const { premium, plan } = data;
+  const adFree = data.adFree || user?.adFree || { active: false };
   const checkout = async () => {
     setBusy('checkout'); setError('');
     try {
@@ -106,7 +107,7 @@ export function PremiumPanel({ user, setUser }) {
     try {
       const d = await api('/api/premium/redeem', { method: 'POST', body: { code } });
       setNotice(d.message); setCode('');
-      setUser?.((u) => (u ? { ...u, premium: d.premium, isPremium: d.premium.active } : u));
+      setUser?.((u) => (u ? { ...u, premium: d.premium, isPremium: d.premium.active, adFree: d.adFree || u.adFree, isAdFree: !!d.adFree?.active, adFreeUntil: d.adFree?.until || u.adFreeUntil } : u));
       load();
     } catch (err) { setError(err.message); } finally { setBusy(''); }
   };
@@ -131,6 +132,12 @@ export function PremiumPanel({ user, setUser }) {
         <span>Premium channels<small>Unlock premium-only line-ups</small></span>
         <span>Premium badge<small>Shown on your profile</small></span>
       </div>
+      <div className={`adfree-status ${adFree.active ? 'is-on' : ''}`} role="status">
+        <strong>{adFree.active ? '🚫 Ads OFF' : 'Ads on'}</strong>
+        <span>{adFree.active
+          ? `Ad-free until ${new Date(adFree.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} (${adFree.daysLeft} day${adFree.daysLeft === 1 ? '' : 's'} left). This is ad-free only — Premium features like background play and premium channels are not included.`
+          : 'Have an ad-free code like ADFREE3? Redeem it below for 3 days with no ads — no Premium needed.'}</span>
+      </div>
       {data.pendingDiscount && (
         <p className="notice banner">
           {data.pendingDiscount.percentOff}% off saved (code {data.pendingDiscount.code}) — applied at checkout.
@@ -153,7 +160,7 @@ export function PremiumPanel({ user, setUser }) {
       )}
       <form className="form" onSubmit={redeem}>
         <label>Promo code
-          <input value={code} placeholder="e.g. WELCOME30" autoComplete="off"
+          <input value={code} placeholder="e.g. ADFREE3" autoComplete="off"
             onChange={(e) => setCode(e.target.value.toUpperCase())} />
         </label>
         <button className="btn btn-glass" disabled={busy === 'redeem' || !code.trim()}>

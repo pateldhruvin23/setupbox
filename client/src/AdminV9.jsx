@@ -8,10 +8,10 @@ import {
 } from './face.js';
 
 /** v9 admin sections (white theme, adm-* classes). */
-export const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', {
+export const fmtDT = (iso) => (iso && !Number.isNaN(new Date(iso).getTime()) ? new Date(iso).toLocaleString('en-GB', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 }) : '—');
-export const fmtD = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', {
+export const fmtD = (iso) => (iso && !Number.isNaN(new Date(iso).getTime()) ? new Date(iso).toLocaleDateString('en-GB', {
   day: 'numeric', month: 'short', year: 'numeric',
 }) : '—');
 export const fmtH = (sec) => `${Math.floor((sec || 0) / 3600)}h ${Math.round(((sec || 0) % 3600) / 60)}m`;
@@ -452,8 +452,9 @@ export function PromoTab({ setError, setNotice }) {
             <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
               <option value="premium_days">Free premium days</option>
               <option value="percent_off">% off at checkout</option>
+              <option value="ad_free_days">Ad-free days (no Premium)</option>
             </select></label>
-          <label className="adm-field">{form.kind === 'percent_off' ? 'Percent off' : 'Premium days'}
+          <label className="adm-field">{form.kind === 'percent_off' ? 'Percent off' : form.kind === 'ad_free_days' ? 'Ad-free days' : 'Premium days'}
             <input type="number" min="1" value={form.value}
               onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} /></label>
           <label className="adm-field">Campaign
@@ -467,7 +468,7 @@ export function PromoTab({ setError, setNotice }) {
               onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} /></label>
         </div>
         <button type="button" className="adm-btn adm-btn--primary" onClick={save}>Create code</button>
-        <p className="adm-muted adm-small">Users redeem in Profile → Premium. Each user can use a code once.</p>
+        <p className="adm-muted adm-small">Users redeem in Profile → Premium. Each user can use a code once. Ad-free codes (e.g. ADFREE3 = 3 days) turn ads off only — they do not give Premium, premium channels or background play.</p>
       </section>
       <section className="adm-card"><h3>Codes & campaign usage</h3>
         {data.promos.length === 0 && <p className="adm-muted">No promo codes yet.</p>}
@@ -475,7 +476,7 @@ export function PromoTab({ setError, setNotice }) {
           <thead><tr><th>Code</th><th>Offer</th><th>Campaign</th><th>Uses</th><th>Expires</th><th>On</th><th /></tr></thead>
           <tbody>{data.promos.map((p) => (
             <tr key={p.id}><td><strong>{p.code}</strong></td>
-              <td>{p.kind === 'percent_off' ? `${p.value}% off` : `${p.value} premium days`}</td>
+              <td>{p.kind === 'percent_off' ? `${p.value}% off` : p.kind === 'ad_free_days' ? `${p.value} ad-free days (no Premium)` : `${p.value} premium days`}</td>
               <td>{p.campaign || '—'}</td>
               <td>{p.stats.uses}{p.maxUses ? ` / ${p.maxUses}` : ''}</td>
               <td>{p.expiresAt ? fmtD(p.expiresAt) : 'Never'}</td>
@@ -1285,11 +1286,33 @@ export function MeetingsTab({ setError, setNotice }) {
 }
 
 /* ================= staff files (26) ================= */
+/* v11.4.2 Staff Files Drive-style icons */
+export function fileTypeOf(f={}) {
+  const name=String(f.name||'').toLowerCase(); const url=String(f.url||'').toLowerCase().split(/[?#]/)[0];
+  const ext=(name.match(/\.([a-z0-9]+)$/)||url.match(/\.([a-z0-9]+)$/)||[])[1]||'';
+  if (f.kind==='image'||['png','jpg','jpeg','webp','gif','svg'].includes(ext)) return {key:'image',label:ext?ext.toUpperCase():'IMAGE',color:'#7c3aed',bg:'#f3e8ff',glyph:'🖼'};
+  if (f.kind==='video'||['mp4','webm','mov','m4v'].includes(ext)) return {key:'video',label:ext?ext.toUpperCase():'VIDEO',color:'#db2777',bg:'#fce7f3',glyph:'▶'};
+  if (ext==='pdf'||name.endsWith(' pdf')) return {key:'pdf',label:'PDF',color:'#dc2626',bg:'#fee2e2',glyph:'PDF'};
+  if (ext==='csv') return {key:'csv',label:'CSV',color:'#15803d',bg:'#dcfce7',glyph:'CSV'};
+  if (['doc','docx'].includes(ext)) return {key:'word',label:'DOC',color:'#2563eb',bg:'#dbeafe',glyph:'W'};
+  if (['xls','xlsx'].includes(ext)) return {key:'excel',label:'XLS',color:'#16a34a',bg:'#dcfce7',glyph:'X'};
+  if (['txt','md','log'].includes(ext)||f.kind==='document') return {key:'txt',label:ext?ext.toUpperCase():'TXT',color:'#475569',bg:'#e2e8f0',glyph:'TXT'};
+  return {key:'link',label:'LINK',color:'#0f766e',bg:'#ccfbf1',glyph:'↗'};
+}
+function FileIcon({file,large}) {
+  const t=fileTypeOf(file);
+  if (t.key==='image' && file.url && !String(file.url).startsWith('data:image/svg'))
+    return <span className={`drive-icon drive-icon--thumb ${large?'is-large':''}`}><img src={file.url} alt="" loading="lazy" onError={(e)=>{e.currentTarget.remove();}}/><em>{t.label}</em></span>;
+  return <span className={`drive-icon ${large?'is-large':''}`} style={{color:t.color,background:t.bg}} aria-hidden="true"><svg viewBox="0 0 48 56" width="100%" height="100%"><path d="M8 2h22l10 10v42H8z" fill="#fff" stroke="currentColor" strokeWidth="2"/><path d="M30 2v10h10" fill="currentColor" opacity=".25"/></svg><b>{t.glyph}</b><em>{t.label}</em></span>;
+}
+function FolderIcon(){return <span className="drive-folder-icon" aria-hidden="true"><svg viewBox="0 0 64 48"><path d="M3 8a5 5 0 0 1 5-5h14l6 7h28a5 5 0 0 1 5 5v24a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="#fbbf24"/><path d="M3 16h58v23a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="#f59e0b"/></svg></span>;}
+
 export function FilesTab({ setError, setNotice, me }) {
   const { data, reload } = useLoad('/api/admin/v9/files', setError);
   const [folderForm, setFolderForm] = useState({ name: '', description: '', allowedPermissions: '' });
   const [upload, setUpload] = useState({ folderId: '', name: '', description: '', file: [] });
   const [openFolder, setOpenFolder] = useState(null);
+  const [view, setView] = useState('grid'); const [query, setQuery] = useState('');
   if (!data) return <div className="adm-skel" />;
   const permsList = (v) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
   return (
@@ -1351,15 +1374,23 @@ export function FilesTab({ setError, setNotice, me }) {
             } catch (e) { setError(e); }
           }}>Upload</button>
       </section>
-      {data.folders.map((folder) => {
-        const files = data.files.filter((f) => f.folderId === folder.id);
-        const open = openFolder === folder.id || data.folders.length === 1;
+      <section className="adm-card drive-toolbar">
+        <div><h3 style={{margin:0}}>📁 Staff Drive</h3><p className="adm-muted adm-small" style={{margin:'4px 0 0'}}>{data.folders.length} folder(s) · {data.files.length} file(s) · blank permission = all staff can view</p></div>
+        <input className="drive-search" value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="Search files…" aria-label="Search staff files" />
+        <div className="drive-view-toggle" role="group" aria-label="View">
+          <button type="button" className={view==='grid'?'is-on':''} onClick={()=>setView('grid')}>▦ Grid</button>
+          <button type="button" className={view==='list'?'is-on':''} onClick={()=>setView('list')}>☰ List</button>
+        </div>
+      </section>
+      {data.folders.map((folder, folderIdx) => {
+        const files = data.files.filter((f) => f.folderId === folder.id && (!query || `${f.name} ${f.description||''} ${folder.name}`.toLowerCase().includes(query.toLowerCase())));
+        const open = !!query || openFolder === folder.id || (openFolder === null && folderIdx === 0);
         return (
-          <section className="adm-card" key={folder.id}>
+          <section className="adm-card drive-folder" key={folder.id}>
             <h3>
               <button type="button" className="adm-link-btn"
                 onClick={() => setOpenFolder(open ? null : folder.id)}>
-                {open ? '▾' : '▸'} {folder.name} ({files.length})
+                <FolderIcon /> <span>{folder.name}</span> <small>({files.length} file{files.length===1?'':'s'}) {open ? '▾' : '▸'}</small>
               </button>
               {folder.allowedPermissions?.length > 0 && (
                 <span className="adm-badge" style={{ marginLeft: 8 }}>
@@ -1378,22 +1409,22 @@ export function FilesTab({ setError, setNotice, me }) {
             </h3>
             {folder.description && <p className="adm-muted adm-small">{folder.description}</p>}
             {open && (
-              <ul className="adm-mini">{files.map((f) => (
-                <li key={f.id}><span className="grow">
-                  <strong>{f.name}</strong>
-                  <small>{f.kind} · {f.uploaderName} · {fmtDT(f.createdAt)}
-                    {f.description ? ` · ${f.description}` : ''}</small>
-                  <AttachmentList attachments={[{ url: f.url, kind: f.kind, name: f.name }]} />
-                </span>
-                  <a className="adm-btn adm-btn--sm" href={f.url} target="_blank" rel="noreferrer"
-                    download={f.name}>Open</a>
+              <div className={`drive-files drive-files--${view}`}>{files.map((f) => (
+                <article className="drive-file" key={f.id}>
+                  <a className="drive-file-main" href={f.url} target="_blank" rel="noreferrer" download={f.name}>
+                    <FileIcon file={f} large={view==='grid'} />
+                    <span className="drive-file-text"><strong title={f.name}>{f.name}</strong>
+                    <small>{fileTypeOf(f).label} · {f.uploaderName} · {fmtDT(f.createdAt)}{f.description ? ` · ${f.description}` : ''}</small></span>
+                  </a>
+                  <span className="drive-file-actions">
+                  <a className="adm-btn adm-btn--sm" href={f.url} target="_blank" rel="noreferrer" download={f.name}>Open</a>
                   {(data.canManage || f.uploadedBy === me.user.id) && (
                     <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
                       await api(`/api/admin/v9/files/${f.id}`, { method: 'DELETE' }).catch(setError); reload();
                     }}>Delete</button>
-                  )}
-                </li>
-              ))}</ul>
+                  )}</span>
+                </article>
+              ))}</div>
             )}
             {open && files.length === 0 && <p className="adm-muted">No files in this folder yet.</p>}
           </section>
