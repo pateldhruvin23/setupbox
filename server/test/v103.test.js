@@ -207,7 +207,7 @@ test('health: version 10.3.1, hosting aws, mediaStorage reported', async () => {
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.4.2');
+    assert.equal(health.version, '11.4.3');
     assert.equal(health.hosting.provider, 'aws');
     assert.equal(health.hosting.region, 'eu-west-2');
     assert.equal(health.mediaStorage.configured, false);

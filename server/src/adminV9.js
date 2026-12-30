@@ -791,15 +791,13 @@ function createAdminV9(ctx) {
     res.json({
       articles: v9.kbSearch(articles, req.query.q || '', req.query.category || ''),
       categories,
+      categoryCounts: categories.map((c) => ({ category: c, count: articles.filter((a) => a.category === c).length })),
     });
   }));
-  const kbBody = (req) => {
-    const title = clean(req.body?.title, 200);
-    if (!title) throw fail(400, 'Article title is required');
-    return {
-      title, body: clean(req.body?.body, 20000),
-      category: clean(req.body?.category, 80) || 'General',
-    };
+  const kbBody = (req, base = {}) => {
+    const article = v9.normalizeKbArticle(req.body || {}, base);
+    if (!article) throw fail(400, 'Article title is required');
+    return article;
   };
   app.post('/api/admin/v9/kb', auth, anyPerm('kb.edit'), wrap(async (req, res) => {
     const article = await store.v8Create('kb_articles', { ...kbBody(req), createdBy: req.user.id });
@@ -810,7 +808,7 @@ function createAdminV9(ctx) {
     const existing = await store.v8Get('kb_articles', req.params.id);
     if (!existing) throw fail(404, 'Article not found');
     const article = await store.v8Update('kb_articles', existing.id,
-      { ...kbBody({ body: { ...existing, ...req.body } }), updatedBy: req.user.id });
+      { ...kbBody(req, existing), updatedBy: req.user.id });
     await logAdmin(req, 'kb.update', 'kb_article', article.id, { title: article.title });
     res.json({ article });
   }));

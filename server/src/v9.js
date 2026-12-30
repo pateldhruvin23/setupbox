@@ -422,8 +422,25 @@ function kbSearch(articles = [], query = '', category = '') {
   return articles.filter((a) => {
     if (category && a.category !== category) return false;
     if (!q) return true;
-    return `${a.title} ${a.body} ${a.category}`.toLowerCase().includes(q);
-  });
+    return `${a.title} ${a.body} ${a.category} ${(a.tags || []).join(' ')} ${a.summary || ''}`
+      .toLowerCase().includes(q);
+  }).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+    || String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+}
+function normalizeKbArticle(body = {}, base = {}) {
+  const title = clean(body.title ?? base.title, 200);
+  if (!title) return null;
+  const tags = (Array.isArray(body.tags) ? body.tags : String(body.tags ?? (base.tags || []).join(',')).split(','))
+    .map((t) => clean(t, 40).toLowerCase()).filter(Boolean).slice(0, 12);
+  return {
+    title,
+    body: clean(body.body ?? base.body, 20000),
+    summary: clean(body.summary ?? base.summary, 300),
+    category: clean(body.category ?? base.category, 80) || 'General',
+    tags: [...new Set(tags)],
+    pinned: body.pinned !== undefined ? !!body.pinned : !!base.pinned,
+    visibility: 'staff',
+  };
 }
 
 /* ---------------- meetings ---------------- */
@@ -455,6 +472,7 @@ module.exports = {
   isStaleOpen, staleAutoCloseAt, autoClosePatch,
   FACE_DESCRIPTOR_LENGTH, FACE_MATCH_THRESHOLD, DEMO_FACE_DESCRIPTOR,
   validateDescriptor, descriptorDistance, averageDescriptors, faceMatch,
+  normalizeKbArticle,
   normalizeEmployeeProfile, publicEmployeeProfile,
   LEAVE_TYPES, DEFAULT_LEAVE_BALANCES, leaveDays, leaveBalances, onLeaveOn,
   normalizeShift, rotaWarnings, weekDates,

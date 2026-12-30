@@ -73,7 +73,7 @@ const PERMISSION_DEFS = [
   { key: 'offers.manage', group: 'Communication', label: 'Homepage offers & ads', hint: 'Ads / offers / announcements on the user homepage' },
   { key: 'face.manage', group: 'System', label: 'Face clock admin', hint: 'Reset employee face, grant one-time clock bypass' },
   { key: 'ads.manage', group: 'Money', label: 'Ad campaigns', hint: 'Approve, pause, reject advertiser campaigns and see stats' },
-  { key: 'cricket.manage', group: 'Content', label: 'Cricket live', hint: 'Create matches and update live scores' },
+  { key: 'cricket.manage', group: 'Content', label: 'Live Score', hint: 'Create matches and update live scores' },
   { key: 'takeover.manage', group: 'Content', label: 'Birthday / festival takeover', hint: 'Schedule celebration takeovers' },
   { key: 'remote.manage', group: 'System', label: 'Advanced remote access', hint: 'See remote devices, grants and audit across TVs' },
   { key: 'ai_team.view', group: 'AI Team', label: 'View AI Team', hint: 'See AI employees, tasks, reports and approvals' },

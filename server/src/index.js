@@ -48,7 +48,7 @@ const { createR2UsageTracker } = require('./r2Usage');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
 const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.4.2';
+const VERSION = '11.4.3';
 const LEGAL_UPDATED = '30 December 2026';
 const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
@@ -1344,7 +1344,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, securityHeaders: true, apiProtection: true, legalPages: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, liveScoreAnySport: true, onboardingV1143: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -4419,6 +4419,57 @@ async function initDatabase() {
           campaign: 'Ad-free launch', maxUses: 0, expiresAt: null, enabled: true, createdBy: 'system:v11.4.2' });
       }
     } catch (e) { console.error('[adfree3 seed]', e.message); }
+    // v11.4.3: ADFREE3 homepage offer + announcement copy, seeded once.
+    // Admin can edit/disable in Admin -> Homepage offers; seed never
+    // overwrites edits (matched by ADFREE3 in title/text).
+    try {
+      const banners = await store.v8List('banners');
+      if (!banners.some((b) => /ADFREE3/i.test(`${b.title || ''} ${b.text || ''}`))) {
+        await store.v8Create('banners', {
+          title: '🚫 3 days ad-free — code ADFREE3',
+          text: 'Use code ADFREE3 in Profile for 3 days with no ads — free, no Premium needed!',
+          imageUrl: '', mediaUrl: '', mediaType: 'image', linkUrl: '/profile',
+          ctaLabel: 'Redeem ADFREE3', bg: '#0f766e', fg: '#ffffff', kind: 'offer',
+          audience: 'all', startsAt: null, endsAt: null, enabled: true,
+          createdBy: 'system:v11.4.3',
+          announcementTitle: 'New channels coming daily on Telnexa!',
+          announcementText: 'Good news! New Hindi, Gujarati and English channels are being added every day. '
+            + 'Use code ADFREE3 in Profile for 3 days with no ads — free, no Premium needed!',
+        });
+      }
+    } catch (e) { console.error('[adfree3 offer seed]', e.message); }
+    // v11.4.3: starter knowledge-base articles (staff visible), once each.
+    try {
+      const kb = await store.v8List('kb_articles');
+      const starters = [
+        { title: 'Daily channel adding — GTPL plan', category: 'Channels', pinned: true,
+          summary: 'How daily GTPL batches are added and reported.',
+          tags: ['gtpl', 'channels', 'daily'],
+          body: 'Each day: open Admin Tasks for today\'s GTPL batch, check the Store first to avoid duplicates, '
+            + 'add only missing Hindi/Gujarati/English channels (exclude Local/Miscellaneous), public, official '
+            + 'YouTube only, UK-embeddable, logo, small top-right overlay, 24/7, episodes in sequence. '
+            + 'No official UK source = mark blocked, never pirated. Upload the detailed daily report to '
+            + 'Staff Files in a new folder with public/all-staff view and alert Dhruvin when done.' },
+        { title: 'Live Score — manual update (free)', category: 'Live Score', pinned: true,
+          summary: 'Update any match score realtime from Admin, no API needed.',
+          tags: ['live-score', 'cricket', 'football'],
+          body: 'Admin -> Live Score: pick sport, teams, competition, score and clock/overs, then Update score live. '
+            + 'Viewers see it instantly. Manual update is always free. Optional licensed API: set '
+            + 'CRICKET_API_URL + CRICKET_API_KEY on Lightsail (new deployment); it polls every 2 minutes '
+            + 'by default. No pirated streams or scores.' },
+        { title: 'ADFREE3 promo and homepage offer', category: 'Offers',
+          summary: '3 days ad-free, no Premium — where to edit it.',
+          tags: ['adfree3', 'promo', 'offer'],
+          body: 'Users redeem ADFREE3 in Profile for 3 days with no ads. It does not give Premium, premium '
+            + 'channels or background play. Edit/disable the code in Admin -> Promo codes and the homepage '
+            + 'offer in Admin -> Homepage offers. Announcement copy is stored on the offer.' },
+      ];
+      for (const a of starters) {
+        if (!kb.some((x) => x.title === a.title)) {
+          await store.v8Create('kb_articles', { ...a, visibility: 'staff', createdBy: 'system:v11.4.3' });
+        }
+      }
+    } catch (e) { console.error('[kb seed]', e.message); }
     await promoteAdminEmails();
     const wasDegraded = !dbReady && dbInitAttempt > 1;
     dbReady = true;

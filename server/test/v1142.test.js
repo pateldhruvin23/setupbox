@@ -1,4 +1,4 @@
-/* Telnexa v11.4.2 — ADFREE3: 3 days ad-free WITHOUT Premium. */
+/* Telnexa v11.4.3 — ADFREE3: 3 days ad-free WITHOUT Premium. */
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,10 +10,10 @@ const v109 = require('../src/v109');
 const root = path.join(__dirname, '..', '..');
 const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
-test('version 11.4.2 + SW v32 + v1142 css last', () => {
+test('version 11.4.3 + SW v32 + v1142 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json'])
-    assert.equal(JSON.parse(read(r)).version, '11.4.2', r);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v32/);
+    assert.equal(JSON.parse(read(r)).version, '11.4.3', r);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v33/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1142.css') > main.indexOf('v1141.css'));
   assert.match(read('README.md'), /ADFREE3/);
@@ -65,7 +65,7 @@ test('server: ADFREE3 seeded, redeem gives ad-free not premium, ads serve null',
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, log.slice(-600));
-    assert.equal(health.version, '11.4.2');
+    assert.equal(health.version, '11.4.3');
     assert.equal(health.features.adFreePromo, true);
     let r = await j('POST', '/api/auth/register', { email: 'fan@example.com', password: 'channel99', name: 'Fan', agreeTerms: true });
     assert.equal(r.status, 201, JSON.stringify(r.data));

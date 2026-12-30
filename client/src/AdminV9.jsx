@@ -1088,69 +1088,85 @@ export function KbTab({ setError, setNotice, can }) {
   const [category, setCategory] = useState('');
   const path = `/api/admin/v9/kb?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`;
   const { data, reload } = useLoad(path, setError, [q, category]);
-  const [form, setForm] = useState({ id: null, title: '', category: 'General', body: '' });
+  const blank = { id: null, title: '', category: 'General', summary: '', tags: '', pinned: false, body: '' };
+  const [form, setForm] = useState(blank);
   const [openId, setOpenId] = useState(null);
   if (!data) return <div className="adm-skel" />;
   const canEdit = can('kb.edit');
+  const counts = data.categoryCounts || data.categories.map((c) => ({ category: c, count: null }));
   return (
     <>
-      <div className="adm-toolbar">
-        <input className="adm-input" style={{ maxWidth: 340 }} placeholder="Search SOPs…"
+      <div className="adm-toolbar kb-tools">
+        <input className="adm-input" style={{ maxWidth: 340 }} placeholder="🔎 Search articles, tags…"
           value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search knowledge base" />
-        <select className="adm-input" style={{ maxWidth: 200 }} value={category}
-          onChange={(e) => setCategory(e.target.value)} aria-label="Category">
-          <option value="">All categories</option>
-          {data.categories.map((c) => <option key={c}>{c}</option>)}
-        </select>
+        <div className="kb-cats" role="group" aria-label="Categories">
+          <button type="button" className={!category ? 'on' : ''} onClick={() => setCategory('')}>All</button>
+          {counts.map(({ category: c, count }) => (
+            <button key={c} type="button" className={category === c ? 'on' : ''}
+              onClick={() => setCategory(c)}>{c}{count != null ? ` (${count})` : ''}</button>
+          ))}
+        </div>
       </div>
       {canEdit && (
-        <section className="adm-card"><h3>{form.id ? 'Edit article' : 'New SOP article'}</h3>
+        <section className="adm-card"><h3>{form.id ? '✏️ Edit article' : '📚 New knowledge-base article'}</h3>
           <div className="adm-form-grid">
             <label className="adm-field">Title
               <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
             <label className="adm-field">Category
-              <input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></label>
+              <input list="kb-categories" value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })} />
+              <datalist id="kb-categories">{data.categories.map((c) => <option key={c} value={c} />)}</datalist></label>
+            <label className="adm-field">Summary (one line)
+              <input value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></label>
+            <label className="adm-field">Tags (comma separated)
+              <input value={form.tags} placeholder="channels, logo, daily"
+                onChange={(e) => setForm({ ...form, tags: e.target.value })} /></label>
           </div>
           <label className="adm-field">Body
-            <textarea rows="5" value={form.body}
+            <textarea rows="6" value={form.body}
               onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
+          <label className="kb-pin"><input type="checkbox" checked={!!form.pinned}
+            onChange={(e) => setForm({ ...form, pinned: e.target.checked })} /> 📌 Pin to top (staff visible)</label>
           <div className="adm-toolbar">
             <button type="button" className="adm-btn adm-btn--primary" onClick={async () => {
               try {
                 if (form.id) await api(`/api/admin/v9/kb/${form.id}`, { method: 'PATCH', body: form });
                 else await api('/api/admin/v9/kb', { method: 'POST', body: form });
-                setForm({ id: null, title: '', category: 'General', body: '' });
-                setNotice('Article saved.'); reload();
+                setForm(blank); setNotice('Article saved.'); reload();
               } catch (e) { setError(e); }
             }}>{form.id ? 'Save article' : 'Create article'}</button>
-            {form.id && <button type="button" className="adm-btn"
-              onClick={() => setForm({ id: null, title: '', category: 'General', body: '' })}>Cancel</button>}
+            {form.id && <button type="button" className="adm-btn" onClick={() => setForm(blank)}>Cancel</button>}
           </div>
         </section>
       )}
-      <section className="adm-card"><h3>Staff knowledge base</h3>
-        {data.articles.length === 0 && <p className="adm-muted">No articles found.</p>}
-        <ul className="adm-mini">{data.articles.map((a) => (
-          <li key={a.id}><span className="grow">
-            <strong>{a.title}</strong>
-            <small>{a.category} · updated {fmtDT(a.updatedAt || a.createdAt)}</small>
-            {openId === a.id && <span className="adm-kb-body">{a.body}</span>}
-          </span>
-            <button type="button" className="adm-btn adm-btn--sm"
-              onClick={() => setOpenId(openId === a.id ? null : a.id)}>
-              {openId === a.id ? 'Close' : 'Read'}
-            </button>
-            {canEdit && (
-              <>
-                <button type="button" className="adm-btn adm-btn--sm"
-                  onClick={() => setForm({ id: a.id, title: a.title, category: a.category, body: a.body })}>Edit</button>
+      <section className="adm-card"><h3>📚 Staff knowledge base</h3>
+        {data.articles.length === 0 && <p className="adm-muted">No articles found. {canEdit ? 'Create the first one above.' : ''}</p>}
+        <div className="kb-grid">{data.articles.map((a) => (
+          <article key={a.id} className={`kb-card${a.pinned ? ' is-pinned' : ''}`}>
+            <div className="kb-card-head"><strong>{a.pinned ? '📌 ' : ''}{a.title}</strong>
+              <span className="kb-cat-badge">{a.category}</span></div>
+            <small>Updated {fmtDT(a.updatedAt || a.createdAt)} · staff visible</small>
+            {(a.summary || a.body) && <p>{openId === a.id ? a.body : (a.summary || `${String(a.body).slice(0, 140)}…`)}</p>}
+            {!!(a.tags || []).length && <div className="kb-tags">{a.tags.map((t) => (
+              <button key={t} type="button" onClick={() => setQ(t)}>#{t}</button>))}</div>}
+            <div className="kb-actions">
+              <button type="button" className="adm-btn adm-btn--sm"
+                onClick={() => setOpenId(openId === a.id ? null : a.id)}>
+                {openId === a.id ? 'Close' : 'Read'}
+              </button>
+              {canEdit && (<>
+                <button type="button" className="adm-btn adm-btn--sm" onClick={() => setForm({
+                  id: a.id, title: a.title, category: a.category, summary: a.summary || '',
+                  tags: (a.tags || []).join(', '), pinned: !!a.pinned, body: a.body,
+                })}>Edit</button>
                 <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
+                  if (!window.confirm(`Delete "${a.title}"?`)) return;
                   await api(`/api/admin/v9/kb/${a.id}`, { method: 'DELETE' }).catch(setError); reload();
                 }}>Delete</button>
-              </>
-            )}
-          </li>
-        ))}</ul>
+              </>)}
+            </div>
+          </article>
+        ))}</div>
       </section>
     </>
   );

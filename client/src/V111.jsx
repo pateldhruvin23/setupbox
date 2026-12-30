@@ -164,42 +164,64 @@ export function CommandPalette({ user }) {
   );
 }
 
+/* v11.4.3 full onboarding: welcome -> channels -> TV/remote -> watch ->
+   Premium/ADFREE3 -> notifications. Skippable, progress saved, replayable
+   (Ctrl-K "Replay welcome tour", ?tour=1, or telnexa-tour event).
+   Admin toggle: settings.v111.onboarding. */
 const TOUR = [
-  { title: 'Welcome to Telnexa', body: 'Your TV, your channels. Watch live, catch up on shows, and control the big screen from your phone.' },
-  { title: 'Search anything — Ctrl K', body: 'Press Ctrl K (or tap Search) to jump to any channel, the Guide, Remote or Store in one tap. Save channels with + My List.' },
-  { title: 'Phone = remote', body: 'Pair your TV once, then change channels, volume and shows from your phone. Favourites and Continue Watching remember you.' },
+  { icon: '📺', title: 'Welcome to Telnexa', body: 'Your TV, your channels. Watch live like real TV, catch up on shows, and control the big screen from your phone.', cta: null },
+  { icon: '✦', title: 'Add your channels', body: 'Browse the Channel Store and tap + to add Hindi, Gujarati, English, movies, news, kids and sports channels to your Guide.', cta: { label: 'Open Channel Store', path: '/store' } },
+  { icon: '📱', title: 'Phone = remote', body: 'Open the TV screen on your television, pair it once, then change channels, volume and shows from your phone remote.', cta: { label: 'Open Remote', path: '/remote' } },
+  { icon: '▶️', title: 'Watch anywhere', body: 'The Guide shows what is live now and next. On your phone, Watch joins live TV at the live point — catch-up stays seekable.', cta: { label: 'Open Guide', path: '/guide' } },
+  { icon: '🚫', title: '3 days ad-free — ADFREE3', body: 'Use code ADFREE3 in Profile for 3 days with no ads, free — no Premium needed. Premium adds background play and more.', cta: { label: 'Redeem in Profile', path: '/profile' } },
+  { icon: '🔔', title: 'Stay in the loop', body: 'Turn on notifications in Profile for new channels, offers and live-score alerts. You can replay this tour any time with Ctrl K.', cta: { label: 'Notification settings', path: '/profile' } },
 ];
-
+const TOUR_PROGRESS_KEY = 'telnexa_onboarding_v1143';
 export function WelcomeTour() {
   const settings = useGlobalSettings();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [step, setStep] = useState(-1);
   const startedRef = useRef(false);
   useEffect(() => {
     if (startedRef.current) return undefined;
     startedRef.current = true;
-    if (!on(settings, 'onboarding') || ['/tv', '/admin', '/watch'].includes(pathname)) return undefined;
+    const replay = () => setStep(0);
+    window.addEventListener('telnexa-tour', replay);
+    if (!on(settings, 'onboarding') || ['/tv', '/admin', '/watch'].includes(pathname)) {
+      return () => window.removeEventListener('telnexa-tour', replay);
+    }
     let seen = false;
     try { seen = !!localStorage.getItem(TOUR_KEY); } catch { /* ignore */ }
     const forced = new URLSearchParams(window.location.search).has('tour');
     const t = (seen && !forced) ? null : setTimeout(() => setStep(0), 900);
-    const replay = () => setStep(0);
-    window.addEventListener('telnexa-tour', replay);
-    return () => { window.removeEventListener('telnexa-tour', replay); }; // timer intentionally survives config reloads
+    // Timer intentionally survives config reloads (settings identity changes).
+    return () => { window.removeEventListener('telnexa-tour', replay); };
   }, [settings, pathname]);
   if (step < 0 || !on(settings, 'onboarding')) return null;
-  const close = () => { try { localStorage.setItem(TOUR_KEY, '1'); } catch { /* ignore */ } setStep(-1); };
+  const save = (done) => {
+    try {
+      localStorage.setItem(TOUR_KEY, '1');
+      localStorage.setItem(TOUR_PROGRESS_KEY, JSON.stringify({ done, step, at: new Date().toISOString() }));
+    } catch { /* ignore */ }
+  };
+  const close = () => { save(step >= TOUR.length - 1); setStep(-1); };
+  const go = (path) => { save(false); setStep(-1); navigate(path); };
   const s = TOUR[step];
   return (
     <div className="v111-tour-backdrop" role="presentation">
-      <section className="v111-tour" role="dialog" aria-modal="true" aria-label={s.title}>
-        <p className="v111-tour-eyebrow">Telnexa tour · {step + 1} of {TOUR.length}</p>
+      <section className="v111-tour onboarding" role="dialog" aria-modal="true" aria-label={s.title}>
+        <p className="v111-tour-eyebrow">Welcome to Telnexa · {step + 1} of {TOUR.length}</p>
+        <div className="onboarding-icon" aria-hidden="true">{s.icon}</div>
         <h2>{s.title}</h2><p>{s.body}</p>
+        <div className="onboarding-progress" aria-hidden="true"><i style={{ width: `${((step + 1) / TOUR.length) * 100}%` }} /></div>
         <div className="v111-tour-dots" aria-hidden="true">
           {TOUR.map((_, i) => <span key={i} className={i === step ? 'on' : ''} />)}
         </div>
         <div className="v111-tour-actions">
-          <button type="button" className="v111-ghost" onClick={close}>Skip tour</button>
+          <button type="button" className="v111-ghost" onClick={close}>Skip</button>
+          {step > 0 && <button type="button" className="v111-ghost" onClick={() => setStep(step - 1)}>Back</button>}
+          {s.cta && <button type="button" className="v111-ghost onboarding-cta" onClick={() => go(s.cta.path)}>{s.cta.label} →</button>}
           {step < TOUR.length - 1
             ? <button type="button" className="v111-primary" onClick={() => setStep(step + 1)}>Next</button>
             : <button type="button" className="v111-primary" onClick={close}>Start watching</button>}

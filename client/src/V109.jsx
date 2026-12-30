@@ -169,18 +169,25 @@ export function BackgroundPlayPanel({user}){
  </section>;
 }
 
-export function CricketCard({compact}){const[matches,setMatches]=useState([]);const settings=useGlobalSettings();
- const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(()=>{});
- useEffect(()=>{if(settings?.v109?.cricket===false)return;load();const s=getSocket();const on=()=>load();s?.on('cricket:updated',on);s?.on('cricket:reaction',on);return()=>{s?.off('cricket:updated',on);s?.off('cricket:reaction',on)}},[]);
- if(settings?.v109?.cricket===false||!matches.length)return null;const m=matches.find(x=>x.status==='live')||matches[0];
- const react=e=>api(`/api/cricket/matches/${m.id}/react`,{method:'POST',body:{emoji:e}}).then(load).catch(()=>{});
- const follow=()=>api(`/api/cricket/matches/${m.id}/follow`,{method:'POST',body:{}}).then(d=>{if(d.following&&m.mediaSession)setMediaSession({...m.mediaSession,artwork:'/icon-512.png'});load()}).catch(()=>{});
- return <section className={`v109-cricket ${compact?'compact':''}`} aria-label="Cricket live"><div className="v109-cricket-head"><span>🏏 CRICKET {m.status==='live'?'• LIVE':m.status}</span><button onClick={follow}>{m.following?'🔔 Following':'Follow score'}</button></div>
- <strong>{m.teamA} {m.scoreA||'—'} <em>vs</em> {m.teamB} {m.scoreB||'—'}</strong><p>{m.format}{m.overs?` · ${m.overs} overs`:''}{m.summary?` · ${m.summary}`:''}</p>
- {!compact&&<><div className="v109-reactions">{['🔥','👏','😱','❤️','🏏'].map(e=><button key={e} onClick={()=>react(e)}>{e} {m.reactions?.[e]||0}</button>)}</div>
- <ul>{(m.ballByBall||[]).slice(-4).reverse().map((b,i)=><li key={i}><b>{b.over}</b> {b.text}</li>)}</ul>
- <small>Follow = score on phone lock-screen media controls + big-moment notifications. True iOS Live Activities need a native app.</small></>}</section>;}
-
+const SPORT_ICONS={cricket:'🏏',football:'⚽',tennis:'🎾',badminton:'🏸',hockey:'🏑',kabaddi:'🤼',basketball:'🏀',volleyball:'🏐','table-tennis':'🏓',golf:'⛳',motorsport:'🏎️',other:'🏆'};
+export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);const settings=useGlobalSettings();
+ const load=()=>api('/api/live-score/matches').then(d=>setMatches(d.matches||[])).catch(()=>{});
+ useEffect(()=>{if(settings?.v109?.cricket===false)return;load();const s=getSocket();const on=()=>load();s?.on('live-score:updated',on);s?.on('cricket:updated',on);s?.on('live-score:reaction',on);s?.on('cricket:reaction',on);return()=>{s?.off('live-score:updated',on);s?.off('cricket:updated',on);s?.off('live-score:reaction',on);s?.off('cricket:reaction',on)}},[]);
+ if(settings?.v109?.cricket===false||!matches.length)return null;
+ const m=matches.find(x=>x.id===sel)||matches.find(x=>x.status==='live')||matches[0];
+ const live=m.status==='live';
+ const react=e=>api(`/api/live-score/matches/${m.id}/react`,{method:'POST',body:{emoji:e}}).then(load).catch(()=>{});
+ const follow=()=>api(`/api/live-score/matches/${m.id}/follow`,{method:'POST',body:{}}).then(d=>{if(d.following&&m.mediaSession)setMediaSession({...m.mediaSession,artwork:'/icon-512.png'});load()}).catch(()=>{});
+ const detail=[m.competition||m.format,m.sport==='cricket'&&m.overs?`${m.overs} overs`:null,m.clock,m.period,m.summary].filter(Boolean).join(' · ');
+ return <section className={`v109-cricket live-score ${compact?'compact':''}`} aria-label="Live score">
+  <div className="v109-cricket-head"><span>{m.icon||SPORT_ICONS[m.sport]||'🏆'} LIVE SCORE {live?<em className="live-badge"><i/>LIVE</em>:<em className="live-status">{m.status}</em>}</span><button onClick={follow}>{m.following?'🔔 Following':'Follow score'}</button></div>
+  {matches.length>1&&<div className="live-score-tabs" role="tablist" aria-label="Matches">{matches.slice(0,6).map(x=><button key={x.id} role="tab" aria-selected={x.id===m.id} className={x.id===m.id?'on':''} onClick={()=>setSel(x.id)}>{x.icon||SPORT_ICONS[x.sport]||'🏆'} {x.teamA} v {x.teamB}{x.status==='live'?' •':''}</button>)}</div>}
+  <div className="live-score-teams"><div><span>{m.teamA}</span><strong>{m.scoreA||'—'}</strong></div><em>vs</em><div><span>{m.teamB}</span><strong>{m.scoreB||'—'}</strong></div></div>
+  {detail&&<p className="live-score-detail">{detail}</p>}
+  {!compact&&<><div className="v109-reactions">{['🔥','👏','😱','❤️',m.icon||'🏆'].map(e=><button key={e} onClick={()=>react(e)}>{e} {m.reactions?.[e]||0}</button>)}</div>
+  <ul>{(m.ballByBall||[]).slice(-4).reverse().map((b,i)=><li key={i}><b>{b.over}</b> {b.text}</li>)}</ul>
+  <small>Realtime score — updates instantly when admin/API updates it. Follow = lock-screen score + big-moment notifications.</small></>}</section>;}
+export const CricketCard=LiveScoreCard;
 export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[hide,setHide]=useState(false);const settings=useGlobalSettings();
  useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(load,60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
  if(!t||hide||sessionStorage.getItem(`takeover-${t.id}`))return null;
@@ -318,16 +325,39 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  </main>;}
 
 
-export function CricketAdmin(){const[f,setF]=useState({teamA:'India',teamB:'England',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',summary:'',venue:''});const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');
- const load=()=>api('/api/cricket/matches').then(d=>setMatches(d.matches||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
- const create=async()=>{try{await api('/api/cricket/matches',{method:'POST',body:f});load()}catch(e){setMsg(e.message)}};
- const upd=async(m,patch)=>{try{await api(`/api/cricket/matches/${m.id}`,{method:'PATCH',body:patch});load()}catch(e){setMsg(e.message)}};
- return <section className="panel v109-panel"><h3>🏏 Cricket Live Companion</h3><div className="v109-form">{['teamA','teamB','scoreA','scoreB','overs','summary','venue'].map(k=><input key={k} placeholder={k} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/>)}
- <select value={f.format} onChange={e=>setF({...f,format:e.target.value})}>{['T20','ODI','Test','The Hundred','T10'].map(x=><option key={x}>{x}</option>)}</select><button onClick={create}>Add match</button></div>{msg&&<p>{msg}</p>}
- {matches.map(m=><div key={m.id} className="v109-match-admin"><b>{m.scoreLine}</b><input placeholder="Score A" defaultValue={m.scoreA} id={`sa-${m.id}`}/><input placeholder="Score B" defaultValue={m.scoreB} id={`sb-${m.id}`}/><input placeholder="Overs" defaultValue={m.overs} id={`ov-${m.id}`}/><input placeholder="Ball: SIX! / WICKET!" id={`ball-${m.id}`}/>
- <button onClick={()=>upd(m,{scoreA:document.getElementById(`sa-${m.id}`).value,scoreB:document.getElementById(`sb-${m.id}`).value,overs:document.getElementById(`ov-${m.id}`).value,status:'live',ball:{over:document.getElementById(`ov-${m.id}`).value,text:document.getElementById(`ball-${m.id}`).value}})}>Update score</button></div>)}
- <small>Manual update always free. Optional CRICKET_API_URL/KEY for a licensed score API. No pirated streams.</small></section>;}
-
+export function LiveScoreAdmin(){const blank={sport:'cricket',teamA:'India',teamB:'England',competition:'',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',clock:'',period:'',summary:'',venue:''};
+ const[f,setF]=useState(blank);const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');const[apiOn,setApiOn]=useState(false);
+ const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setApiOn(!!d.apiConfigured)}).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
+ const create=async()=>{try{await api('/api/live-score/matches',{method:'POST',body:f});setMsg('Match added — live for everyone now.');load()}catch(e){setMsg(e.message)}};
+ const upd=async(m,patch)=>{try{await api(`/api/live-score/matches/${m.id}`,{method:'PATCH',body:patch});setMsg('Score updated live ✓');load()}catch(e){setMsg(e.message)}};
+ const del=async(m)=>{if(!window.confirm(`Remove ${m.teamA} vs ${m.teamB}?`))return;try{await api(`/api/live-score/matches/${m.id}`,{method:'DELETE'});load()}catch(e){setMsg(e.message)}};
+ const refresh=async()=>{try{const d=await api('/api/live-score/refresh',{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
+ const field=(k,label,ph)=> <label className="ls-field">{label}<input placeholder={ph||label} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>;
+ return <section className="panel v109-panel live-score-admin"><h3>🏆 Live Score — any sport</h3>
+ <p className="ls-note">Manual update is <strong>always free</strong> and updates every viewer instantly (realtime). {apiOn?'Licensed score API is configured and polling automatically.':'Optional: set CRICKET_API_URL + CRICKET_API_KEY on Lightsail for a licensed score API — no pirated streams.'}</p>
+ <div className="v109-form ls-form">
+  <label className="ls-field">Sport<select value={f.sport} onChange={e=>setF({...f,sport:e.target.value})}>{Object.keys(SPORT_ICONS).map(x=><option key={x} value={x}>{SPORT_ICONS[x]} {x}</option>)}</select></label>
+  {field('teamA','Team A')}{field('teamB','Team B')}{field('competition','Competition','e.g. Premier League / IPL')}
+  {field('scoreA','Score A','e.g. 186/5 or 2')}{field('scoreB','Score B','e.g. 142/6 or 1')}
+  {f.sport==='cricket'?field('overs','Overs','16.2'):field('clock','Clock / minute',"67'")}
+  {field('period','Period','2nd half / Set 3 / Innings 2')}{field('summary','Status line','England need 45 off 22')}{field('venue','Venue')}
+  <label className="ls-field">Status<select value={f.status} onChange={e=>setF({...f,status:e.target.value})}>{['upcoming','live','break','half-time','innings-break','completed'].map(x=><option key={x}>{x}</option>)}</select></label>
+  <button onClick={create}>➕ Add match</button>{apiOn&&<button type="button" onClick={refresh}>↻ Refresh from API now</button>}
+ </div>{msg&&<p role="status">{msg}</p>}
+ {matches.map(m=><div key={m.id} className="v109-match-admin ls-match">
+  <div className="ls-match-head"><b>{m.icon||SPORT_ICONS[m.sport]} {m.scoreLine}</b>{m.status==='live'?<em className="live-badge"><i/>LIVE</em>:<em className="live-status">{m.status}</em>}<small>{m.competition||m.format} · {m.source||'manual'}</small></div>
+  <input placeholder="Score A" defaultValue={m.scoreA} id={`sa-${m.id}`} aria-label="Score A"/>
+  <input placeholder="Score B" defaultValue={m.scoreB} id={`sb-${m.id}`} aria-label="Score B"/>
+  <input placeholder={m.sport==='cricket'?'Overs':'Clock'} defaultValue={m.sport==='cricket'?m.overs:m.clock} id={`ov-${m.id}`} aria-label="Overs or clock"/>
+  <input placeholder="Summary / status" defaultValue={m.summary} id={`sm-${m.id}`} aria-label="Summary"/>
+  <input placeholder="Event: GOAL! / SIX! / WICKET!" id={`ball-${m.id}`} aria-label="Event"/>
+  <select defaultValue={m.status} id={`st-${m.id}`} aria-label="Status">{['upcoming','live','break','half-time','innings-break','completed'].map(x=><option key={x}>{x}</option>)}</select>
+  <button onClick={()=>{const v=id=>document.getElementById(id)?.value||'';upd(m,{scoreA:v(`sa-${m.id}`),scoreB:v(`sb-${m.id}`),overs:m.sport==='cricket'?v(`ov-${m.id}`):m.overs,clock:m.sport==='cricket'?m.clock:v(`ov-${m.id}`),summary:v(`sm-${m.id}`),status:v(`st-${m.id}`),event:v(`ball-${m.id}`)?{at:v(`ov-${m.id}`),text:v(`ball-${m.id}`)}:undefined,notify:!!v(`ball-${m.id}`)})}}>Update score live</button>
+  <button type="button" onClick={()=>del(m)}>Remove</button>
+ </div>)}
+ {!matches.length&&<p>No matches yet — add one above.</p>}
+ <small>Manual update always free. Optional CRICKET_API_URL/KEY for a licensed score API (polls every 2 min by default, min 60s). No pirated streams.</small></section>;}
+export const CricketAdmin=LiveScoreAdmin;
 export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{api('/api/admin/stripe-status').then(d=>setS(d.stripe)).catch(()=>{})},[]);
  if(!s)return null;const row=(name,e)=><li key={name}><span>{e.set?'✅':'❌'} <code>{name}</code> — {e.neededFor}<br/><small>{e.hint}</small></span></li>;
  return <section className="panel v109-panel"><h3>💳 Stripe payment setup {s.configured?`— ${s.mode} mode`:'— not set up yet'}</h3>
@@ -336,12 +366,35 @@ export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{a
  <p>Webhook URLs (Stripe Dashboard → Developers → Webhooks):<br/><code>{s.webhookUrls.ads}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.ads)}>Copy ads webhook</button><br/><code>{s.webhookUrls.premium}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.premium)}>Copy premium webhook</button></p>
  <small>{s.note} After adding env on Lightsail, create a new deployment. Test with sk_test_ key first.</small></section>;}
 
-export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
+export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const[filter,setFilter]=useState('all');const[q,setQ]=useState('');
+ const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
  const act=(ad,status)=>api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(load).catch(e=>setMsg(e.message));
  const bypass=ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
- return <><StripeStatusCard/><AdsModeration/><section className="panel v109-panel"><h3>📣 Ad campaigns</h3>{msg&&<p>{msg}</p>}{ads.map(ad=><div key={ad.id}><b>{ad.title}</b> {ad.business} · {ad.status}/{ad.paymentStatus} · £{Number(ad.amountGbp).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' (bypassed £0)':''} · 👁{ad.impressionsServed||0} 🖱{ad.clicks||0}
- {!['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>bypass(ad)}>👑 Bypass payment & activate</button>}
- {['active','paused','rejected','refund_flagged'].map(s=><button key={s} onClick={()=>act(ad,s)}>{s}</button>)}</div>)}{!ads.length&&<p>No ad applications yet.</p>}</section></>;}
-
+ const counts=ads.reduce((a,x)=>(a[x.status]=(a[x.status]||0)+1,a),{});
+ const shown=ads.filter(a=>(filter==='all'||a.status===filter)&&(!q||`${a.title} ${a.business} ${a.contactEmail||''}`.toLowerCase().includes(q.toLowerCase())));
+ const badge=st=>({active:'is-live',pending_payment:'is-wait',pending_approval:'is-wait',paused:'is-paused',rejected:'is-bad',refund_flagged:'is-bad',completed:'is-done',draft:'is-draft'}[st]||'');
+ const fmtD=d=>d?new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'—';
+ return <><StripeStatusCard/><AdsModeration/><section className="panel v109-panel ads-admin"><div className="ads-admin-head"><h3>📣 Ad campaigns</h3><span>{ads.length} total · {counts.active||0} live · {(counts.pending_payment||0)+(counts.pending_approval||0)} waiting</span></div>
+ {msg&&<p role="status">{msg}</p>}
+ <div className="ads-admin-tools"><input placeholder="Search title, business, email…" value={q} onChange={e=>setQ(e.target.value)} aria-label="Search ad campaigns"/>
+ <div className="ads-filter">{['all','active','pending_payment','pending_approval','paused','completed','rejected'].map(x=><button key={x} type="button" className={filter===x?'on':''} onClick={()=>setFilter(x)}>{x.replace('_',' ')}{x!=='all'&&counts[x]?` (${counts[x]})`:''}</button>)}</div></div>
+ <div className="ads-grid">{shown.map(ad=>{const ctr=ad.stats?.ctr??(ad.impressionsServed?((ad.clicks||0)/ad.impressionsServed*100):0);const pct=ad.impressions?Math.min(100,Math.round((ad.impressionsServed||0)/ad.impressions*100)):0;
+  return <article key={ad.id} className="ad-card">
+   <div className="ad-card-top">{ad.mediaUrl&&!String(ad.mediaUrl).startsWith('data:')?(ad.mediaType==='video'?<video src={ad.mediaUrl} muted playsInline preload="metadata"/>:<img src={ad.mediaUrl} alt=""/>):<span className="ad-card-ph">📣</span>}
+    <div><strong>{ad.title}</strong><small>{ad.business}{ad.contactEmail?` · ${ad.contactEmail}`:''}</small></div>
+    <em className={`ad-badge ${badge(ad.status)}`}>{ad.status.replace('_',' ')}</em></div>
+   <div className="ad-card-meta"><span>💷 £{Number(ad.amountGbp||0).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' · bypassed £0':` · ${String(ad.paymentStatus||'unpaid').replace('_',' ')}`}</span>
+    <span>👁 {(ad.impressionsServed||0).toLocaleString()}{ad.impressions?` / ${Number(ad.impressions).toLocaleString()}`:''} views</span>
+    <span>🖱 {ad.clicks||0} clicks · {Number(ctr).toFixed(1)}% CTR</span>
+    <span>📅 {fmtD(ad.startsAt)} → {fmtD(ad.endsAt)} · {ad.format||'skippable'} · {ad.placement||'both'}</span></div>
+   {ad.impressions>0&&<div className="ad-progress" aria-label={`${pct}% of views used`}><i style={{width:`${pct}%`}}/></div>}
+   <div className="ad-card-actions">
+    {!['paid','paid_bypass'].includes(ad.paymentStatus)&&ad.status!=='draft'&&<button onClick={()=>bypass(ad)}>👑 {'Bypass payment & activate'}</button>}
+    {ad.status!=='active'&&['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>act(ad,'active')}>▶ Activate</button>}
+    {ad.status==='active'&&<button onClick={()=>act(ad,'paused')}>⏸ Pause</button>}
+    {ad.status!=='rejected'&&<button onClick={()=>act(ad,'rejected')}>Reject</button>}
+    {ad.status!=='refund_flagged'&&<button onClick={()=>act(ad,'refund_flagged')}>Refund flag</button>}
+   </div></article>})}</div>
+ {!shown.length&&<p>{ads.length?'No campaigns match this filter.':'No ad applications yet.'}</p>}</section></>;}
 export function previewThumb(show,sec){if(show?.youtubeVideoId){const n=Math.floor((sec||0)/30)%4;return `https://i.ytimg.com/vi/${show.youtubeVideoId}/${n===0?'hqdefault':n}.jpg`}return show?.posterUrl||show?.poster_url||show?.thumbnail||''}
 export const fmtSec=s=>{s=Math.max(0,Math.floor(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};

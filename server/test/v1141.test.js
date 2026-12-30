@@ -33,10 +33,10 @@ function clearR2Env() {
 
 test('version 11.4.1 + SW v31 + v1141 css last + docs/env', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.2', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.3', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v32/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.2'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v33/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.3'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1141.css') > main.indexOf('v114.css'));
   assert.match(main, /startR2ViewCounter/);
@@ -47,7 +47,7 @@ test('version 11.4.1 + SW v31 + v1141 css last + docs/env', () => {
   for (const needle of ['Free-tier guard', '70%', 'CF_API_TOKEN', 'Hard guard', 'Class B']) {
     assert.ok(guide.includes(needle), needle);
   }
-  assert.match(read('README.md'), /v11\.4\.2/);
+  assert.match(read('README.md'), /v11\.4\.3/);
 });
 
 test('storage sum: keyed objects, re-upload same key never double-counts', async () => {
@@ -271,7 +271,7 @@ test('server: usage endpoint, settings, check, beacon, alert row', async () => {
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-600)}`);
-    assert.equal(health.version, '11.4.2');
+    assert.equal(health.version, '11.4.3');
     assert.equal(health.features.r2FreeTierGuard, true);
 
     let r = await j('POST', '/api/auth/register',

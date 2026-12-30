@@ -8,9 +8,9 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 test('version 11.3.0 + SW v26 + ui layer loaded last', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.4.2', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.4.3', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v32/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v33/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('ui-v1102.css') > main.indexOf('ui-v11.css') && main.indexOf('v111.css') > main.indexOf('ui-v1102.css'));
 });

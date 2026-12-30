@@ -22,9 +22,9 @@ const day = (d) => new Date(`${d}T12:00:00Z`);
 
 test('version 11.4.1 + SW v29', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.2', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.3', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v32/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v33/);
   assert.match(read('server/src/index.js'), /seriesDailyFlow: true/);
 });
 
