@@ -191,7 +191,7 @@ export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);
  </section>;}
 export const CricketCard=LiveScoreCard;
 export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[hide,setHide]=useState(false);const settings=useGlobalSettings();
- useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(load,60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
+ useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(()=>{if(!document.hidden)load()},60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
  if(!t||hide||sessionStorage.getItem(`takeover-${t.id}`))return null;
  const emoji={birthday:'🎂',diwali:'🪔',christmas:'🎄',newyear:'🎆',anniversary:'💖',custom:'🎉'}[t.theme]||'🎉';
  return <div className={`v109-takeover theme-${t.theme}`} role="dialog" aria-label={t.title}><div className="v109-confetti" aria-hidden="true">{Array.from({length:40}).map((_,i)=><i key={i} style={{left:`${(i*37)%100}%`,animationDelay:`${(i%10)*0.3}s`,background:['#22d3ee','#a78bfa','#fbbf24','#34d399','#fb7185'][i%5]}}/>)}</div>
@@ -372,7 +372,7 @@ export const CricketAdmin=LiveScoreAdmin;
 export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{api('/api/admin/stripe-status').then(d=>setS(d.stripe)).catch(()=>{})},[]);
  if(!s)return null;const row=(name,e)=><li key={name}><span>{e.set?'✅':'❌'} <code>{name}</code> — {e.neededFor}<br/><small>{e.hint}</small></span></li>;
  return <section className="panel v109-panel"><h3>💳 Stripe payment setup {s.configured?`— ${s.mode} mode`:'— not set up yet'}</h3>
- <p>{s.adsConfigured?'✅ Ads checkout ready.':'❌ Ads checkout off — set STRIPE_SECRET_KEY; ads stay pending payment (admin can bypass below).'} {s.premiumConfigured?'✅ Premium checkout ready.':'❌ Premium checkout needs STRIPE_PRICE_ID too.'}</p>
+ <p>{s.adsConfigured?'✅ Ads checkout ready.':'❌ Ads checkout off — set the Stripe secret key; ads stay pending payment (admin can bypass below).'} {s.premiumConfigured?'✅ Premium checkout ready.':'❌ Premium checkout needs the Stripe price ID too.'}</p>
  <ul>{Object.entries(s.env).map(([n,e])=>row(n,e))}</ul>
  <p>Webhook URLs (Stripe Dashboard → Developers → Webhooks):<br/><code>{s.webhookUrls.ads}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.ads)}>Copy ads webhook</button><br/><code>{s.webhookUrls.premium}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.premium)}>Copy premium webhook</button></p>
  <small>{s.note} After adding env on Lightsail, create a new deployment. Test with sk_test_ key first.</small></section>;}

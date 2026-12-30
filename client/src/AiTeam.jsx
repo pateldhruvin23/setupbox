@@ -216,7 +216,7 @@ export default function AiTeamTab({ setError, setNotice, can }) {
           </p>
           <p className="ait-brain">
             AI brain: {data.ai?.label || 'Built-in (no key needed)'}
-            {data.ai?.providers?.length ? '' : ' · add GROQ_API_KEY/GEMINI_API_KEY later for polished summaries'}
+            {data.ai?.providers?.length ? '' : ' · add a Groq key/a Gemini key later for polished summaries'}
           </p>
         </div>
         <div className="ait-stats">

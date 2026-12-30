@@ -46,6 +46,7 @@ import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 import V111 from './V111.jsx';
 import { PinGate, PinSettings, RemindersPage, cleanBrand } from './V113.jsx';
+import { GoogleButton, TurnstileWidget, TwoFactorSection } from './V1146.jsx';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -808,16 +809,44 @@ function Login({ setUser }) {
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState(null); // {email, emailSent, verificationRequired}
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [twoFactor, setTwoFactor] = useState(null); // {challengeToken}
+  const [twoFactorCode, setTwoFactorCode] = useState('');
   const navigate = useNavigate();
+  const finishAuth = (d) => {
+    if (d.twoFactorRequired) { setTwoFactor({ challengeToken: d.challengeToken }); return; }
+    setToken(d.token); setUser(d.user); resetSocket();
+    if (isRegister && d.verificationRequired) {
+      setRegistered({ email: form.email, emailSent: d.emailSent !== false });
+    } else navigate(next);
+  };
+  const googleCredential = useCallback(async (credential) => {
+    setError(''); setBusy(true);
+    try {
+      const d = await api('/api/auth/google', { method: 'POST', body: { credential } });
+      finishAuth(d);
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [next, isRegister, form.email]);
+  const submitTwoFactor = async (e) => {
+    e.preventDefault(); setError(''); setBusy(true);
+    try {
+      const d = await api('/api/auth/2fa/verify', {
+        method: 'POST',
+        body: { challengeToken: twoFactor.challengeToken, code: twoFactorCode },
+      });
+      setTwoFactor(null); finishAuth(d);
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
   const submit = async (e) => {
     e.preventDefault(); setError(''); setBusy(true);
     try {
       if (isRegister && !agreeTerms) { setError('Please agree to the Terms & Conditions and Privacy Policy.'); setBusy(false); return; }
-      const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', { method: 'POST', body: isRegister ? { ...form, agreeTerms } : form });
-      setToken(d.token); setUser(d.user); resetSocket();
-      if (isRegister && d.verificationRequired) {
-        setRegistered({ email: form.email, emailSent: d.emailSent !== false });
-      } else navigate(next);
+      const d = await api(isRegister ? '/api/auth/register' : '/api/auth/login', {
+        method: 'POST',
+        body: isRegister ? { ...form, agreeTerms, turnstileToken } : { ...form, turnstileToken },
+      });
+      finishAuth(d);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
@@ -869,9 +898,21 @@ function Login({ setUser }) {
                   <span>I agree to the <Link to="/terms" target="_blank" rel="noreferrer">Terms &amp; Conditions</Link> and <Link to="/privacy" target="_blank" rel="noreferrer">Privacy Policy</Link>, and I will only add videos/images I have the right to use.</span>
                 </label>
               )}
+              <TurnstileWidget onToken={setTurnstileToken} />
               {error && <p className="error" role="alert">{error}</p>}
               <button className="btn btn-primary btn-lg full" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Login'}</button>
             </form>
+            <GoogleButton onCredential={googleCredential} onError={setError} />
+            {twoFactor && (
+              <form onSubmit={submitTwoFactor} className="form">
+                <h2>Two-factor code</h2>
+                <p className="muted">Enter the 6-digit code from your authenticator app (or a backup code).</p>
+                <label>Code<input inputMode="numeric" autoComplete="one-time-code" required
+                  value={twoFactorCode} onChange={(e) => setTwoFactorCode(e.target.value)} /></label>
+                <button className="btn btn-primary btn-lg full" disabled={busy}>
+                  {busy ? 'Checking…' : 'Verify and login'}</button>
+              </form>
+            )}
             {!isRegister && <Link className="link" to="/forgot-password">Forgot your password?</Link>}
             <button className="link" onClick={() => setIsRegister(!isRegister)}>
               {isRegister ? 'Already have an account? Login' : 'New here? Create an account'}
@@ -1442,6 +1483,7 @@ function TvScreen({ user }) {
   useEffect(() => {
     if (!playback?.playing) return undefined;
     const t = setInterval(() => {
+      if (document.hidden) return; // v11.4.5: hidden tab needs no resync
       const tvId = tvIdRef.current;
       if (tvId) api(`/api/tvs/${tvId}/now`).then(setState).catch(() => {});
     }, 15000);
@@ -2926,7 +2968,7 @@ function PlaylistImport({ selected, onImported }) {
           </button>
         </>
       )}
-      <p className="muted small">Playlist import needs YOUTUBE_API_KEY set on the server — if it is missing you will see a message saying so.</p>
+      <p className="muted small">Playlist import needs the YouTube API key set on the server — if it is missing you will see a message saying so.</p>
     </div>
   );
 }
@@ -3539,8 +3581,8 @@ function YouTubeSearch({ channels, selected, onAdded }) {
 
   const fail = (e) => {
     const err = asErr(e);
-    if (/YOUTUBE_API_KEY|api key|not configured/i.test(err.message)) {
-      setError(new Error('YouTube search needs YOUTUBE_API_KEY set on the server — '
+    if (/the YouTube API key|api key|not configured/i.test(err.message)) {
+      setError(new Error('YouTube search needs the YouTube API key set on the server — '
         + 'ask the admin to add it, then search again. You can still add shows by pasting a video link.'));
     } else setError(err);
   };
@@ -4917,6 +4959,7 @@ function Profile({ user, setUser, theme, onTheme }) {
 
       <PremiumPanel user={user} setUser={setUser} />
       <PinSettings user={user} setUser={setUser} />
+      <TwoFactorSection user={user} setUser={setUser} />
       <SecuritySessionsPanel />
       <BackgroundPlayPanel user={user} />
 
@@ -5094,6 +5137,7 @@ function VerifyEmail({ user, setUser }) {
 }
 
 function ForgotPassword() {
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [email, setEmail] = useState('');
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
@@ -5101,7 +5145,7 @@ function ForgotPassword() {
   const submit = async (e) => {
     e.preventDefault(); setError(null); setBusy(true);
     try {
-      await api('/api/auth/forgot-password', { method: 'POST', body: { email }, token: '' });
+      await api('/api/auth/forgot-password', { method: 'POST', body: { email, turnstileToken }, token: '' });
       setSent(true);
     } catch (err) { setError(asErr(err)); } finally { setBusy(false); }
   };
@@ -5124,6 +5168,7 @@ function ForgotPassword() {
               <form className="form" onSubmit={submit}>
                 <label>Email<input type="email" required autoComplete="email" placeholder="you@example.com"
                   value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+                <TurnstileWidget onToken={setTurnstileToken} />
                 <GatedNotice error={error} />
                 <button className="btn btn-primary btn-lg full" disabled={busy}>
                   {busy ? 'Sending…' : 'Send reset link'}

@@ -31,13 +31,13 @@ function clearR2Env() {
 
 test('version 11.4.1 + SW v30 + v114 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.4', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.6', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v34/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.4'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v36/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.6'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v114.css') > main.indexOf('v1132.css'));
-  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.4'/);
+  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.6'/);
 });
 
 test('CSP allows YouTube/fonts/socket/API, blocks framing/objects', () => {
@@ -286,7 +286,7 @@ test('server: headers, legal, auth policy, PIN lockout, logout-all, 429', async 
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-600)}`);
-    assert.equal(health.version, '11.4.4');
+    assert.equal(health.version, '11.4.6');
     assert.equal(health.features.r2ImagesOnly, true);
     assert.equal(health.mediaStorage.bucket, undefined, 'health hides bucket');
     assert.ok(!JSON.stringify(health).includes('support@example.com'), 'health has no contact/secret leak');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, API_BASE, getToken, getSocket } from './api.js';
 import { fmtNum } from './v6.js';
 import { AttachmentField, AttachmentList, FaceClockButton } from './AdminV9.jsx';
+import { SlowQueriesCard } from './V1146.jsx';
 
 /** v8 advanced admin sections (white theme, adm-* classes). */
 const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', {
@@ -75,7 +76,7 @@ export function LiveTab({ setError, setNotice, can }) {
   const [widgets, setWidgets] = useState([]);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
-    const t = setInterval(reload, 15000);
+    const t = setInterval(() => { if (!document.hidden) reload(); }, 30000); // v11.4.5: 15s->30s + hidden pause
     api('/api/admin/dashboard-layout').then((d) => { setLayout(d.layout); setWidgets(d.widgets); }).catch(() => {});
     return () => clearInterval(t);
   }, [reload]);
@@ -184,7 +185,7 @@ export function LiveTab({ setError, setNotice, can }) {
 /* ---------- 3 Employee activity ---------- */
 export function ActivityTab({ setError }) {
   const { data, reload } = useLoad('/api/admin/activity', setError);
-  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) reload(); }, 30000); return () => clearInterval(t); }, [reload]);
   if (!data) return <div className="adm-skel" />;
   return (
     <div className="adm-two">
@@ -1262,7 +1263,7 @@ export function HealthTab({ setError }) {
     api('/api/admin/db-saver').then(setSaver).catch(() => {});
   }, []);
   useEffect(() => { loadSaver(); }, [loadSaver]);
-  useEffect(() => { const t = setInterval(reload, 60000); return () => clearInterval(t); }, [reload]);
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) reload(); }, 60000); return () => clearInterval(t); }, [reload]);
   const runCleanup = async () => {
     if (!window.confirm('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
     setCleaning(true); setCleanupMsg('');
@@ -1291,15 +1292,16 @@ export function HealthTab({ setError }) {
           {row('Database', `${data.database.mode}${data.database.sizeBytes ? ` · ${Math.round(data.database.sizeBytes / 1048576)} MB` : ''}${data.database.error ? ` · ${data.database.error}` : ''}`, !data.database.error)}
           {row('YouTube API', data.youtube.configured
             ? `Configured · ~${fmtNum(data.youtube.quotaUnitsEstimateThisRun)} quota units this run. ${data.youtube.note}`
-            : 'YOUTUBE_API_KEY not set — search/auto-sync limited', data.youtube.configured)}
-          {row('Email', data.email.configured ? `Provider: ${data.email.provider}` : 'Not configured — set BREVO_API_KEY + EMAIL_FROM on Render', data.email.configured)}
+            : 'the YouTube API key not set — search/auto-sync limited', data.youtube.configured)}
+          {row('Email', data.email.configured ? `Provider: ${data.email.provider}` : 'Not configured — set the Brevo API key + EMAIL_FROM on Render', data.email.configured)}
           {row('Push notifications', data.push.configured ? 'VAPID keys configured' : 'Not configured — add VAPID keys on Render', data.push.configured)}
           {row('Keep-alive ping', data.keepAlive.lastPingAt ? `Last ping ${fmtDT(data.keepAlive.lastPingAt)}` : data.keepAlive.note, !!data.keepAlive.lastPingAt)}
-          {row('Stripe payments', data.billing?.stripe ? `${data.billing.stripe.configured ? data.billing.stripe.mode + ' mode' : 'Not set up'} · Ads ${data.billing.stripe.adsConfigured ? 'ready' : 'needs STRIPE_SECRET_KEY'} · Premium ${data.billing.stripe.premiumConfigured ? 'ready' : 'needs STRIPE_PRICE_ID'} · Webhook ${data.billing.stripe.webhookUrls.ads}` : 'See Ad campaigns tab', !!data.billing?.stripe?.configured)}
+          {row('Stripe payments', data.billing?.stripe ? `${data.billing.stripe.configured ? data.billing.stripe.mode + ' mode' : 'Not set up'} · Ads ${data.billing.stripe.adsConfigured ? 'ready' : 'needs the Stripe secret key'} · Premium ${data.billing.stripe.premiumConfigured ? 'ready' : 'needs the Stripe price ID'} · Webhook ${data.billing.stripe.webhookUrls.ads}` : 'See Ad campaigns tab', !!data.billing?.stripe?.configured)}
           {row('Maintenance mode', data.flags.maintenance ? 'ON — users see maintenance page' : 'Off', !data.flags.maintenance)}
         </ul>
       </section>
       <SecurityOverviewCard setError={setError} showR2Actions />
+      <SlowQueriesCard />
       <section className="adm-card"><h3>Database tables</h3>
         <ul className="adm-mini">{Object.entries(data.database.tables || {}).map(([t, n]) => (
           <li key={t}><span className="grow">{t}</span><strong>{n == null ? '—' : fmtNum(n)}</strong></li>
@@ -1504,7 +1506,7 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
           {field('Premium limit multiplier', 'premium', 'limitMultiplier', { type: 'number', min: 1, max: 100 })}
         </div>
         <p className="adm-muted adm-small">
-          Stripe checkout needs STRIPE_SECRET_KEY + STRIPE_PRICE_ID on Render.
+          Stripe checkout needs the Stripe secret key + the Stripe price ID on Render.
           Without them, users see a clear message and promo codes still work.
         </p>
       </section>
@@ -1548,7 +1550,7 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
 <section className="adm-card">
         <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">
-          AI works with no AI key (built-in smart engine). Optional GEMINI_API_KEY / GROQ_API_KEY / OPENAI_API_KEY
+          AI works with no AI key (built-in smart engine). Optional a Gemini key / a Groq key / an OpenAI key
           on the server only power the Smart AI brain; built-in fallback always works.
           Studio is shown only to uploaders; existing channel owners/editors
           and staff are grandfathered automatically.
@@ -1570,7 +1572,7 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
         {toggle('AI duplicate + broken checker', 'Dead/private videos, duplicates, duration repair, weekly auto-check', 'ai', 'linkChecker')}
         {toggle('AI playlist-to-channel', 'Paste playlist/channel/links, AI groups into themed channels', 'ai', 'playlistChannels')}
         {toggle('AI staff scheduler', 'Auto weekly rota from availability, leave, fairness', 'ai', 'staffScheduler')}
-        {toggle('Smart AI brain (Gemini/Groq)', 'Real AI channel plan from Hinglish ideas; built-in fallback. Keys: GEMINI_API_KEY / GROQ_API_KEY on server only', 'ai', 'smartBrain')}
+        {toggle('Smart AI brain (Gemini/Groq)', 'Real AI channel plan from Hinglish ideas; built-in fallback. Keys: a Gemini key / a Groq key on server only', 'ai', 'smartBrain')}
         {toggle('Smart show scoring', 'Score by views/likes/duration/freshness, penalise clickbait/Shorts/live', 'ai', 'smartScoring')}
         {toggle('Series order', 'Detect episodes/parts, play in sequence, dedupe near-duplicates', 'ai', 'seriesOrder')}
         {toggle('Logo + banner maker', 'Premium SVG logo/banner styles in Studio', 'ai', 'logoMaker')}

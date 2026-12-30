@@ -1,5 +1,5 @@
 'use strict';
-const v109=require('./v109'); const liveScore=require('./liveScore'); const v9=require('./v9'); const {safeFetch}=require('./security');
+const v109=require('./v109'); const v1146=require('./v1146'); const liveScore=require('./liveScore'); const v9=require('./v9'); const {safeFetch}=require('./security');
 function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,requirePermission,logAdmin,sendPushToUsers,appUrl,requireChannelRole,staffUser,hasPermission}=ctx;
  const S=()=>adminV8.settings().v109||{}; const guard=k=>{if(S()[k]===false)throw fail(503,'This feature is turned off by the admin','feature_disabled')};
  const rates=()=>({per1000ImpressionsGbp:S().adPer1000Gbp,perDayGbp:S().adPerDayGbp});
@@ -167,11 +167,21 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
      lifecycle: Object.keys(adsx.LIFECYCLE) });
  }));
  app.post('/api/ads/quote', wrap(async (req, res) => {
+   // Attack 10: negative/fractional quantity rejected, never clamped to a deal.
+   if (req.body?.impressions !== undefined) v1146.positiveInt(req.body.impressions, { min: 0, max: 10000000, label: 'Impressions' });
+   if (req.body?.days !== undefined) v1146.positiveInt(req.body.days, { min: 1, max: 90, label: 'Days' });
    res.json({ quote: v109.adPrice(req.body || {}, rates()),
      dailyCap: adsx.dailyCap(normalizeAdStrong(req.body || {}), rates()) });
  }));
  app.post('/api/ads/apply', auth, wrap(async (req, res) => {
    guard('ads');
+   await v1146.verifyTurnstile(req.body?.turnstileToken, {});
+   if (req.body?.impressions !== undefined) v1146.positiveInt(req.body.impressions, { min: 0, max: 10000000, label: 'Impressions' });
+   if (req.body?.days !== undefined) v1146.positiveInt(req.body.days, { min: 1, max: 90, label: 'Days' });
+   if (req.body?.amountGbp !== undefined || req.body?.amountPence !== undefined || req.body?.price !== undefined) {
+     // Attack 07: price is computed server-side from rates; client amounts ignored.
+     delete req.body.amountGbp; delete req.body.amountPence; delete req.body.price;
+   }
    const ad = normalizeAdStrong(req.body || {});
    if (!ad.business || !ad.title || !ad.mediaUrl) {
      throw fail(400, 'Business, ad title and media (upload or link) are required');
@@ -273,12 +283,13 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    await store.v8Update('ad_campaigns', ad.id, { stripeSessionId: session.id });
    res.json({ url: session.url });
  }));
- async function confirmAdSession(sessionId) {
+ async function confirmAdSession(sessionId, expectedOwnerId = null) {
    const s = await stripe(`/checkout/sessions/${encodeURIComponent(sessionId)}`, {}, 'GET');
    const adId = s.metadata?.adId;
    if (!adId) throw fail(400, 'Checkout is not linked to an ad');
    const ad = await store.v8Get('ad_campaigns', adId);
    if (!ad) throw fail(404, 'Ad not found');
+   if (expectedOwnerId && ad.ownerId !== expectedOwnerId) throw fail(404, 'Ad not found');
    if (!(s.payment_status === 'paid' || s.status === 'complete')) {
      throw fail(402, 'Payment not completed yet — ad not activated');
    }
@@ -295,12 +306,14 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    return store.v8Get('ad_campaigns', ad.id);
  }
  app.post('/api/ads/confirm', auth, wrap(async (req, res) => {
-   const ad = await confirmAdSession(req.body?.sessionId);
+   const ad = await confirmAdSession(req.body?.sessionId, req.user.id);
    res.json({ ad, message: ad.status === 'active'
      ? 'Payment verified — your ad is live in rotation 🎉'
      : 'Payment verified — waiting admin approval.' });
  }));
  app.post('/api/ads/webhook', wrap(async (req, res) => {
+   v1146.verifyStripeSignature(req.rawBody, req.headers['stripe-signature'],
+     process.env.STRIPE_WEBHOOK_SECRET);
    const type = req.body?.type; const id = req.body?.data?.object?.id;
    const eventId = req.body?.id;
    // Webhook event dedupe: Stripe retries must not double-activate.

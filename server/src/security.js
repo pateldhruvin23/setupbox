@@ -19,12 +19,12 @@ const crypto = require('crypto');
 // client/index.html; style inline is used across the UI.
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://www.youtube.com https://s.ytimg.com",
+  "script-src 'self' 'unsafe-inline' https://www.youtube.com https://s.ytimg.com https://accounts.google.com https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
-  "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://challenges.cloudflare.com",
   "connect-src 'self' https: wss:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
@@ -89,7 +89,7 @@ const clientIp = (req) => String(req.ip || req.socket?.remoteAddress || '').repl
 
 /* ---------------- rate limiting ---------------- */
 const limiterStats = new Map(); // name -> {hits, blocked, windowMs, max}
-function createRateLimiter({ name = 'api', windowMs = 60 * 1000, max = 600, accountKey = null } = {}) {
+function createRateLimiter({ name = 'api', windowMs = 60 * 1000, max = 600, accountKey = null, ipMax = null, skipSuccessful = false } = {}) {
   const buckets = new Map();
   const stat = { hits: 0, blocked: 0, windowMs, max };
   limiterStats.set(name, stat);
@@ -117,13 +117,26 @@ function createRateLimiter({ name = 'api', windowMs = 60 * 1000, max = 600, acco
     // from one IP still trips.
     const account = accountKey ? accountKey(req) : null;
     let retry = 0;
-    if (account) retry = check(`${name}:acct:${ip}:${account}`, now);
+    const usedKeys = [];
+    if (account) { retry = check(`${name}:acct:${ip}:${account}`, now); usedKeys.push(`${name}:acct:${ip}:${account}`); }
     if (!retry) {
       const ipKey = `${name}:ip:${ip}`;
       const arr = (buckets.get(ipKey) || []).filter((t) => now - t < windowMs);
-      const ipMax = account ? max * 3 : max;
-      if (arr.length >= ipMax) retry = Math.max(1, Math.ceil((windowMs - (now - arr[0])) / 1000));
-      else { arr.push(now); buckets.set(ipKey, arr); }
+      const cap = ipMax ?? (account ? max * 3 : max);
+      if (arr.length >= cap) retry = Math.max(1, Math.ceil((windowMs - (now - arr[0])) / 1000));
+      else { arr.push(now); buckets.set(ipKey, arr); usedKeys.push(ipKey); }
+    }
+    // v11.4.6: successful logins/registrations do not consume the
+    // credential-guessing budget (households behind one NAT IP).
+    if (!retry && skipSuccessful) {
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return;
+        for (const k of usedKeys) {
+          const arr = buckets.get(k) || [];
+          const idx = arr.indexOf(now);
+          if (idx >= 0) arr.splice(idx, 1);
+        }
+      });
     }
     if (retry) {
       stat.blocked += 1;

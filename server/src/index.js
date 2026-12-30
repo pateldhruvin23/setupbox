@@ -47,8 +47,10 @@ const { migrateDbImagesToR2 } = require('./r2Migrate');
 const { createR2UsageTracker } = require('./r2Usage');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
+const perf = require('./perf');
+const v1146 = require('./v1146');
 const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.4.4';
+const VERSION = '11.4.6';
 const LEGAL_UPDATED = '30 December 2026';
 const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
@@ -73,8 +75,30 @@ const app = express();
 app.disable('x-powered-by'); // hide version/framework headers
 // Behind Lightsail/Vercel proxies: trust ONE proxy hop so req.ip is the
 // real client IP for rate limiting (not the proxy, not spoofable chains).
-app.set('trust proxy', 1);
+// v11.4.6 load-balancer readiness: TRUST_PROXY hops (default 1 =
+// Lightsail/Vercel edge). Set 0 when directly exposed, 2 behind
+// Cloudflare + Lightsail. Never 'true' (spoofable X-Forwarded-For).
+app.set('trust proxy', (() => { const n = Number(process.env.TRUST_PROXY);
+  return Number.isInteger(n) && n >= 0 && n <= 3 ? n : 1; })());
 app.use(security.securityHeaders());
+/* v11.4.5 performance: gzip big JSON (EPG/store) + short in-memory
+ * cache for hot reads. Cache keys include the user id; any successful
+ * mutation clears it so edits appear immediately (TTL = backstop).
+ * PERF_CACHE=0 disables. Presence/analytics/auth beats are excluded
+ * from invalidation or the cache would never survive a minute. */
+app.use(perf.gzipJson());
+app.use(v1146.endpointTiming); // v11.4.6 slow endpoint report (memory only)
+const perfCache = perf.createTtlCache();
+const perfTtls = perf.cacheTtls();
+const PERF_NO_INVALIDATE = ['/api/presence', '/api/analytics', '/api/auth/',
+  '/api/media/r2-views', '/api/live-score/', '/api/cricket/'];
+app.use('/api', (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS'
+    && !PERF_NO_INVALIDATE.some((prefix) => req.originalUrl.startsWith(prefix))) {
+    res.on('finish', () => { if (res.statusCode < 400) perfCache.invalidate(); });
+  }
+  return next();
+});
 // CLIENT_ORIGIN can be one URL or comma-separated list
 // (e.g. https://setupbox-eight.vercel.app,http://localhost:5173).
 // v8.0.1: www twins + this project's Vercel preview deployments are
@@ -85,16 +109,17 @@ const corsOrigin = (origin, callback) => callback(null, isOriginAllowed(origin))
 app.use(cors({ origin: corsOrigin, ...CORS_OPTIONS }));
 // Body limits: auth/PIN payloads are tiny — cap them hard; the general
 // parser keeps room for base64 uploads incl. 5MB logo-overlay video.
-app.use(['/api/auth', '/api/profile/pin', '/api/guest/claim'], express.json({ limit: '16kb' }));
-app.use(express.json({ limit: '9mb' }));
+const captureRawBody = (req, _res, buf) => { req.rawBody = buf; };
+app.use(['/api/auth', '/api/profile/pin', '/api/guest/claim'], express.json({ limit: '16kb', verify: captureRawBody }));
+app.use(express.json({ limit: '9mb', verify: captureRawBody }));
 /* v11.4.0 API protection: generous general limit, stricter admin,
  * strict IP+account limit on credential endpoints. 429 = JSON +
  * Retry-After. Counters are in-memory (single Lightsail container). */
 const accountOf = (req) => String(req.body?.email || req.dbUser?.email || '').trim().toLowerCase() || null;
 const generalRateLimit = security.createRateLimiter({ name: 'general', windowMs: 60 * 1000, max: 600 });
 const adminRateLimit = security.createRateLimiter({ name: 'admin', windowMs: 60 * 1000, max: 240 });
-const authRateLimit = security.createRateLimiter({ name: 'auth', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf });
-const pinRateLimit = security.createRateLimiter({ name: 'pin', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf });
+const authRateLimit = security.createRateLimiter({ name: 'auth', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf, ipMax: 40, skipSuccessful: true });
+const pinRateLimit = security.createRateLimiter({ name: 'pin', windowMs: 15 * 60 * 1000, max: 10, accountKey: accountOf, ipMax: 40, skipSuccessful: true });
 app.use('/api', (req, res, next) => {
   if (req.path === '/ping' || req.path === '/health') return next();
   if (req.path.startsWith('/admin')) return adminRateLimit(req, res, next);
@@ -186,6 +211,7 @@ const publicUser = (u) => ({
     ? u.staffMeta.subtitleLang : 'off',
   created_at: u.createdAt || null, createdAt: u.createdAt || null,
   hasAccessPin: !!u.accessPinHash, // v11.3 PIN gate (hash never sent)
+  twoFactorEnabled: !!u.totpEnabled, googleLinked: !!u.googleSub,
 });
 
 /* ---------- admin + employees (v6 / v6.1) ---------- */
@@ -295,7 +321,7 @@ async function auth(req, _res, next) {
   if (!token) return next(fail(401, 'Login required'));
   try {
     const payload = jwt.verify(token, JWT_SECRET);
-    if (payload.type === 'guest') return next(fail(401, 'Guest token cannot be used here'));
+    if (payload.type) return next(fail(401, 'This token cannot be used as a login session'));
     let user = await store.findUserById(payload.sub);
     if (!user) return next(fail(401, 'Invalid or expired token'));
     if ((Number(payload.ver) || 0) !== (Number(user.tokenVersion) || 0)) {
@@ -438,12 +464,12 @@ const adminV8 = createAdminV8({
   decorateChannel: (...args) => decorateChannel(...args),
   // v9: employees must clock in (face scan) before staff-area access.
   clockGate: (req, me) => (adminV9 ? adminV9.checkClockGate(req, me) : null),
-  version: VERSION,
+  version: VERSION, perfCache, perfTtls,
 });
 /* ---------- v9 premium/HR/face-clock (see adminV9.js) ---------- */
 adminV9 = createAdminV9({
   app, store, io, auth, optionalAuth, wrap, fail, logAdmin, publicUser,
-  staffUser, adminV8, appUrl,
+  staffUser, adminV8, appUrl, perfCache, perfTtls,
 });
 /* v10.10 advanced remote access (devices/grants/locks/scenes/security) */
 const remoteAccess = createRemoteAccess({
@@ -488,7 +514,8 @@ function imageMagicOk(type, buf) {
     case 'image/gif': return buf.toString('ascii', 0, 4) === 'GIF8';
     case 'image/webp': return buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
     case 'image/avif': return buf.toString('ascii', 4, 8) === 'ftyp';
-    case 'image/svg+xml': return buf.toString('utf8', 0, 512).trimStart().startsWith('<');
+    case 'image/svg+xml': return buf.toString('utf8', 0, 512).trimStart().startsWith('<')
+      && !v1146.svgProblem(buf); // attack 14: script SVG rejected
     default: return false;
   }
 }
@@ -621,8 +648,8 @@ async function emitShowUpdated(channelId, rawPayload) {
 /* ----- channel field validation (number / logo / public) ----- */
 function validateChannelFields(body = {}) {
   const patch = {};
-  if (body.name !== undefined && body.name !== null) patch.name = body.name;
-  if (body.description !== undefined && body.description !== null) patch.description = body.description;
+  if (body.name !== undefined && body.name !== null) patch.name = v1146.cleanText(body.name, 120);
+  if (body.description !== undefined && body.description !== null) patch.description = v1146.cleanText(body.description, 1000);
   if (body.channelNumber !== undefined && body.channelNumber !== null && body.channelNumber !== '') {
     const n = Number(body.channelNumber);
     if (!Number.isInteger(n) || n < 1 || n > 9999) throw fail(400, 'Channel number must be a whole number between 1 and 9999');
@@ -800,7 +827,7 @@ function validateNumberField(value, label, max) {
 function commonShowFields(body = {}) {
   const fields = {};
   if (body.title !== undefined && body.title !== null) {
-    fields.title = String(body.title).trim().slice(0, 300);
+    fields.title = v1146.cleanText(body.title, 300);
   }
   const poster = pickField(body, ['poster_url', 'posterUrl', 'poster', 'thumbnail']);
   if (poster !== undefined) {
@@ -1300,6 +1327,10 @@ app.get('/api/ping', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/ready', (_req, res) => {
+  const ready = dbReady && !dbDegraded();
+  res.status(ready ? 200 : 503).json({ ready, version: VERSION, degraded: dbDegraded() });
+});
 app.get('/api/legal', (_req, res) => res.json({
   updated: LEGAL_UPDATED, contactEmail: contactEmail() || null,
   pages: ['/terms', '/privacy', '/cookies'],
@@ -1344,7 +1375,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, liveScoreAnySport: true, onboardingV1143: true, sportScoreFree: true, securityHeaders: true, apiProtection: true, legalPages: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, liveScoreAnySport: true, onboardingV1143: true, sportScoreFree: true, performanceV1145: true, backendSecurityV1146: true, googleSignIn: !!process.env.GOOGLE_CLIENT_ID, turnstile: !!process.env.TURNSTILE_SECRET_KEY, adminTwoFactor: true, slowQueryReport: true, autoDeployReady: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -1455,6 +1486,9 @@ const requireHealthOrSecurity = (req, _res, next) => {
   if (hasPermission(u, 'health.view') || hasPermission(u, 'security.manage')) return next();
   return next(fail(403, 'You do not have permission: health.view', 'permission_denied'));
 };
+app.get('/api/admin/health/slow-queries', auth, requireHealthOrSecurity, wrap(async (_req, res) => {
+  res.json({ ok: true, ...v1146.slowStats.summary() });
+}));
 app.get('/api/admin/security/overview', auth, requireHealthOrSecurity, wrap(async (_req, res) => {
   const ev = security.events();
   const count = (t) => ev.filter((e) => e.type === t).length;
@@ -1522,9 +1556,143 @@ app.post('/api/media/r2-views', r2ViewsRateLimit, (req, res) => {
   res.json({ ok: true, counted });
 });
 
+
+/* ---------- v11.4.6: Google Sign-In, Turnstile, admin TOTP 2FA ---------- */
+const turnstileCheck = async (req) => {
+  await v1146.verifyTurnstile(req.body?.turnstileToken, {
+    remoteip: security.clientIp(req),
+  });
+};
+/** Shared post-password/Google login: session notes, new-device
+ *  notices, uploader grandfathering, then the real session token.
+ *  Callers must have already passed password/Google AND 2FA (if on). */
+async function finishLogin(found, req, res, extra = {}) {
+  let user = await ensureAdminRole(found);
+  const label = deviceLabel(req.headers['user-agent']);
+  const { sessions, isNewDevice, entry } = security.noteLoginSession(user.staffMeta, req, label);
+  const notices = Array.isArray(user.staffMeta?.securityNotices) ? user.staffMeta.securityNotices : [];
+  if (isNewDevice) {
+    security.recordEvent('login_new_device', { userId: user.id, email: user.email, device: label, ip: entry.ip });
+    notices.unshift({
+      id: `nd-${Date.now()}`, type: 'new_device', at: new Date().toISOString(),
+      message: `New device signed in: ${label}${entry.ip ? ` (${entry.ip})` : ''}. If this was not you, change your password and use Profile → Log out everywhere.`,
+    });
+  }
+  user = (await store.updateUser(user.id, {
+    staffMeta: {
+      ...(user.staffMeta || {}), lastLoginAt: new Date().toISOString(),
+      lastCountry: String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || (user.staffMeta || {}).lastCountry || 'Unknown'),
+      lastDevice: label, lastIp: entry.ip, sessions,
+      securityNotices: notices.slice(0, 10),
+    },
+  }).catch(() => null)) || user;
+  if (isNewDevice && emailConfigured()) {
+    sendLinkEmail(user.email, 'New device signed in to Telnexa',
+      `${appUrl()}/profile`,
+      `A new device (${label}) just signed in to your Telnexa account. If this was not you, open Profile, change your password and tap "Log out everywhere".`)
+      .catch(() => {});
+  }
+  if (isNewDevice) {
+    sendPushToUsers([user.id], {
+      title: 'New device signed in', body: `${label} signed in to your Telnexa account.`,
+      url: '/profile', tag: 'security-new-device',
+    }, 'announcements').catch(() => {});
+  }
+  user = await ensureUploader(user);
+  return res.json({ token: sign(user), user: publicUser(user),
+    verificationRequired: !user.emailVerified, newDevice: isNewDevice, ...extra });
+}
+/** If 2FA is on, password/Google alone never yields a session: return
+ *  a 5-minute challenge token (type:'2fa', rejected by auth()). */
+function twoFactorGate(user, res) {
+  if (!user.totpEnabled) return false;
+  const challengeToken = jwt.sign(
+    { sub: user.id, type: '2fa', ver: Number(user.tokenVersion) || 0 },
+    JWT_SECRET, { expiresIn: '5m' });
+  res.json({ twoFactorRequired: true, challengeToken });
+  return true;
+}
+
+app.post('/api/auth/google', authRateLimit, wrap(async (req, res) => {
+  const claims = await v1146.verifyGoogleIdToken(req.body?.credential);
+  let user = await store.findUserByEmail(claims.email);
+  if (user && user.googleSub && user.googleSub !== claims.sub) {
+    throw fail(403, 'This email is linked to a different Google account', 'google_mismatch');
+  }
+  if (!user) {
+    const invite = isAdminEmail(claims.email)
+      ? null : await store.findEmployeeInviteByEmail(claims.email).catch(() => null);
+    if (!adminV8.flagOn('registrations') && !invite && !isAdminEmail(claims.email)) {
+      throw fail(503, 'New registrations are currently turned off by the admin', 'feature_disabled');
+    }
+    user = await store.createUser({
+      email: claims.email, name: claims.name || '',
+      // Random unusable password: Google users set one via forgot-password.
+      passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10),
+      // Role is NEVER taken from the client or Google profile.
+      role: isAdminEmail(claims.email) ? 'super_admin' : (invite ? 'employee' : 'user'),
+      staffPermissions: invite ? normalizePermissions(invite.permissions) : null,
+      staffPreset: invite ? (invite.preset || null) : null,
+      captionsEnabled: adminV8.settings().defaults.captions,
+      theme: { mode: adminV8.settings().defaults.themeMode, accent: adminV8.settings().defaults.accent },
+      emailVerified: true, googleSub: claims.sub,
+      staffMeta: { termsAcceptedAt: new Date().toISOString(), termsVersion: LEGAL_UPDATED, signupVia: 'google' },
+    });
+    if (invite) await store.deleteEmployeeInvite(invite.id).catch(() => {});
+  } else if (!user.googleSub || !user.emailVerified) {
+    user = (await store.updateUser(user.id,
+      { googleSub: claims.sub, emailVerified: true })) || user;
+  }
+  if (user.banned) throw fail(403, 'This account has been suspended', 'account_banned');
+  if (twoFactorGate(user, res)) return undefined;
+  return finishLogin(user, req, res, { via: 'google' });
+}));
+
+app.post('/api/auth/2fa/verify', authRateLimit, wrap(async (req, res) => {
+  let payload;
+  try { payload = jwt.verify(String(req.body?.challengeToken || ''), JWT_SECRET); }
+  catch { throw fail(401, 'Login challenge expired — please log in again', 'twofa_expired'); }
+  if (payload.type !== '2fa') throw fail(401, 'Invalid login challenge', 'twofa_invalid');
+  const user = await store.findUserById(payload.sub);
+  if (!user || !user.totpEnabled) throw fail(401, 'Two-factor is not enabled for this account');
+  if ((Number(payload.ver) || 0) !== (Number(user.tokenVersion) || 0)) {
+    throw fail(401, 'Session has been signed out — please log in again');
+  }
+  if (user.banned) throw fail(403, 'This account has been suspended', 'account_banned');
+  const lockKey = `2fa:${user.id}`;
+  const lockedFor = security.pinLockRemaining(lockKey);
+  if (lockedFor) {
+    res.set('Retry-After', String(lockedFor));
+    throw fail(429, `Too many wrong codes — try again in ${Math.ceil(lockedFor / 60)} minute(s)`, 'twofa_locked');
+  }
+  const code = String(req.body?.code || '').trim();
+  let ok = v1146.verifyTotp(user.totpSecret, code);
+  if (!ok) {
+    const remaining = v1146.consumeBackupCode(user.totpBackupHashes, code);
+    if (remaining) {
+      ok = true;
+      await store.updateUser(user.id, { totpBackupHashes: remaining });
+      security.recordEvent('twofa_backup_used', { userId: user.id, email: user.email });
+    }
+  }
+  if (!ok) {
+    const { lockedForSec } = security.pinFailed(lockKey);
+    security.recordEvent('twofa_failed', { userId: user.id, email: user.email, ip: security.maskIp(security.clientIp(req)) });
+    if (lockedForSec) {
+      res.set('Retry-After', String(lockedForSec));
+      throw fail(429, 'Two-factor locked for 15 minutes after 5 wrong codes', 'twofa_locked');
+    }
+    throw fail(401, 'Wrong code — check your authenticator app and try again', 'twofa_wrong');
+  }
+  security.pinSucceeded(lockKey);
+  return finishLogin(user, req, res);
+}));
+
 app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
   const { email, password, name, agreeTerms } = req.body || {};
+  await turnstileCheck(req);
   if (!email || !password) throw fail(400, 'Email and password are required');
+  const safeName = v1146.assertSafeName(name || '', 'Name');
   validatePasswordStrength(password);
   if (agreeTerms !== true) {
     throw fail(400, 'Please agree to the Terms & Conditions and Privacy Policy to create an account', 'terms_required');
@@ -1539,7 +1707,7 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
     throw fail(503, 'New registrations are currently turned off by the admin', 'feature_disabled');
   }
   const created = await store.createUser({
-    email: normalizedEmail, name: name || '',
+    email: normalizedEmail, name: safeName,
     passwordHash: await bcrypt.hash(password, 10),
     role: isAdminEmail(normalizedEmail) ? 'super_admin' : (invite ? 'employee' : 'user'),
     staffPermissions: invite ? normalizePermissions(invite.permissions) : null,
@@ -1563,6 +1731,7 @@ app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
 
 app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
   const { email, password } = req.body || {};
+  await turnstileCheck(req);
   const found = email && await store.findUserByEmail(String(email).trim().toLowerCase());
   if (!found || !(await bcrypt.compare(password || '', found.passwordHash))) {
     security.recordEvent('login_failed', {
@@ -1573,40 +1742,8 @@ app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
     throw fail(401, 'Wrong email or password');
   }
   if (found.banned) throw fail(403, 'This account has been suspended', 'account_banned');
-  let user = await ensureAdminRole(found);
-  const label = deviceLabel(req.headers['user-agent']);
-  const { sessions, isNewDevice, entry } = security.noteLoginSession(user.staffMeta, req, label);
-  const notices = Array.isArray(user.staffMeta?.securityNotices) ? user.staffMeta.securityNotices : [];
-  if (isNewDevice) {
-    security.recordEvent('login_new_device', { userId: user.id, email: user.email, device: label, ip: entry.ip });
-    notices.unshift({
-      id: `nd-${Date.now()}`, type: 'new_device', at: new Date().toISOString(),
-      message: `New device signed in: ${label}${entry.ip ? ` (${entry.ip})` : ''}. If this was not you, change your password and use Profile → Log out everywhere.`,
-    });
-  }
-  user = (await store.updateUser(user.id, {
-    staffMeta: {
-      ...(user.staffMeta || {}), lastLoginAt: new Date().toISOString(),
-      lastCountry: String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || (user.staffMeta || {}).lastCountry || 'Unknown'),
-      lastDevice: label, lastIp: entry.ip, sessions,
-      securityNotices: notices.slice(0, 10),
-    },
-  }).catch(() => null)) || user;
-  if (isNewDevice) {
-    // In-app notice is saved above; also email + push when configured.
-    if (emailConfigured()) {
-      sendLinkEmail(user.email, 'New device signed in to Telnexa',
-        `${appUrl()}/profile`,
-        `A new device (${label}) just signed in to your Telnexa account. If this was not you, open Profile, change your password and tap "Log out everywhere".`)
-        .catch(() => {});
-    }
-    sendPushToUsers([user.id], {
-      title: 'New device signed in', body: `${label} signed in to your Telnexa account.`,
-      url: '/profile', tag: 'security-new-device',
-    }, 'announcements').catch(() => {});
-  }
-  user = await ensureUploader(user);
-  res.json({ token: sign(user), user: publicUser(user), verificationRequired: !user.emailVerified, newDevice: isNewDevice });
+  if (twoFactorGate(found, res)) return undefined;
+  return finishLogin(found, req, res);
 }));
 
 app.post('/api/auth/verify-email', authRateLimit, wrap(async (req, res) => {
@@ -1630,6 +1767,7 @@ app.post('/api/auth/resend-verification', auth, authRateLimit, wrap(async (req, 
 }));
 
 app.post('/api/auth/forgot-password', authRateLimit, wrap(async (req, res) => {
+  await turnstileCheck(req);
   // Always ok:true so this cannot be used to probe registered emails.
   const email = String(req.body?.email || '').trim().toLowerCase();
   const user = email && await store.findUserByEmail(email);
@@ -1671,7 +1809,7 @@ app.get('/api/profile', auth, wrap(async (req, res) => res.json({ user: publicUs
 app.patch('/api/profile', auth, wrap(async (req, res) => {
   const patch = {};
   if (req.body?.name !== undefined && req.body.name !== null) {
-    patch.name = String(req.body.name).trim().slice(0, 100);
+    patch.name = v1146.assertSafeName(req.body.name, 'Name');
   }
   const avatar = req.body?.avatar_url !== undefined ? req.body.avatar_url : req.body?.avatarUrl;
   if (avatar !== undefined && avatar !== null) {
@@ -1728,6 +1866,75 @@ app.post('/api/profile/pin/verify', auth, pinRateLimit, wrap(async (req, res) =>
   }
   security.pinSucceeded(req.user.id);
   res.json({ ok: true, unlocked: true });
+}));
+
+/* ---------- v11.4.6 admin TOTP 2FA (opt-in, staff only) ---------- */
+const requireStaffFor2fa = (req) => {
+  if (!isStaff(staffUser(req))) {
+    throw fail(403, 'Two-factor setup is for admin/staff accounts', 'staff_only');
+  }
+};
+app.get('/api/profile/2fa', auth, wrap(async (req, res) => {
+  res.json({ enabled: !!req.dbUser.totpEnabled,
+    backupCodesLeft: (req.dbUser.totpBackupHashes || []).length,
+    staff: isStaff(staffUser(req)) });
+}));
+app.post('/api/profile/2fa/setup', auth, authRateLimit, wrap(async (req, res) => {
+  requireStaffFor2fa(req);
+  if (req.dbUser.totpEnabled) throw fail(409, 'Two-factor is already on — turn it off first to re-enrol');
+  if (!(await bcrypt.compare(String(req.body?.password || ''), req.dbUser.passwordHash))) {
+    throw fail(401, 'Account password is wrong');
+  }
+  const secret = v1146.generateTotpSecret();
+  // Pending secret only: nothing is enforced until confirm succeeds,
+  // so starting setup can never lock the owner out.
+  await store.updateUser(req.user.id, { totpSecret: secret, totpEnabled: false });
+  res.json({ ok: true, secret, otpauthUrl: v1146.otpauthUrl({ secret, email: req.dbUser.email }),
+    message: 'Scan the QR with Google Authenticator/Authy, then enter the 6-digit code to turn 2FA on.' });
+}));
+app.post('/api/profile/2fa/confirm', auth, authRateLimit, wrap(async (req, res) => {
+  requireStaffFor2fa(req);
+  if (!req.dbUser.totpSecret || req.dbUser.totpEnabled) {
+    throw fail(409, 'Start two-factor setup first');
+  }
+  if (!v1146.verifyTotp(req.dbUser.totpSecret, req.body?.code)) {
+    throw fail(401, 'Wrong code — check your authenticator app and try again', 'twofa_wrong');
+  }
+  const backupCodes = v1146.generateBackupCodes(8);
+  const user = await store.updateUser(req.user.id, {
+    totpEnabled: true, totpBackupHashes: backupCodes.map(v1146.hashBackupCode),
+  });
+  security.recordEvent('twofa_enabled', { userId: user.id, email: user.email });
+  res.json({ ok: true, enabled: true, backupCodes, user: publicUser(user),
+    message: 'Two-factor is ON. Save these backup codes somewhere safe — they are shown only once.' });
+}));
+app.post('/api/profile/2fa/disable', auth, authRateLimit, wrap(async (req, res) => {
+  if (!req.dbUser.totpEnabled) throw fail(409, 'Two-factor is not on');
+  if (!(await bcrypt.compare(String(req.body?.password || ''), req.dbUser.passwordHash))) {
+    throw fail(401, 'Account password is wrong');
+  }
+  const code = String(req.body?.code || '').trim();
+  const okCode = v1146.verifyTotp(req.dbUser.totpSecret, code)
+    || !!v1146.consumeBackupCode(req.dbUser.totpBackupHashes, code);
+  if (!okCode) throw fail(401, 'Enter a valid authenticator or backup code to turn 2FA off', 'twofa_wrong');
+  const user = await store.updateUser(req.user.id,
+    { totpEnabled: false, totpSecret: null, totpBackupHashes: [] });
+  security.recordEvent('twofa_disabled', { userId: user.id, email: user.email });
+  res.json({ ok: true, enabled: false, user: publicUser(user) });
+}));
+/* Super admin resets ANOTHER staff member's 2FA (lost phone). Own
+ * account cannot be reset this way — use a backup code, so a stolen
+ * super-admin session alone cannot strip its own second factor. */
+app.post('/api/admin/users/:id/2fa/reset', auth, requireSuperAdmin, wrap(async (req, res) => {
+  if (req.params.id === req.user.id) {
+    throw fail(400, 'You cannot reset your own 2FA here — log in with a backup code, then turn it off in Profile');
+  }
+  const target = await store.findUserById(req.params.id);
+  if (!target) throw fail(404, 'User not found');
+  await store.updateUser(target.id, { totpEnabled: false, totpSecret: null, totpBackupHashes: [] });
+  await logAdmin(req, 'user.twofa_reset', 'user', target.id, { email: target.email }).catch(() => {});
+  security.recordEvent('twofa_reset_by_admin', { userId: target.id, email: target.email, by: req.dbUser.email });
+  res.json({ ok: true, message: `Two-factor reset for ${target.email}. They can enrol again from Profile.` });
 }));
 
 app.post('/api/profile/change-password', auth, authRateLimit, wrap(async (req, res) => {
@@ -1860,34 +2067,75 @@ function guideDayFromQuery(query = {}) {
   }
   return { offset, day: addDays(today, offset), today };
 }
+/* v11.4.5: derive now/next/upcoming from today's already-generated
+ * programmes instead of computeSchedule() regenerating 3 more days per
+ * channel. Same shape as guide.scheduleSummary; returns null (caller
+ * falls back) when today does not cover 6 upcoming (late night). */
+function scheduleFromProgrammes(rawProgrammes, rawShows, now, mode) {
+  const byId = new Map(rawShows.map((sh) => [sh.id, sh]));
+  const entry = (programme) => (programme ? {
+    show: byId.get(programme.showId) || programme.show,
+    showId: programme.showId, startsAt: programme.startsAt, endsAt: programme.endsAt,
+    programmeId: programme.id, source: programme.source, category: programme.category,
+    isNew: programme.isNew, catchUpAvailable: programme.catchUpAvailable,
+    catchUpUntil: programme.catchUpUntil,
+    ...(programme.seriesFlow ? { seriesFlow: programme.seriesFlow } : {}),
+  } : null);
+  const current = rawProgrammes.find((programme) => programme.status === 'live') || null;
+  const upcoming = rawProgrammes.filter((programme) => new Date(programme.startsAt) > now).slice(0, 6);
+  if (rawProgrammes.length && upcoming.length < 6) return null;
+  let nowEntry = null;
+  if (current) {
+    const start = new Date(current.startsAt).getTime();
+    const end = new Date(current.endsAt).getTime();
+    nowEntry = {
+      ...entry(current),
+      progress: end > start ? Math.min(1, Math.max(0, (now.getTime() - start) / (end - start))) : 0,
+      offsetSec: Math.max(0, Math.floor((now.getTime() - start) / 1000)),
+    };
+  }
+  return { mode, now: nowEntry, next: entry(upcoming[0] || null), upcoming: upcoming.map(entry) };
+}
 async function guidePayload(userId, query = {}) {
   const { offset, day, today } = guideDayFromQuery(query);
   const now = new Date();
   const channels = await store.listChannelsForUser(userId); // sorted by number
-  const withGuide = await Promise.all(channels.map(async (channel) => {
-    const rawShows = await store.listShows(channel.id);
-    const shows = publicShows(rawShows);
-    const programmes = guideProgrammes(channel, rawShows, day, addDays(day, 1), now)
-      .map(publicProgramme);
+  // v11.4.5: ONE batched shows query for all channels, reused for the
+  // guide AND catch-up highlights (was 2 queries x ~60 channels, each a
+  // London->North-America round trip, on every guide load/refresh).
+  const showsByChannel = await store.listShowsForChannels(channels.map((c) => c.id));
+  const withGuide = channels.map((channel) => {
+    const rawShows = showsByChannel.get(channel.id) || [];
+    const shows = publicShows(rawShows).map(perf.slimShow);
+    const rawProgrammes = guideProgrammes(channel, rawShows, day, addDays(day, 1), now);
+    const programmes = rawProgrammes
+      .map((programme) => perf.slimProgramme(publicProgramme(programme)));
+    const mode = channelMode(channel, rawShows);
+    const derived = offset === 0
+      ? scheduleFromProgrammes(rawProgrammes, rawShows, now, mode) : null;
     return {
-      ...decorateChannel(channel, null, userId),
+      ...perf.slimChannel(decorateChannel(channel, null, userId)),
       shows,
-      mode: channelMode(channel, rawShows),
-      schedule: computeSchedule(rawShows, now, channel),
+      mode,
+      schedule: perf.slimSchedule(derived || computeSchedule(rawShows, now, channel)),
       programmes,
     };
-  }));
+  });
   // Catch-up highlights: most recent available past programmes.
   const highlights = [];
   if (offset === 0) {
     const seen = new Set();
     const past = [];
     for (const channel of channels) {
-      const rawShows = await store.listShows(channel.id);
-      const from = new Date(now.getTime() - CATCHUP_DAYS * 86400000);
+      const rawShows = showsByChannel.get(channel.id) || [];
+      // v11.4.5: highlights are the 12 most recent past programmes;
+      // generating 7 days x every channel just to keep 12 was most of
+      // the cold guide cost. 2 days always fills the row in practice;
+      // full 7-day catch-up still works via ?dayOffset=-7..-1.
+      const from = new Date(now.getTime() - 2 * 86400000);
       for (const programme of guideProgrammes(channel, rawShows, from, now, now)) {
         if (programme.catchUpAvailable && programme.status === 'past') {
-          past.push({ ...publicProgramme(programme), channelName: channel.name, channelNumber: channel.channelNumber ?? null });
+          past.push({ ...perf.slimProgramme(publicProgramme(programme)), channelName: channel.name, channelNumber: channel.channelNumber ?? null });
         }
       }
     }
@@ -1927,11 +2175,18 @@ async function guidePayload(userId, query = {}) {
 // EPG: every channel the user can see (owned, shared and subscribed),
 // with shows, schedule summary and the selected day's programmes
 // (past 7 days = catch-up, today, tomorrow). ?dayOffset=-3 | ?date=YYYY-MM-DD
+async function cachedGuidePayload(userId, query) {
+  const { offset } = guideDayFromQuery(query); // validates + normalises date
+  const key = `epg:${userId}:${offset}`;
+  const hit = perfCache.get(key);
+  if (hit) return hit;
+  return perfCache.set(key, await guidePayload(userId, query), perfTtls.epg);
+}
 app.get('/api/epg', auth, wrap(async (req, res) => {
-  res.json(await guidePayload(req.user.id, req.query));
+  res.json(await cachedGuidePayload(req.user.id, req.query));
 }));
 app.get('/api/guide', auth, wrap(async (req, res) => {
-  res.json(await guidePayload(req.user.id, req.query));
+  res.json(await cachedGuidePayload(req.user.id, req.query));
 }));
 
 // Voice assistant intent parsing (clients also parse locally for speed).
@@ -2758,21 +3013,28 @@ app.delete('/api/channels/:id/youtube-follows/:followId', auth, wrap(async (req,
 
 /* ---------- channel store (public channels) ---------- */
 app.get('/api/store', optionalAuth, adminV8.guardFlag('store', 'Channel store'), wrap(async (req, res) => {
+  // v11.4.5: cached per user/guest + search text (membership badges
+  // differ per user, so never share across users).
+  const cacheKey = `store:${req.user?.id || 'guest'}:${String(req.query.q || '')}`;
+  const cachedStore = perfCache.get(cacheKey);
+  if (cachedStore) return res.json(cachedStore);
   // v11: guests can browse public channels; adding still needs login.
   const [channels, mine] = await Promise.all([
     store.listPublicChannels(req.query.q || ''),
     req.user ? store.listChannelsForUser(req.user.id) : Promise.resolve([]),
   ]);
   const mineById = new Map(mine.map((c) => [c.id, c]));
-  res.json({
+  const payload = {
     channels: channels.map((c) => {
       const membership = mineById.get(c.id);
       return {
-        ...decorateChannel(c, membership || null, req.user?.id || null),
+        ...perf.slimChannel(decorateChannel(c, membership || null, req.user?.id || null)),
         showCount: c.showCount, ownerName: c.ownerName,
       };
     }),
-  });
+  };
+  perfCache.set(cacheKey, payload, perfTtls.store);
+  return res.json(payload);
 }));
 
 // Adding from the store SUBSCRIBES (view-only membership, source='store')
@@ -3952,13 +4214,16 @@ async function backgroundTick() {
     // 1) Scheduled channels: when the programme changes, follow it.
     const [tvs, playbacks] = await Promise.all([store.listAllTvs(), store.listAllPlayback()]);
     const playbackByTv = new Map(playbacks.map((p) => [p.tvId, p]));
+    // v11.4.5: one batched shows query for every playing TV's channel.
+    const tickShows = await store.listShowsForChannels(
+      playbacks.filter((p) => p.playing && p.channelId).map((p) => p.channelId),
+    ).catch(() => new Map());
     for (const tv of tvs) {
       const playback = playbackByTv.get(tv.id);
       if (!playback?.playing || !playback.channelId) continue;
       try {
-        const [channel, shows] = await Promise.all([
-          store.getChannel(playback.channelId), store.listShows(playback.channelId),
-        ]);
+        const channel = await store.getChannel(playback.channelId);
+        const shows = tickShows.get(playback.channelId) || [];
         const schedule = computeSchedule(shows, new Date(), channel);
         // v8.0.2: every mode follows the programme clock — rotation
         // included — so playback never diverges from the guide.
@@ -3986,13 +4251,11 @@ async function backgroundTick() {
 
     // 2) Reminders: notify the user's sockets shortly before a show starts.
     const reminders = await store.listAllReminders();
-    const showsByChannel = new Map();
+    const showsByChannel = await store.listShowsForChannels(
+      reminders.map((r) => r.channelId)).catch(() => new Map());
     for (const reminder of reminders) {
       try {
-        if (!showsByChannel.has(reminder.channelId)) {
-          showsByChannel.set(reminder.channelId, await store.listShows(reminder.channelId));
-        }
-        const shows = showsByChannel.get(reminder.channelId);
+        const shows = showsByChannel.get(reminder.channelId) || [];
         const reminderChannel = await store.getChannel(reminder.channelId).catch(() => null);
         let result = reminderDue(reminder, shows, new Date(), reminderChannel);
         if (result.shouldReset) { // notified yesterday; arm it again for today
@@ -4521,6 +4784,19 @@ server.listen(PORT, () => {
   analyticsBuffer.start();
   console.log(`YouTube auto-sync checks every ${syncIntervalMinutes()} min (saver ${saver ? 'on' : 'off'}).`);
 });
+
+/* v11.4.6 graceful shutdown: load balancer / Lightsail deployment
+ * sends SIGTERM — stop taking new connections, close sockets, drain. */
+let shuttingDown = false;
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    if (shuttingDown) return; shuttingDown = true;
+    console.log(`[shutdown] ${signal} — draining connections`);
+    io.close(() => {});
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10000).unref();
+  });
+}
 
 // Last-resort guards: a stray async DB error must never take the server down.
 process.on('unhandledRejection', (e) => {

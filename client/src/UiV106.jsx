@@ -153,7 +153,8 @@ export function HomeLiveRows({ user }) {
   const navigate = useNavigate();
   const load = useCallback(() => {
     if (!user) return;
-    api('/api/epg').then((d) => { setChannels((Array.isArray(d?.channels) ? d.channels : []).filter(Boolean)); setError(''); })
+    api('/api/epg', { swr: true, onUpdate: (d) => { setChannels((Array.isArray(d?.channels) ? d.channels : []).filter(Boolean)); setError(''); } })
+      .then((d) => { setChannels((Array.isArray(d?.channels) ? d.channels : []).filter(Boolean)); setError(''); })
       .catch((e) => { setChannels((c) => c || []); setError(e.message); });
   }, [user?.id]); // eslint-disable-line
   useEffect(load, [load]);

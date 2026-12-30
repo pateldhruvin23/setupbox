@@ -1,0 +1,7 @@
+/* v11.4.6 backend security UI */
+.v1146-or{display:flex;align-items:center;gap:12px;margin:14px 0;color:var(--muted,#8a93a6);font-size:13px}
+.v1146-or::before,.v1146-or::after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}
+.v1146-google{display:flex;flex-direction:column;align-items:stretch}
+.v1146-google>div:last-child{display:flex;justify-content:center}
+.v1146-turnstile{margin:10px 0;min-height:65px}
+.v1146-backup{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px dashed currentColor;border-radius:12px;margin:10px 0;word-break:break-all}

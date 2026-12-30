@@ -701,7 +701,7 @@ export default function MobileTv({ user }) {
       });
       if (action.type === 'seek') seekTo(action.to);
     }, 4000);
-    const refreshTimer = setInterval(refreshGuide, 60000);
+    const refreshTimer = setInterval(() => { if (!document.hidden) refreshGuide(); }, 60000);
     return () => { clearInterval(driftTimer); clearInterval(refreshTimer); };
   }, [user, refreshGuide, seekTo, serverNowMs]);
 

@@ -370,7 +370,7 @@ export function BillingTab({ setError, setNotice, can }) {
         <article className="adm-stat"><strong>{data.priceLabel}</strong><span>Premium price</span></article>
         <article className="adm-stat">
           <strong>{data.stripeConfigured ? 'Connected' : 'Not set up'}</strong>
-          <span>Stripe {data.stripeConfigured ? 'checkout live' : '— set STRIPE_SECRET_KEY + STRIPE_PRICE_ID on Render'}</span>
+          <span>Stripe {data.stripeConfigured ? 'checkout live' : '— set the Stripe secret key + the Stripe price ID on Render'}</span>
         </article>
       </section>
       {can('billing.manage') && (

@@ -31,7 +31,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let lastWarmAt = 0;
 export function warmUpServer() {
   const now = Date.now();
-  if (now - lastWarmAt < 30000) return;
+  // v11.4.5: Lightsail does not sleep like Render free did — pinging
+  // every 30s just adds load. Once per 5 minutes is plenty.
+  if (now - lastWarmAt < 5 * 60000) return;
   lastWarmAt = now;
   try {
     fetch(`${API_BASE}/api/ping`, { cache: 'no-store', keepalive: true }).catch(() => {});
@@ -41,7 +43,9 @@ export function warmUpServer() {
 /* Cached shell data: last good guide/channels/store/config, shown
    instantly while the server wakes instead of a blank failure. */
 const CACHEABLE = ['/api/epg', '/api/channels', '/api/store', '/api/public/config'];
-const cacheKey = (path) => `stb_cache_${path.split('?')[0]}`;
+// v11.4.5: keep the query in the key — /api/epg?dayOffset=1 must not
+// overwrite today's cached guide.
+const cacheKey = (path) => `stb_cache_${path}`;
 function readCache(path) {
   try {
     const raw = localStorage.getItem(cacheKey(path));
@@ -58,7 +62,7 @@ function writeCache(path, data) {
   } catch { /* storage full — cache is best-effort */ }
 }
 
-export async function api(path, options = {}) {
+async function apiFetch(path, options = {}) {
   const token = options.token ?? activeToken();
   const { token: _omit, ...rest } = options;
   const method = String(options.method || 'GET').toUpperCase();
@@ -121,6 +125,38 @@ export async function api(path, options = {}) {
     throw err;
   }
   return data;
+}
+
+/* v11.4.5: in-flight GET dedupe + stale-while-revalidate.
+ * Home/guide/mobile-TV often ask for /api/epg at the same moment —
+ * they now share ONE network request. Callers that pass
+ * { swr: true, onUpdate } get the last cached payload instantly and
+ * the fresh payload via onUpdate when it lands (cache updated too).
+ * Without swr, behaviour is unchanged apart from dedupe. */
+const inFlightGets = new Map();
+export function api(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method !== 'GET') return apiFetch(path, options);
+  const token = options.token ?? activeToken();
+  const dedupeKey = `${token}:${path}`;
+  const shared = () => {
+    if (!inFlightGets.has(dedupeKey)) {
+      const promise = apiFetch(path, options)
+        .finally(() => { inFlightGets.delete(dedupeKey); });
+      inFlightGets.set(dedupeKey, promise);
+    }
+    return inFlightGets.get(dedupeKey);
+  };
+  if (options.swr && CACHEABLE.some((c) => path.startsWith(c))) {
+    const cached = readCache(path);
+    if (cached) {
+      shared()
+        .then((fresh) => { try { options.onUpdate?.(fresh); } catch { /* ignore */ } })
+        .catch(() => { /* keep showing cached; next poll retries */ });
+      return Promise.resolve(cached);
+    }
+  }
+  return shared();
 }
 
 /** One shared socket. If the active token changes (login, logout,

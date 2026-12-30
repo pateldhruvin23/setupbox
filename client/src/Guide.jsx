@@ -103,7 +103,7 @@ export default function GuidePage({ user }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [data, setData] = useState(() => {
-    try { const c = JSON.parse(localStorage.getItem('stb_cache_/api/epg') || 'null'); return c?.data || null; } catch { return null; }
+    try { const c = JSON.parse(localStorage.getItem('stb_cache_/api/epg?dayOffset=0') || localStorage.getItem('stb_cache_/api/epg') || 'null'); return c?.data || null; } catch { return null; }
   });
   const [dayOffset, setDayOffset] = useState(0);
   const [query, setQuery] = useState(params.get('q') || '');
@@ -142,7 +142,11 @@ export default function GuidePage({ user }) {
 
   const load = useCallback((offset) => {
     setLoading(true);
-    api(`/api/epg?dayOffset=${offset}`)
+    // v11.4.5 SWR: cached guide instantly, fresh guide replaces it.
+    api(`/api/epg?dayOffset=${offset}`, {
+      swr: true,
+      onUpdate: (d) => { setData(d); setError(''); },
+    })
       .then((d) => { setData(d); setError(''); })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -150,7 +154,8 @@ export default function GuidePage({ user }) {
   useEffect(() => { if (user) load(dayOffset); }, [user, dayOffset, load]);
   useEffect(() => {
     if (!user || dayOffset !== 0) return undefined;
-    const t = setInterval(() => load(0), 60000);
+    // v11.4.5: no polling while the tab is hidden.
+    const t = setInterval(() => { if (!document.hidden) load(0); }, 60000);
     return () => clearInterval(t);
   }, [user, dayOffset, load]);
 

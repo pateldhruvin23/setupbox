@@ -9,6 +9,7 @@
  * browser by face-api.js is stored server-side — never a raw photo.
  */
 const tz = require('./timezone');
+const v1146 = require('./v1146');
 
 const clean = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 const clampNum = (v, min, max, fallback) => {
@@ -147,10 +148,26 @@ function validateAttachment(input, { kinds = ['image', 'gif', 'video'], label = 
   if (!kind || kind === 'unsupported' || !kinds.includes(kind)) {
     throw err(400, `${label} must be ${kinds.includes('document') ? 'an image, GIF, short video or document (PDF/TXT/CSV/Word/Excel)' : 'an image, GIF or short video'} — by link or upload from your device`);
   }
-  const data = /^data:[\w.+-]+\/[\w.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(url);
+  // Attack 14 (selfie.jpg.php): name chain + content must both be safe.
+  if (input?.name) {
+    const nameProblem = v1146.uploadNameProblem(input.name);
+    if (nameProblem) throw err(400, `${label}: ${nameProblem}`);
+  }
+  const data = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(url);
   let bytes = null;
   if (data) {
-    bytes = Buffer.byteLength(data[1].replace(/\s/g, ''), 'base64');
+    const mime = data[1].toLowerCase();
+    const buf = Buffer.from(data[2].replace(/\s/g, ''), 'base64');
+    const magicOk = mime === 'image/png' ? (buf[0] === 0x89 && buf[1] === 0x50)
+      : mime === 'image/jpeg' ? (buf[0] === 0xff && buf[1] === 0xd8)
+      : mime === 'image/gif' ? buf.toString('ascii', 0, 4) === 'GIF8'
+      : mime === 'image/webp' ? buf.toString('ascii', 0, 4) === 'RIFF'
+      : mime === 'image/svg+xml' ? !v1146.svgProblem(buf)
+      : mime === 'video/mp4' || mime === 'video/quicktime' ? buf.toString('ascii', 4, 8) === 'ftyp'
+      : mime === 'video/webm' ? (buf[0] === 0x1a && buf[1] === 0x45)
+      : mime === 'application/pdf' ? buf.toString('ascii', 0, 4) === '%PDF'
+      : true; // text/csv/office docs: extension+name checks above apply
+    bytes = buf.length;
     // v10.2 quota-saver: uploads live in DB rows (storage + egress), so
     // saver mode caps images/GIFs at 1MB and video/docs at 2MB. The client
     // compresses images before upload; links are always unlimited-size.
@@ -161,6 +178,7 @@ function validateAttachment(input, { kinds = ['image', 'gif', 'video'], label = 
     if (bytes > cap) {
       throw err(413, `${label} is too large (${(bytes / 1048576).toFixed(1)}MB) — max ${(cap / 1048576).toFixed(0)}MB upload in database-saver mode. Use a link for bigger files.`);
     }
+    if (!magicOk) throw err(400, `${label} file content does not match its type — renamed files are rejected`);
   } else if (url.length > 2048) {
     throw err(400, `${label} link is too long (max 2048 characters)`);
   }

@@ -22,7 +22,9 @@ import './v114.css'; // v11.4.0 legal/security
 import './v1141.css'; // v11.4.1 R2 free-tier guard
 import './v1142.css'; // v11.4.2 ad-free promo
 import './v1143.css'; // v11.4.3 live score/onboarding/ads/KB
-import './v1144.css'; // v11.4.4 SportScore free live scores — always last
+import './v1144.css';
+import './v1145.css'; // v11.4.5 performance
+import './v1146.css'; // v11.4.6 backend security — always last
 
 // Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
 // waking the moment the site opens. No UI effect, errors ignored.
@@ -52,8 +54,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.4') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.4.4');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.6') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.6');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

@@ -40,6 +40,7 @@ concurrency:
 
 jobs:
   build-and-push:
+    needs: secret-scan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -69,3 +70,94 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/pateldhruvin23/setupbox
             org.opencontainers.image.revision=${{ github.sha }}
+
+  # v11.4.6 attack 13: fail the build if a real-looking secret is committed.
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan for committed secrets
+        run: |
+          set -eu
+          if grep -RInE --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git \
+            -e 'sk_live_[A-Za-z0-9]{16,}' -e 'rk_live_[A-Za-z0-9]{16,}' \
+            -e 'xkeysib-[A-Za-z0-9-]{16,}' -e 'ghp_[A-Za-z0-9]{30,}' \
+            -e 'github_pat_[A-Za-z0-9_]{30,}' -e 'AKIA[0-9A-Z]{16}' \
+            -e 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' \
+            -e 'postgres(ql)?://[^:/@[:space:]]+:[^@[:space:]]+@' \
+            -e 'whsec_[A-Za-z0-9]{24,}' . \
+            | grep -vE 'user:pass@|user:password@|USER:PASSWORD@|\.env\.example' ; then
+            echo "::error::Possible secret committed — remove it, rotate it, and use GitHub/Lightsail env vars."
+            exit 1
+          fi
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$' ; then
+            echo "::error::An .env file is tracked in git — remove it and rotate its secrets."
+            exit 1
+          fi
+          echo "Secret scan clean."
+
+  # v11.4.6 pick 5: auto-deploy to Lightsail after image publish.
+  # SKIPS GREEN when AWS secrets are absent, so pushes never break
+  # before Dhruvin does the one-time setup in AUTO-DEPLOY.md.
+  deploy-lightsail:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      SERVICE: setupbox-server
+      IMAGE: ghcr.io/pateldhruvin23/setupbox-server:sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check AWS secrets are configured
+        id: gate
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Auto-deploy skipped: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY GitHub secrets are not set yet. See AUTO-DEPLOY.md. Deploy manually in Lightsail this time."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create Lightsail deployment (env vars preserved)
+        if: steps.gate.outputs.configured == 'true'
+        run: |
+          set -eu
+          export AWS_DEFAULT_REGION="${AWS_REGION:-eu-west-2}"
+          # Reuse the CURRENT deployment's containers (environment, ports)
+          # and public endpoint; only the image changes. Creating a
+          # deployment without environment would wipe DATABASE_URL etc.
+          aws lightsail get-container-services --service-name "$SERVICE" > /tmp/svc.json
+          python3 - <<'PY'
+          import json, os
+          svc = json.load(open('/tmp/svc.json'))['containerServices'][0]
+          cur = svc.get('currentDeployment') or svc.get('nextDeployment')
+          if not cur:
+              raise SystemExit('No current Lightsail deployment found — do the first deployment manually.')
+          containers = cur['containers']
+          for c in containers.values():
+              c['image'] = os.environ['IMAGE']
+          json.dump(containers, open('/tmp/containers.json', 'w'))
+          json.dump(cur['publicEndpoint'], open('/tmp/endpoint.json', 'w'))
+          print('Deploying image', os.environ['IMAGE'])
+          PY
+          aws lightsail create-container-service-deployment \
+            --service-name "$SERVICE" \
+            --containers file:///tmp/containers.json \
+            --public-endpoint file:///tmp/endpoint.json
+      - name: Wait for backend health version
+        if: steps.gate.outputs.configured == 'true'
+        run: |
+          set -eu
+          WANT=$(python3 -c "import json;print(json.load(open('package.json'))['version'])")
+          echo "Waiting for backend version $WANT ..."
+          for i in $(seq 1 48); do
+            GOT=$(curl -fsS --max-time 10 https://setupbox-server.yfjtr8xpwn01j.eu-west-2.cs.amazonlightsail.com/api/health 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('version',''))" 2>/dev/null || true)
+            echo "attempt $i: live=$GOT want=$WANT"
+            [ "$GOT" = "$WANT" ] && { echo "Auto-deploy live: v$WANT"; exit 0; }
+            sleep 10
+          done
+          echo "::error::Deployment created but health did not report v$WANT in time — check Lightsail deployments/logs."
+          exit 1

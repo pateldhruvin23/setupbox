@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const{spawn}=require('node:child_process');
 const root=path.join(__dirname,'..','..');const read=r=>fs.readFileSync(path.join(root,r),'utf8');const v=require('../src/v109');
-test('version 11.3.0 SW v26',()=>{for(const r of['package.json','client/package.json','server/package.json'])assert.equal(JSON.parse(read(r)).version,'11.4.4');assert.match(read('client/public/sw.js'),/telnexa-shell-v34/)});
+test('version 11.3.0 SW v26',()=>{for(const r of['package.json','client/package.json','server/package.json'])assert.equal(JSON.parse(read(r)).version,'11.4.6');assert.match(read('client/public/sw.js'),/telnexa-shell-v36/)});
 test('stripeStatus: mode/env/webhook, never leaks key',()=>{
  const s=v.stripeStatus({STRIPE_SECRET_KEY:'sk_test_dummyvalue',PUBLIC_API_URL:'https://api.example.com'},'');
  assert.equal(s.mode,'test');assert.equal(s.adsConfigured,true);assert.equal(s.premiumConfigured,false);
@@ -16,7 +16,7 @@ test('bypassPatch records 0 paid + bypassed amount',()=>{
  assert.equal(p.bypassedAmountGbp,25);assert.equal(p.paymentBypass.byEmail,'boss@x.com');
 });
 test('client wiring: bypass buttons + stripe card + health row',()=>{
- const s=read('client/src/V109.jsx');assert.match(s,/bypass-payment/);assert.match(s,/Bypass payment & activate/);assert.match(s,/StripeStatusCard/);assert.match(s,/STRIPE_SECRET_KEY/);
+ const s=read('client/src/V109.jsx');assert.match(s,/bypass-payment/);assert.match(s,/Bypass payment & activate/);assert.match(s,/StripeStatusCard/);assert.match(s,/Stripe secret key/); assert.doesNotMatch(s,/STRIPE_SECRET/);
  assert.match(read('client/src/AdminV8.jsx'),/Stripe payments/);
  assert.match(read('server/src/adminV9.js'),/billing\/grant/); // premium grant already exists
 });
@@ -26,7 +26,7 @@ test('integration: admin bypass, non-admin 403, stripe status, premium grant',as
  t.after(()=>child.kill('SIGKILL'));
  const deadline=Date.now()+20000;let health;
  while(Date.now()<deadline){try{const r=await fetch(`${base}/api/health`);if(r.ok){health=await r.json();break}}catch{}await new Promise(r=>setTimeout(r,200))}
- assert.equal(health.version,'11.4.4');
+ assert.equal(health.version,'11.4.6');
  const call=async(method,url,{token,body}={})=>{const r=await fetch(`${base}${url}`,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let json=null;try{json=JSON.parse(text)}catch{}return{status:r.status,json,text}};
  const boss=(await call('POST','/api/auth/register',{body:{email:'boss1092@example.com',password:'secret123', agreeTerms: true,name:'Boss'}})).json;
  const user=(await call('POST','/api/auth/register',{body:{email:'adv1092@example.com',password:'secret123', agreeTerms: true,name:'Advertiser'}})).json;

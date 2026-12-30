@@ -332,3 +332,18 @@ CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEF
 
 -- v11.4.2: ad-free promo expiry (also auto-migrated in store.js).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_free_until TIMESTAMPTZ;
+-- v11.4.6: admin TOTP 2FA + Google account link.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_backup_hashes TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users(google_sub) WHERE google_sub IS NOT NULL;
+
+-- v11.4.5 performance indexes (also auto-migrated on boot).
+CREATE INDEX IF NOT EXISTS shows_channel_sort_idx ON shows(channel_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS channel_members_user_idx ON channel_members(user_id, channel_id);
+CREATE INDEX IF NOT EXISTS channels_owner_idx ON channels(owner_id);
+CREATE INDEX IF NOT EXISTS channels_public_store_idx ON channels(is_public, hidden_from_store) WHERE is_public;
+CREATE INDEX IF NOT EXISTS reminders_user_channel_idx ON reminders(user_id, channel_id);
+CREATE INDEX IF NOT EXISTS playback_channel_idx ON playback_state(channel_id) WHERE channel_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users(lower(email));

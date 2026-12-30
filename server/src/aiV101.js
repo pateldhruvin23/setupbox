@@ -53,9 +53,11 @@ function createAiV101(deps) {
     const mineIds = new Set(mine.map((c) => c.id));
     const all = [...new Map([...mine, ...pub].map((c) => [c.id, c])).values()].slice(0, 60);
     const entries = [];
+    // v11.4.5: one batched query instead of up to 60 sequential ones.
+    const byChannel = await store.listShowsForChannels(all.map((c) => c.id))
+      .catch(() => new Map());
     for (const c of all) {
-      // eslint-disable-next-line no-await-in-loop
-      const shows = await store.listShows(c.id).catch(() => []);
+      const shows = byChannel.get(c.id) || [];
       if (shows.length) entries.push({ channel: c, shows, inLineup: mineIds.has(c.id) });
     }
     const hour = tz.zonedParts(new Date()).hour;

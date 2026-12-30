@@ -1,3 +1,127 @@
+# Telnexa v11.4.6 — backend security + auto-deploy (push THIS, includes v11.4.5)
+
+Dhruvin's picks: **5 auto-deploy, 8 slow-query report, 10 Google Sign-In
+only, 11 Turnstile, 12 admin 2FA, load-balancer readiness**, plus
+protection + automated tests for all 14 attacks in his list.
+No manual SQL (auto-migrates), **no new required env vars** — every new
+feature stays off/hidden until its optional env is set, and the site
+works exactly as v11.4.5 without them. R2 untouched. SW
+`telnexa-shell-v36`.
+
+- **5 Auto-deploy:** push to `main` builds the GHCR image, then creates a
+  Lightsail deployment for `setupbox-server` reusing the current
+  deployment's env vars/endpoint (only the image changes) and waits for
+  `/api/health` to report the new version. **Skips green** until the
+  GitHub secrets exist — one-time setup in `AUTO-DEPLOY.md` (least-
+  privilege IAM policy included). CI also runs a secret scan (attack 13).
+- **8 Slow-query report:** Admin → System health → "Slow queries &
+  endpoints" (threshold `SLOW_QUERY_MS`, default 500). DB query timing +
+  endpoint timing, bounded in-memory ring buffers, sanitised SQL shapes
+  (no values/PII), no DB writes for the report.
+- **10 Google Sign-In only** (no email OTP): button on login/register
+  only when `VITE_GOOGLE_CLIENT_ID` is set; server verifies the ID token
+  (audience/issuer/expiry/verified email) with `GOOGLE_CLIENT_ID`, links
+  by verified email or creates a normal user — role never from Google.
+  Setup: `GOOGLE-SETUP.md`.
+- **11 Turnstile:** widget on register/login/forgot/ad-apply only when
+  `VITE_TURNSTILE_SITE_KEY` is set; backend siteverify enforced only
+  when `TURNSTILE_SECRET_KEY` is set (fail-closed then). Setup:
+  `TURNSTILE-SETUP.md`.
+- **12 Admin 2FA (TOTP):** opt-in in Profile for staff; password confirm
+  → QR/secret → confirm code → on, with 8 one-time backup codes (hashed,
+  shown once). Login then needs password + code (5 wrong = 15-min lock).
+  Nothing enforced until enrolment is confirmed, so no lockout. Super
+  admin can reset another staff member's 2FA (audited), never their own.
+- **Load balancer readiness:** `TRUST_PROXY`, `/api/ready`, graceful
+  SIGTERM drain. Honest state + costs in `LOAD-BALANCER.md` — scale-up
+  is NOT switched on; Cloudflare free in front of the domain is the
+  recommended first step.
+
+**Attack list 01-14 — protection + test (all in `server/test/v1146.test.js`):**
+
+| # | Attack | Protection |
+|---|--------|------------|
+| 01 | Script in username | Script/HTML names rejected; channel/show text stripped; React escaping; CSP |
+| 02 | URL ki ID badli (IDOR) | Ownership/role checks; other user's private channel 403/404; payment owner checked before grant |
+| 03 | /admin seedha | Every admin API role/permission-gated server-side; guest/user 401/403 |
+| 04 | API key browser mein | No secret env names/values in client; only public Google/Turnstile IDs |
+| 05 | AI ko bhool jao bolo | Task text = data; injection flagged; major actions approval-only, nothing deleted/published |
+| 06 | Signup pe admin | Role/premium fields in signup body ignored; role from server rules only |
+| 07 | ₹1 ka plan | Prices server-side (Stripe price ID / ad rates); client amounts ignored; unconfigured = fail closed |
+| 08 | Fake payment | Stripe webhook signature verified (raw body) + session re-fetched from Stripe; forged rejected |
+| 09 | Coupon x100 | Per-code mutex serialises check+claim; DB unique index; 20 parallel = 1 success |
+| 10 | Order -1 item | Positive-integer validation (ads days/impressions, premium grant days) → 400 |
+| 11 | Login code guess | Auth/PIN/2FA rate limit + lockout (5 wrong 2FA = 15 min); Turnstile optional |
+| 12 | DROP TABLE | Parameterised queries everywhere; injection strings inert in tests |
+| 13 | Git mein .env | `.gitignore` covers `.env.*` (example allowed); CI secret scan fails on real keys |
+| 14 | selfie.jpg.php | Magic-byte check, double-extension + blocked-ext reject, script-SVG reject, size caps |
+
+**Real holes found and fixed in this version:** Stripe webhooks had no
+signature verification (now required — set `STRIPE_WEBHOOK_SECRET`, see
+`.env.example`; until then webhooks fail closed and the return-URL
+confirm still works), premium/ad confirm granted before the ownership
+check (now checked first), promo redeem had a check-then-claim race,
+script-SVG and renamed-file uploads passed attachment validation,
+`.gitignore` missed `.env.*`, and secret env-var names appeared in
+client help text (values never did).
+
+**Honest limits:** Google/Turnstile/auto-deploy need Dhruvin's one-time
+console setup (guides included); live Google/Cloudflare/AWS/Aiven were
+not testable from the build sandbox (mocked verification in tests);
+load-balancer scale-up costs extra and is not switched on; in-memory
+counters/cache/mutex are per-instance (single container today).
+
+# Telnexa v11.4.5 — performance / fast loading (push THIS, includes v11.4.4)
+
+**Why it was slow:** every guide load ran 2 database queries PER channel
+(~120+ for 60 channels, London backend -> North-America database, pool of
+3 serialising them), sent the full guide JSON uncompressed with duplicated
+fields, and had no server cache — while the guide reloaded every 60s even
+in hidden tabs.
+
+**What changed:**
+- **Batched guide query:** one `WHERE channel_id = ANY(...)` query for all
+  channels' shows, reused for guide + catch-up highlights (127 queries ->
+  2 for a 63-channel guide; same batching in background tick, reminders,
+  AI search and what-to-watch).
+- **Gzip:** JSON responses >1KB are gzipped (Node zlib, no new dependency;
+  media/ETag/304 paths untouched).
+- **Short server cache:** guide 25s per user, store/config/offers 45s
+  (per user/audience — never shared across users). Any edit clears the
+  cache immediately, so changes still appear straight away.
+  `PERF_CACHE=0` disables; `PERF_CACHE_*_SECONDS` tune TTLs (optional).
+- **Slimmer guide payload:** duplicated snake_case fields and duplicated
+  channel objects dropped; programme rows carry only the show fields the
+  guide reads (full shows stay in `channel.shows` + schedule for playback).
+  Catch-up highlights now generate 2 days instead of 7 (full 7-day
+  catch-up unchanged via day picker), and now/next is derived from today's
+  programmes instead of regenerating 3 extra days per channel.
+- **Database:** pool default 3 -> 6 (`DB_POOL_MAX` optional, max 15;
+  Aiven free allows 20 connections, one backend instance), idle-close
+  quota-saver behaviour kept, performance indexes auto-migrated
+  (`CREATE INDEX IF NOT EXISTS`, no manual SQL).
+- **Client:** simultaneous identical GETs share one request (dedupe);
+  guide/home show the cached guide instantly and refresh behind it
+  (stale-while-revalidate); guide/mobile-TV/admin/takeover polling pauses
+  in hidden tabs (admin live 15s -> 30s); server warm-up ping 30s -> 5min
+  (Lightsail does not sleep).
+
+**Measured (demo data, 63 channels / 1,513 shows / 4,015 programmes):**
+guide wire size 7.2MB (old shape, uncompressed) -> 209KB gzipped;
+raw JSON 7.2MB -> 4.66MB; guide DB queries 127 -> 2 (0 on cache hit,
+auth aside); cold guide ~0.8s CPU in the build sandbox, warm cache
+~0.1s local. Live Aiven/Lightsail timings were not testable from the
+sandbox — verify after deploy via Admin + guide load.
+
+**Honest limit:** the database is in North America while the backend is
+in London, so every uncached query still crosses the Atlantic. This
+version removes almost all of those queries from hot paths, but moving
+the database to a Europe region (new Aiven service + data copy) is the
+remaining latency floor — that is an owner decision for later, not in
+this version. No manual SQL, no new required env vars, no Stripe change,
+R2 untouched. SW `telnexa-shell-v35`. Deploy: unzip in Downloads, push,
+Actions green, NEW Lightsail deployment, hard-refresh. Keep `server/.env`.
+
 # Telnexa v11.4.4 — SportScore free live scores (push THIS, includes v11.4.3)
 
 **SportScore free live scores integrated:** football, basketball, cricket and

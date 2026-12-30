@@ -25,6 +25,7 @@ function createAdminV8(ctx) {
     app, store, io, auth, wrap, fail, logAdmin, publicUser, staffUser,
     sendPushToUsers, sendLinkEmail, appUrl, emailConfigured, emailProvider,
     pushConfigured, JWT_SECRET, adminEmails, decorateChannel, clockGate, version,
+    perfCache, perfTtls,
   } = ctx;
 
   const startedAt = new Date();
@@ -199,6 +200,9 @@ function createAdminV8(ctx) {
 
   /* ---------- public config + banners ---------- */
   app.get('/api/public/config', wrap(async (req, res) => {
+    // v11.4.5: cached (same payload for everyone; mutations clear it).
+    const cachedConfig = perfCache?.get('config:public');
+    if (cachedConfig) return res.json(cachedConfig);
     if (!settingsLoaded) await loadSettings();
     const allBanners = await store.v8List('banners');
     const banners = settingsCache.home.banners
@@ -208,7 +212,7 @@ function createAdminV8(ctx) {
     const offers = settingsCache.home.offers !== false
       ? allBanners.filter((b) => v9.OFFER_KINDS.includes(b.kind)
         && v9.offerVisibleTo(b, { premium: false })) : [];
-    res.json({
+    const payload = {
       settings: v81.publicGlobalSettings(settingsCache),
       dbSaver: {
         enabled: dbSaver.saverEnabled(),
@@ -220,7 +224,9 @@ function createAdminV8(ctx) {
       maintenanceMessage: settingsCache.maintenanceMessage,
       banners: banners.map(publicBanner),
       offers: offers.map(publicBanner),
-    });
+    };
+    perfCache?.set('config:public', payload, perfTtls?.config || 0);
+    return res.json(payload);
   }));
 
   /* ---------- presence (online / watching) ---------- */

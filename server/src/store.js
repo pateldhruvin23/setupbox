@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { saverEnabled, classifyDbError, tagDbError, dataUrlBytes } = require('./dbSaver');
 const mediaStorage = require('./mediaStorage');
+const { slowStats } = require('./v1146');
 
 const id = () => crypto.randomUUID();
 const code = (len = 6) =>
@@ -123,7 +124,8 @@ function memoryStore() {
         resetTokenHash: null, resetExpiresAt: null, screensaverSettings: null,
         banned: false, captionsEnabled: false, notificationPrefs: null,
         staffPermissions: null, staffPreset: null, staffSuspended: false, lastActiveAt: null,
-        staffMeta: null, accessPinHash: null, adFreeUntil: null, ...u,
+        staffMeta: null, accessPinHash: null, adFreeUntil: null,
+        totpSecret: null, totpEnabled: false, totpBackupHashes: [], googleSub: null, ...u,
       };
       row.banned = !!row.banned;
       row.captionsEnabled = !!row.captionsEnabled;
@@ -285,6 +287,20 @@ function memoryStore() {
     async listShows(channelId) {
       return [...shows.values()].filter((s) => s.channelId === channelId)
         .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt);
+    },
+    // v11.4.5: batch variant — one pass for many channels (guide/EPG
+    // used to query per channel, twice). Returns Map channelId -> shows
+    // in the same order listShows would give each channel.
+    async listShowsForChannels(channelIds) {
+      const wanted = new Set((channelIds || []).filter(Boolean));
+      const out = new Map([...wanted].map((cid) => [cid, []]));
+      for (const show of shows.values()) {
+        if (wanted.has(show.channelId)) out.get(show.channelId).push(show);
+      }
+      for (const list of out.values()) {
+        list.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt);
+      }
+      return out;
     },
     async updateShow(sid, patch) { const s = shows.get(sid); if (!s) return null; return assignDefined(s, patch); },
     async deleteShow(sid) {
@@ -838,7 +854,23 @@ CREATE TABLE IF NOT EXISTS ai_team_state (id TEXT PRIMARY KEY, data TEXT NOT NUL
 -- v11.4.2: ad-free promo benefit expiry (auto-migrated, no manual SQL).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_free_until TIMESTAMPTZ;
 -- v11.4.1: R2 free-tier guard usage state (auto-migrated, no manual SQL).
-CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`;
+CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- v11.4.6: admin TOTP 2FA + Google account link (auto-migrated).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_backup_hashes TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users(google_sub) WHERE google_sub IS NOT NULL;
+-- v11.4.5 performance indexes (idempotent; schema.sql already had some,
+-- these guarantee them on the live DB too). channel_members PK is
+-- (channel_id,user_id) so "my channels" needs the user-first index.
+CREATE INDEX IF NOT EXISTS shows_channel_sort_idx ON shows(channel_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS channel_members_user_idx ON channel_members(user_id, channel_id);
+CREATE INDEX IF NOT EXISTS channels_owner_idx ON channels(owner_id);
+CREATE INDEX IF NOT EXISTS channels_public_store_idx ON channels(is_public, hidden_from_store) WHERE is_public;
+CREATE INDEX IF NOT EXISTS reminders_user_channel_idx ON reminders(user_id, channel_id);
+CREATE INDEX IF NOT EXISTS playback_channel_idx ON playback_state(channel_id) WHERE channel_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users(lower(email));`;
 
 function pgStore(connectionString) {
   const { Pool } = require('pg');
@@ -866,10 +898,19 @@ function pgStore(connectionString) {
       connString = u.toString();
     }
   } catch { /* non-URL connection string: leave as-is */ }
+  // v11.4.5: pool 3 serialised the guide's queries behind each other.
+  // Aiven Free allows max_connections=20 and we run ONE backend
+  // instance, so 6 is safe; DB_POOL_MAX overrides (clamped 1..15).
+  // Idle connections still close fast so the DB can sleep (saver).
+  const poolMax = (() => {
+    const n = Number(process.env.DB_POOL_MAX);
+    if (Number.isInteger(n) && n >= 1) return Math.min(15, n);
+    return saver ? 6 : 8;
+  })();
   const pool = new Pool({
     connectionString: connString,
     ...(ssl ? { ssl } : {}),
-    max: saver ? 3 : 5,
+    max: poolMax,
     idleTimeoutMillis: saver ? 10000 : 30000,
     connectionTimeoutMillis: 8000,
     allowExitOnIdle: true,
@@ -889,6 +930,7 @@ function pgStore(connectionString) {
     console.error('[db pool]', e.message);
   });
   const q = async (text, params) => {
+    const started = process.hrtime.bigint();
     dbHealth.queries += 1;
     dbHealth.lastQueryAt = new Date().toISOString();
     try {
@@ -897,8 +939,10 @@ function pgStore(connectionString) {
         dbHealth.state = 'ok'; dbHealth.degradedSince = null; dbHealth.lastError = null;
       }
       dbHealth.lastOkAt = new Date().toISOString();
+      slowStats.noteQuery(text, Number(process.hrtime.bigint() - started) / 1e6);
       return r.rows;
     } catch (e) {
+      slowStats.noteQuery(text, Number(process.hrtime.bigint() - started) / 1e6);
       const kind = classifyDbError(e);
       if (kind) {
         dbHealth.state = kind;
@@ -927,6 +971,8 @@ function pgStore(connectionString) {
     lastActiveAt: r.last_active_at || null,
     staffMeta: parseJson(r.staff_meta), accessPinHash: r.access_pin_hash || null,
     adFreeUntil: r.ad_free_until ? new Date(r.ad_free_until).toISOString() : null,
+    totpSecret: r.totp_secret || null, totpEnabled: !!r.totp_enabled,
+    totpBackupHashes: parseJson(r.totp_backup_hashes) || [], googleSub: r.google_sub || null,
   });
   const channel = (r) => r && ({
     id: r.id, ownerId: r.owner_id, name: r.name, description: r.description, shareCode: r.share_code,
@@ -1037,12 +1083,19 @@ function pgStore(connectionString) {
       const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
       await q(sql);
       await q(MIGRATION_SQL);
+      // v11.4.6 attack 09: one redemption per user per promo at DB level.
+      // Best-effort: pre-existing duplicate rows would block the index;
+      // the server-side promo mutex still serialises redemptions.
+      await q(`CREATE UNIQUE INDEX IF NOT EXISTS promo_redemptions_once_idx
+        ON promo_redemptions ((data::jsonb->>'promoId'), (data::jsonb->>'userId'))
+        WHERE data::jsonb->>'promoId' IS NOT NULL`).catch((e) =>
+        console.error('[promo index]', e.message));
     },
     dbState() {
       return {
         state: dbHealth.state,
         degraded: dbHealth.state === 'quota' || dbHealth.state === 'unreachable',
-        mode: 'postgres', saver, poolMax: saver ? 3 : 5, ssl: !!ssl,
+        mode: 'postgres', saver, poolMax, ssl: !!ssl,
         queries: dbHealth.queries, lastQueryAt: dbHealth.lastQueryAt,
         lastOkAt: dbHealth.lastOkAt, lastError: dbHealth.lastError,
         degradedSince: dbHealth.degradedSince,
@@ -1134,8 +1187,8 @@ function pgStore(connectionString) {
         searchLogsDeleted, alertsDeleted, chatAttachmentsStripped };
     },
     async createUser(u) {
-      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta,access_pin_hash,ad_free_until)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING *`,
+      return user(await one(`INSERT INTO users(id,email,name,password_hash,role,theme,avatar_url,email_verified,token_version,verification_token_hash,verification_expires_at,reset_token_hash,reset_expires_at,screensaver_settings,banned,captions_enabled,notification_prefs,staff_permissions,staff_preset,staff_suspended,last_active_at,staff_meta,access_pin_hash,ad_free_until,totp_secret,totp_enabled,totp_backup_hashes,google_sub)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING *`,
         [id(), u.email, u.name || '', u.passwordHash, u.role || 'user',
           u.theme ? JSON.stringify(u.theme) : null, u.avatarUrl || '', !!u.emailVerified,
           Number(u.tokenVersion) || 0, u.verificationTokenHash || null, u.verificationExpiresAt || null,
@@ -1145,7 +1198,9 @@ function pgStore(connectionString) {
           u.notificationPrefs ? JSON.stringify(normalizePrefs(u.notificationPrefs)) : null,
           u.staffPermissions ? JSON.stringify(u.staffPermissions) : null,
           u.staffPreset || null, !!u.staffSuspended, u.lastActiveAt || null,
-          u.staffMeta ? JSON.stringify(u.staffMeta) : null, u.accessPinHash || null, u.adFreeUntil || null]));
+          u.staffMeta ? JSON.stringify(u.staffMeta) : null, u.accessPinHash || null, u.adFreeUntil || null,
+          u.totpSecret || null, !!u.totpEnabled,
+          u.totpBackupHashes ? JSON.stringify(u.totpBackupHashes) : null, u.googleSub || null]));
     },
     async findUserByEmail(email) { return user(await one('SELECT * FROM users WHERE email=$1', [email])); },
     async findUserById(uid) { return user(await one('SELECT * FROM users WHERE id=$1', [uid])); },
@@ -1163,7 +1218,7 @@ function pgStore(connectionString) {
           avatar_url=$7, email_verified=$8, token_version=$9, verification_token_hash=$10,
           verification_expires_at=$11, reset_token_hash=$12, reset_expires_at=$13, screensaver_settings=$14,
           banned=$15, captions_enabled=$16, notification_prefs=$17,
-          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22, access_pin_hash=$23, ad_free_until=$24
+          staff_permissions=$18, staff_preset=$19, staff_suspended=$20, last_active_at=$21, staff_meta=$22, access_pin_hash=$23, ad_free_until=$24, totp_secret=$25, totp_enabled=$26, totp_backup_hashes=$27, google_sub=$28
         WHERE id=$1 RETURNING *`,
         [uid, n.email, n.name || '', n.passwordHash, n.role || 'user',
           n.theme ? JSON.stringify(n.theme) : null, n.avatarUrl || '', !!n.emailVerified,
@@ -1174,7 +1229,9 @@ function pgStore(connectionString) {
           n.notificationPrefs ? JSON.stringify(normalizePrefs(n.notificationPrefs)) : null,
           n.staffPermissions ? JSON.stringify(n.staffPermissions) : null,
           n.staffPreset || null, !!n.staffSuspended, n.lastActiveAt || null,
-          n.staffMeta ? JSON.stringify(n.staffMeta) : null, n.accessPinHash || null, n.adFreeUntil || null]));
+          n.staffMeta ? JSON.stringify(n.staffMeta) : null, n.accessPinHash || null, n.adFreeUntil || null,
+          n.totpSecret || null, !!n.totpEnabled,
+          n.totpBackupHashes ? JSON.stringify(n.totpBackupHashes) : null, n.googleSub || null]));
     },
     async updateUserTheme(uid, theme) {
       return user(await one('UPDATE users SET theme=$2 WHERE id=$1 RETURNING *',
@@ -1275,6 +1332,21 @@ function pgStore(connectionString) {
     },
     async getShow(sid) { return show(await one('SELECT * FROM shows WHERE id=$1', [sid])); },
     async listShows(channelId) { return (await q('SELECT * FROM shows WHERE channel_id=$1 ORDER BY sort_order, created_at', [channelId])).map(show); },
+    // v11.4.5: ONE query for every channel's shows (was 2 queries per
+    // channel per /api/epg load = 120+ cross-Atlantic round trips).
+    async listShowsForChannels(channelIds) {
+      const ids = [...new Set((channelIds || []).filter(Boolean))];
+      const out = new Map(ids.map((cid) => [cid, []]));
+      if (!ids.length) return out;
+      const rows = await q(
+        'SELECT * FROM shows WHERE channel_id = ANY($1) ORDER BY channel_id, sort_order, created_at',
+        [ids]);
+      for (const row of rows) {
+        const mapped = show(row);
+        if (out.has(mapped.channelId)) out.get(mapped.channelId).push(mapped);
+      }
+      return out;
+    },
     async updateShow(sid, patch) {
       const cur = await store.getShow(sid); if (!cur) return null;
       const n = { ...cur };

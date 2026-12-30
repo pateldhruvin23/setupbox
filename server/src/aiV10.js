@@ -683,10 +683,12 @@ function createAiV10(deps) {
     const pub = await store.listPublicChannels('').catch(() => []);
     const channels = [...new Map([...pub, ...mine].map((c) => [c.id, c])).values()];
     const shows = [];
-    for (const c of channels.slice(0, 40)) {
-      // eslint-disable-next-line no-await-in-loop
-      const list = await store.listShows(c.id).catch(() => []);
-      shows.push(...list.map((s) => ({ ...s, channelName: c.name })));
+    // v11.4.5: one batched query instead of up to 40 sequential ones.
+    const searchChannels = channels.slice(0, 40);
+    const byChannel = await store.listShowsForChannels(searchChannels.map((c) => c.id))
+      .catch(() => new Map());
+    for (const c of searchChannels) {
+      shows.push(...(byChannel.get(c.id) || []).map((s) => ({ ...s, channelName: c.name })));
     }
     const out = v10.smartSearch(q, { channels, shows });
     res.json({

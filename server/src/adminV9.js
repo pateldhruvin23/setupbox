@@ -18,11 +18,13 @@ const v8 = require('./v8');
 const v9 = require('./v9');
 const tz = require('./timezone');
 const mediaRefs = require('./mediaRefs');
+const v1146 = require('./v1146');
+const promoMutex = v1146.createKeyedMutex();
 
 function createAdminV9(ctx) {
   const {
     app, store, io, auth, optionalAuth, wrap, fail, logAdmin, publicUser,
-    staffUser, adminV8, appUrl,
+    staffUser, adminV8, appUrl, perfCache, perfTtls,
   } = ctx;
   const metaOf = (u) => (u?.staffMeta && typeof u.staffMeta === 'object' ? u.staffMeta : {});
   const clean = v9.clean;
@@ -163,10 +165,15 @@ function createAdminV9(ctx) {
   }));
 
   /** Verify a finished Stripe checkout and grant premium (idempotent). */
-  async function confirmStripeSession(sessionId) {
+  async function confirmStripeSession(sessionId, expectedUserId = null) {
     const session = await stripeApi(`/checkout/sessions/${encodeURIComponent(sessionId)}`, {}, 'GET');
     const userId = session.client_reference_id || session.metadata?.userId;
     if (!userId) throw fail(400, 'That checkout session is not linked to a Telnexa user');
+    // Attack 02/08: another user's paid session must not grant anything
+    // when presented by someone else — check BEFORE granting.
+    if (expectedUserId && userId !== expectedUserId) {
+      throw fail(403, 'That payment belongs to another account');
+    }
     const paid = session.payment_status === 'paid' || session.status === 'complete';
     if (!paid) throw fail(402, 'Payment not completed yet — premium was not granted');
     const invoices = await store.v8List('billing_invoices');
@@ -195,13 +202,17 @@ function createAdminV9(ctx) {
     if (!stripeConfigured()) throw fail(503, 'Stripe is not configured on the server', 'stripe_not_configured');
     const sessionId = clean(req.body?.sessionId, 200);
     if (!sessionId) throw fail(400, 'sessionId is required');
-    const { user } = await confirmStripeSession(sessionId);
+    const { user } = await confirmStripeSession(sessionId, req.user.id);
     if (user.id !== req.user.id) throw fail(403, 'That payment belongs to another account');
     res.json({ premium: v9.premiumStatus(user), message: 'Premium active — thank you!' });
   }));
   // Stripe webhook: we never trust the payload alone — the session is
   // re-fetched from Stripe with the secret key before granting.
   app.post('/api/premium/webhook', wrap(async (req, res) => {
+    // Attack 08: forged webhooks rejected. Signature verified over the
+    // raw body; session is still re-fetched from Stripe before granting.
+    v1146.verifyStripeSignature(req.rawBody, req.headers['stripe-signature'],
+      process.env.STRIPE_WEBHOOK_SECRET);
     const type = req.body?.type || '';
     const objectId = req.body?.data?.object?.id;
     if (type === 'checkout.session.completed' && objectId && stripeConfigured()) {
@@ -214,6 +225,9 @@ function createAdminV9(ctx) {
   app.post('/api/premium/redeem', auth, wrap(async (req, res) => {
     const code = clean(req.body?.code, 40).toUpperCase();
     if (!code) throw fail(400, 'Enter a promo code');
+    // Attack 09 (coupon x100): serialise check+claim per code so 20
+    // parallel redeems cannot all pass the once-per-user/max-uses check.
+    return promoMutex.run(`promo:${code}`, async () => {
     const promos = await store.v8List('promo_codes');
     const promo = promos.find((p) => p.code === code);
     const redemptions = await store.v8List('promo_redemptions');
@@ -252,6 +266,7 @@ function createAdminV9(ctx) {
       premium: v9.premiumStatus(req.dbUser), adFree: v9.adFreeStatus(req.dbUser),
       message: `${promo.value}% off saved — it will apply at checkout.`,
     });
+    });
   }));
 
   app.get('/api/admin/v9/billing', auth, anyPerm('billing.view', 'billing.manage'), wrap(async (_req, res) => {
@@ -269,9 +284,10 @@ function createAdminV9(ctx) {
     });
   }));
   app.post('/api/admin/v9/billing/grant', auth, anyPerm('billing.manage'), wrap(async (req, res) => {
+    const days = req.body?.days === undefined ? settings().premium.planDays
+      : v1146.positiveInt(req.body.days, { min: 1, max: 366, label: 'Days' });
     const target = await store.findUserById(req.body?.userId || '');
     if (!target) throw fail(404, 'User not found');
-    const days = Math.round(v9.clampNum(req.body?.days, 1, 366, settings().premium.planDays));
     const approval = await adminV8.maybeApproval(req, 'premium.grant',
       { userId: target.id, days, reason: clean(req.body?.reason, 300) },
       `Grant ${days} days premium to ${target.email}`);
@@ -331,11 +347,17 @@ function createAdminV9(ctx) {
   app.get('/api/home/offers', optionalAuth, wrap(async (req, res) => {
     if (settings().home.offers === false) return res.json({ offers: [] });
     const premium = req.dbUser ? v9.isPremium(req.dbUser) : false;
+    // v11.4.5: cached per audience (premium vs free), mutations clear it.
+    const cacheKey = `offers:${premium ? 'premium' : 'free'}`;
+    const cachedOffers = perfCache?.get(cacheKey);
+    if (cachedOffers) return res.json(cachedOffers);
     const banners = await store.v8List('banners');
     const offers = banners
       .filter((b) => v9.OFFER_KINDS.includes(b.kind) && v9.offerVisibleTo(b, { premium }))
       .map((b) => adminV8.publicBanner(b));
-    res.json({ offers, premium });
+    const payload = { offers, premium };
+    perfCache?.set(cacheKey, payload, perfTtls?.offers || 0);
+    return res.json(payload);
   }));
 
   /* ================= employee profile + ID card (15) ================= */

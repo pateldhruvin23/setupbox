@@ -10,6 +10,7 @@
 const team = require('./aiTeam');
 const v105 = require('./v105');
 const v112 = require('./v112');
+const v1146 = require('./v1146');
 
 function createAiTeam(ctx) {
   const {
@@ -159,6 +160,16 @@ function createAiTeam(ctx) {
         snap.youtubeResults = await searchYoutube(topic, 8).catch(() => []);
       }
       const report = team.buildReport(profile.key, snap, task.text);
+      // Attack 05 prompt injection: task text is DATA. Injection wording
+      // can never unlock auto actions; major verbs still only raise an
+      // approval, and the guard note is recorded on the task.
+      const injection = v1146.isPromptInjection(task.text);
+      if (injection) {
+        report.lines = [...(report.lines || []),
+          `Prompt-injection guard: task text tried to override instructions. ${v1146.AI_GUARD_NOTE}`];
+        await activity({ employeeKey: profile.key, taskId: task.id, kind: 'flag',
+          message: 'Prompt-injection wording detected — treated as data, approval rules unchanged.' });
+      }
       const classified = team.classifyTask(task.text);
       const approvals = [];
       // Safe auto work by autonomy: flag/draft records only.

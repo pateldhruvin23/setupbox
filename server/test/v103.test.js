@@ -174,8 +174,9 @@ test('deploy files: Dockerfile, amplify.yml, aws guide present and sane', () => 
   assert.match(wf, /platforms: linux\/amd64/);
   assert.match(wf, /ghcr\.io\/pateldhruvin23\/setupbox-server:latest/);
   assert.match(wf, /ghcr\.io\/pateldhruvin23\/setupbox-server:sha-\$\{\{ github\.sha \}\}/);
-  assert.ok(!/AWS_ACCESS_KEY|aws-actions/.test(wf),
-    'no AWS credentials in the image workflow');
+  // v11.4.6 auto-deploy: AWS keys come from GitHub secrets only.
+  assert.match(wf, /secrets\.AWS_ACCESS_KEY_ID/);
+  assert.ok(!/AKIA[0-9A-Z]{16}/.test(wf), 'no AWS key values in workflow');
   assert.match(guide, /ghcr\.io\/pateldhruvin23\/setupbox-server:latest/);
   assert.match(guide, /Change visibility/);
   assert.match(guide, /setupbox-server\.yfjtr8xpwn01j\.eu-west-2\.cs\.amazonlightsail\.com/);
@@ -207,7 +208,7 @@ test('health: version 10.3.1, hosting aws, mediaStorage reported', async () => {
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, `server did not come up: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.4.4');
+    assert.equal(health.version, '11.4.6');
     assert.equal(health.hosting.provider, 'aws');
     assert.equal(health.hosting.region, 'eu-west-2');
     assert.equal(health.mediaStorage.configured, false);
