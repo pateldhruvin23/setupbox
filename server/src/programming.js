@@ -22,6 +22,7 @@
  */
 
 const tz = require('./timezone');
+const { flowForDay, flowEpisodeIds } = require('./seriesFlow');
 
 const CATEGORIES = [
   'General', 'News', 'Movies', 'Music', 'Kids', 'Sports', 'Comedy',
@@ -65,6 +66,8 @@ const DEFAULT_PROGRAMMING = {
   regenerate: 'daily', // 'daily' | 'weekly'
   seedOffset: 0,
   seriesOrder: false, // v10.5: episodes play in sequence, no shuffle skip
+  seriesDailyFlow: true, // v11.3.2: next episode next day at a fixed slot
+  seriesFlowAnchor: null, // 'YYYY-MM-DD' London date Ep-queue day 0 (null = channel start)
   ai: null, // v10.5 smart-channel metadata (banner/tagline/premium/refresh)
   pins: [], // [{ showId, time: 'HH:MM', days: [0..6] | null }]
 };
@@ -109,6 +112,11 @@ function normalizeProgramming(input, current) {
     out.seedOffset = Number.isInteger(n) ? Math.max(0, Math.min(1000000, n)) : base.seedOffset;
   }
   if (src.seriesOrder !== undefined) out.seriesOrder = !!src.seriesOrder;
+  if (src.seriesDailyFlow !== undefined) out.seriesDailyFlow = !!src.seriesDailyFlow;
+  if (src.seriesFlowAnchor !== undefined) {
+    out.seriesFlowAnchor = (typeof src.seriesFlowAnchor === 'string'
+      && /^\d{4}-\d{2}-\d{2}$/.test(src.seriesFlowAnchor)) ? src.seriesFlowAnchor : null;
+  }
   if (src.ai !== undefined) out.ai = (src.ai && typeof src.ai === 'object') ? src.ai : null;
   if (src.pins !== undefined) out.pins = normalizePins(src.pins);
   else out.pins = normalizePins(out.pins);
@@ -204,7 +212,7 @@ const bySortOrder = (a, b) =>
   || new Date(a.createdAt || 0) - new Date(b.createdAt || 0)
   || String(a.id).localeCompare(String(b.id));
 
-function makeProgramme(channel, show, start, end, source, dayStart) {
+function makeProgramme(channel, show, start, end, source, dayStart, seriesFlow = null) {
   const { estimated } = estimatedDuration(show);
   const category = categoryOf(show, channel);
   return {
@@ -220,6 +228,7 @@ function makeProgramme(channel, show, start, end, source, dayStart) {
     isNew: isNewShow(show, dayStart),
     isPremiere: isNewShow(show, dayStart) && source !== 'auto' ? true : isNewShow(show, dayStart),
     durationEstimated: estimated,
+    ...(seriesFlow ? { seriesFlow } : {}),
   };
 }
 
@@ -236,9 +245,24 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
   const dayEnd = addDays(dayStart, 1);
   const byId = new Map(list.map((s) => [s.id, s]));
 
+  // v11.3.2 Series Daily Flow: today's episode of each series is a
+  // fixed point at its daily slot; other episodes stay out of the
+  // filler so tomorrow's episode never airs early.
+  const flow = flowForDay(channel, list, dayStart, settings);
+  const flowIds = flowEpisodeIds(flow);
   // Fixed points for this weekday.
   const fixed = [];
+  for (const f of flow) {
+    fixed.push({
+      show: f.today, start: tz.wallTimeOnDay(dayStart, f.slotMinutes), source: 'series-flow',
+      seriesFlow: {
+        series: f.name, label: f.todayLabel, slotTime: f.slotTime, count: f.count,
+        tomorrowLabel: f.tomorrowLabel, tomorrowTitle: f.tomorrow.title,
+      },
+    });
+  }
   for (const show of list) {
+    if (flowIds.has(show.id)) continue; // flow slot wins for series episodes
     const minutes = parseTime(show.scheduleTime || show.schedule_time);
     if (minutes !== null) {
       fixed.push({ show, start: tz.wallTimeOnDay(dayStart, minutes), source: 'scheduled' });
@@ -246,7 +270,7 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
   }
   for (const pin of settings.pins) {
     const show = byId.get(pin.showId);
-    if (!show) continue;
+    if (!show || flowIds.has(show.id)) continue;
     if (pin.days && !pin.days.includes(tz.weekdayOf(dayStart))) continue;
     const minutes = parseTime(pin.time);
     if (minutes === null) continue;
@@ -271,7 +295,9 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
   ].join('|'));
   const rng = mulberry32(seed);
 
-  const ordered = [...list].sort(bySortOrder);
+  let ordered = [...list].sort(bySortOrder).filter((s) => !flowIds.has(s.id));
+  if (!ordered.length && flow.length) ordered = flow.map((f) => f.today);
+  if (!ordered.length) ordered = [...list].sort(bySortOrder);
   const programmes = [];
   const lastUsedAt = new Map(); // showId -> last start ms
   let lastShowId = null;
@@ -349,7 +375,7 @@ function generateDayProgrammes(channel, shows, date, settingsOverride) {
   let cursor = dayStart;
   for (const f of fixedKept) {
     if (f.start > cursor) fillGap(cursor, f.start);
-    programmes.push(makeProgramme(channel, f.show, f.start, f.end, f.source, dayStart));
+    programmes.push(makeProgramme(channel, f.show, f.start, f.end, f.source, dayStart, f.seriesFlow || null));
     lastUsedAt.set(f.show.id, f.start.getTime());
     lastShowId = f.show.id;
     cursor = f.end;

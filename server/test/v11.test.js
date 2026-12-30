@@ -8,11 +8,11 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 test('version 11.3.0 everywhere + SW v26', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.3.0', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.3.2', rel);
   }
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.3\.0'/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v27/);
-  assert.match(read('client/src/main.jsx'), /'11\.3\.0'/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.3\.2'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v29/);
+  assert.match(read('client/src/main.jsx'), /'11\.3\.2'/);
   assert.match(read('client/src/main.jsx'), /ui-v11\.css/);
 });
 
@@ -88,7 +88,7 @@ test('background play UI wired: player pill, profile test, honest iOS note', () 
   const v109 = read('client/src/V109.jsx');
   assert.ok(v109.includes('BackgroundPlayPanel'));
   assert.ok(v109.includes('Test background play'));
-  assert.ok(v109.includes('iOS may stop YouTube'));
+  assert.ok(v109.includes('iOS may still pause YouTube'));
   assert.ok(read('client/src/App.jsx').includes('<BackgroundPlayPanel user={user} />'));
 });
 
@@ -107,7 +107,7 @@ test('guest store API + health version (live server, demo mode)', async (t) => {
     if (!health) await new Promise((r) => setTimeout(r, 200));
   }
   assert.ok(health, 'server started');
-  assert.equal(health.version, '11.3.0');
+  assert.equal(health.version, '11.3.2');
   const storeRes = await fetch(`${base}/api/store`);
   assert.equal(storeRes.status, 200, 'guest can browse store');
   assert.ok(Array.isArray((await storeRes.json()).channels));

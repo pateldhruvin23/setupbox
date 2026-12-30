@@ -4013,6 +4013,7 @@ function CategorySelect({ value, onChange, label = 'Category' }) {
 function ChannelProgramming({ channel, shows, onChanged }) {
   const [settings, setSettings] = useState(null);
   const [preview, setPreview] = useState([]);
+  const [seriesFlow, setSeriesFlow] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -4024,6 +4025,7 @@ function ChannelProgramming({ channel, shows, onChanged }) {
       .then((d) => {
         setSettings(d.settings);
         setPreview(d.preview?.programmes || []);
+        setSeriesFlow(d.preview?.seriesFlow || []);
       })
       .catch((e) => setError(e.message));
   }, [channel.id]);
@@ -4045,6 +4047,7 @@ function ChannelProgramming({ channel, shows, onChanged }) {
         method: 'POST', body: { settings: next },
       });
       setPreview(d.preview?.programmes || []);
+      setSeriesFlow(d.preview?.seriesFlow || []);
       setError('');
     } catch (err) { setError(err.message); }
   };
@@ -4056,6 +4059,7 @@ function ChannelProgramming({ channel, shows, onChanged }) {
       });
       setSettings(d.settings);
       setPreview(d.preview?.programmes || []);
+      setSeriesFlow(d.preview?.seriesFlow || []);
       setNotice(settings.enabled
         ? '24/7 auto programming is ON — the guide and TV now follow the generated schedule.'
         : '24/7 auto programming is off — manual schedule/rotation applies.');
@@ -4081,6 +4085,23 @@ function ChannelProgramming({ channel, shows, onChanged }) {
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="notice" role="status">{notice}</p>}
       {toggle('enabled', 'Enable 24/7 auto programming', 'Guide, TV and catch-up follow the generated day.')}
+      {toggle('seriesDailyFlow', '📺 Series daily flow — next episode next day',
+        'Like real TV: today Ep N at its fixed time, tomorrow Ep N+1. New episodes join the queue automatically.')}
+      {settings.seriesDailyFlow !== false && (
+        <div className="series-flow-box">
+          {seriesFlow.length ? seriesFlow.map((f) => (
+            <div className="series-flow-row" key={f.key}>
+              <span className="guide-name">{f.name}
+                <small>{f.count} episodes · daily {f.slotTime}</small>
+              </span>
+              <span className="series-flow-eps">
+                <span>Today <strong>{f.today.label}</strong></span>
+                <span>Tomorrow <strong>{f.tomorrow.label}</strong></span>
+              </span>
+            </div>
+          )) : <p className="muted small">No numbered series yet — add shows titled “Ep 1”, “Episode 2”, “Part 1”… and they will flow one episode per day.</p>}
+        </div>
+      )}
       {settings.enabled && (
         <>
           {toggle('shuffle', 'Smart shuffle', 'Off = play in list order, still respecting the rules below.')}

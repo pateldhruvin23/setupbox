@@ -85,6 +85,11 @@ function Badges({ programme }) {
         && <span className="prog-badge catchup">CATCH-UP</span>}
       {programme.isNew && <span className="prog-badge new">NEW</span>}
       {programme.source === 'pinned' && <span className="prog-badge pinned">PINNED</span>}
+      {programme.seriesFlow && (
+        <span className="prog-badge series-flow" title={`${programme.seriesFlow.series} — next episode tomorrow at ${programme.seriesFlow.slotTime}`}>
+          📺 {programme.seriesFlow.label} · Tomorrow {programme.seriesFlow.tomorrowLabel}
+        </span>
+      )}
       {programme.category && programme.category !== 'General' && (
         <span className="prog-badge cat" style={{ '--cat': catColour(programme.category) }}>
           {programme.category}

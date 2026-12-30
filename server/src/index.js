@@ -44,7 +44,8 @@ const mediaRefs = require('./mediaRefs');
 const mediaStorage = require('./mediaStorage');
 const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
-const VERSION = '11.3.0';
+const { flowSummary } = require('./seriesFlow');
+const VERSION = '11.3.2';
 const v81 = require('./v81');
 const v112 = require('./v112');
 const { EVENT_TYPES, aggregateAnalytics, channelStats, clampDays } = require('./analytics');
@@ -1240,7 +1241,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -1751,7 +1752,8 @@ async function programmingPreview(channel, settings, date) {
     status: new Date(p.endsAt) <= new Date() ? 'past'
       : new Date(p.startsAt) <= new Date() ? 'live' : 'upcoming',
   }));
-  return { date: day.toISOString(), programmes, showCount: shows.length };
+  return { date: day.toISOString(), programmes, showCount: shows.length,
+    seriesFlow: flowSummary(channel, shows, day, settings) };
 }
 function validatePinsBelong(settings, shows) {
   const ids = new Set(shows.map((s) => s.id));

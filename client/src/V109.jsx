@@ -3,33 +3,130 @@ import { Link } from 'react-router-dom';
 import { api, getSocket, getDeviceId } from './api.js';
 import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { backgroundPlayState, backgroundReturnToast, mediaSessionTitle } from './backgroundPlay.js';
+import { backgroundPlayState, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS } from './backgroundPlay.js';
 
 export const isPremiumUser=(u)=>!!(u?.isPremium||u?.premium?.active||(u?.premium?.until&&new Date(u.premium.until)>new Date()));
-export function setMediaSession({title,artist,album,artwork,onPlay,onPause}={}){try{if(!('mediaSession'in navigator))return;navigator.mediaSession.metadata=new window.MediaMetadata({title:title||'Telnexa',artist:artist||'',album:album||'Telnexa',artwork:artwork?[{src:artwork,sizes:'512x512',type:'image/png'}]:[{src:'/icon-512.png',sizes:'512x512',type:'image/png'}]});if(onPlay)navigator.mediaSession.setActionHandler('play',onPlay);if(onPause)navigator.mediaSession.setActionHandler('pause',onPause);}catch{}}
-export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork}){
+export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSeek,onStop,position,duration,playbackRate,playing}={}){
+ try{
+  if(!('mediaSession'in navigator))return;
+  navigator.mediaSession.metadata=new window.MediaMetadata({title:title||'Telnexa',artist:artist||'Telnexa',album:album||'Telnexa',artwork:artworkList(artwork)});
+  /* Each handler in its own try: Safari throws on actions it does
+     not support, and one throw must not lose play/pause. Handlers are
+     registered even while paused, so the lock-screen play button
+     works after iOS pauses the embed (v11.3.1). */
+  const set=(action,fn)=>{try{navigator.mediaSession.setActionHandler(action,fn||null);}catch{}};
+  set('play',onPlay); set('pause',onPause); set('stop',onStop||onPause);
+  set('seekto',onSeek?(d)=>onSeek('seekto',d):null);
+  set('seekbackward',onSeek?(d)=>onSeek('seekbackward',d):null);
+  set('seekforward',onSeek?(d)=>onSeek('seekforward',d):null);
+  if(playing!==undefined){try{navigator.mediaSession.playbackState=playing?'playing':'paused';}catch{}}
+  const posState=mediaSessionPosition({duration,position,playbackRate});
+  if(posState){try{navigator.mediaSession.setPositionState(posState);}catch{}}
+ }catch{}
+}
+export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,position,duration,playbackRate,onSeek,adActive,onResume,onHidden}){
  const settings=useGlobalSettings();const[upsell,setUpsell]=useState(false);const[returned,setReturned]=useState('');
  const pref=typeof localStorage!=='undefined'?localStorage.getItem('stb_background_play')||'on':'on';
  const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
  const premium=state.premium;const enabled=state.active;
- const hiddenAt=useRef(0);const wasPlaying=useRef(false);
+ const hiddenAt=useRef(0);const wasPlaying=useRef(false);const userPaused=useRef(false);
+ const retryTimers=useRef([]);
  const meta=mediaSessionTitle({showTitle:title,channelName:artist});
- useEffect(()=>{if(playing)setMediaSession({...meta,artwork,onPlay:play,onPause:pause});
-   try{if('mediaSession'in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused';}catch{}},[playing,title,artist]); // eslint-disable-line
- useEffect(()=>{const onVis=()=>{
-   if(document.visibilityState==='hidden'){hiddenAt.current=Date.now();wasPlaying.current=!!playing;
-     if(!playing)return;
-     if(enabled){setMediaSession({...meta,artwork,onPlay:play,onPause:pause});}
-     else{pause?.();if(!premium)setUpsell(true);}}
-   else{const toast=backgroundReturnToast({hiddenAt:hiddenAt.current,wasPlaying:wasPlaying.current,premium,enabled});
+ /* Latest callbacks/values in refs: lock-screen handlers registered
+    once must never call a stale play/pause or read a stale gate. */
+ const liveRef=useRef({});
+ liveRef.current={play,pause,onSeek,onResume,onHidden,enabled,premium,playing,adActive,position,duration,playbackRate,meta,artwork};
+ const retryPlay=()=>{
+   retryTimers.current.forEach(clearTimeout);retryTimers.current=[];
+   RESUME_RETRY_DELAYS_MS.forEach((ms)=>{retryTimers.current.push(setTimeout(()=>{
+     const L=liveRef.current;
+     if(!L.enabled||L.adActive||userPaused.current)return;
+     try{L.play?.();}catch{}
+     try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='playing';}catch{}
+   },ms));});
+ };
+ const handlers={
+   onPlay:()=>{const L=liveRef.current;if(!L.enabled||L.adActive){try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}return;}
+     userPaused.current=false;L.onResume?.();retryPlay();},
+   onPause:()=>{userPaused.current=true;retryTimers.current.forEach(clearTimeout);
+     try{liveRef.current.pause?.();}catch{}
+     try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}},
+   onSeek:(action,details)=>{const L=liveRef.current;if(!L.enabled||L.adActive)return;L.onSeek?.(action,details||{});},
+ };
+ const handlersRef=useRef(handlers);handlersRef.current=handlers;
+ /* Metadata + handlers + playbackState, playing or paused (but never
+    claim the session during an ad — the ad is not the show). */
+ useEffect(()=>{
+   if(adActive){try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}return;}
+   const h=handlersRef.current;
+   setMediaSession({...meta,artwork,playing,position,duration,playbackRate,
+     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});
+ },[playing,title,artist,artwork,adActive]); // eslint-disable-line
+ /* Keep lock-screen progress honest (was stuck at 0:00): refresh the
+    position state as playback moves, throttled to ~5s steps. */
+ const lastPosState=useRef(-99);
+ useEffect(()=>{
+   if(adActive||Math.abs((position||0)-lastPosState.current)<5)return;
+   const posState=mediaSessionPosition({duration,position,playbackRate});
+   if(!posState)return;
+   lastPosState.current=position||0;
+   try{navigator.mediaSession?.setPositionState?.(posState);}catch{}
+ },[position,duration,playbackRate,adActive]);
+ useEffect(()=>{
+   const onHidden=()=>{
+     if(hiddenAt.current)return; /* visibility + pagehide both fire */
+     hiddenAt.current=Date.now();wasPlaying.current=!!liveRef.current.playing;
+     const L=liveRef.current;
+     const action=visibilityAction({hidden:true,playing:L.playing,premium:L.premium,enabled:L.enabled,adActive:L.adActive});
+     if(action==='keep'){
+       const h=handlersRef.current;
+       setMediaSession({...L.meta,artwork:L.artwork,playing:true,position:L.position,duration:L.duration,playbackRate:L.playbackRate,
+         onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});
+       L.onHidden?.(); /* custom sources: auto picture-in-picture */
+     }else if(action==='pause'||action==='pause-upsell'){
+       try{L.pause?.();}catch{}
+       if(action==='pause-upsell')setUpsell(true);
+     }
+   };
+   const onShown=()=>{
+     if(!hiddenAt.current)return;
+     const L=liveRef.current;
+     const toast=backgroundReturnToast({hiddenAt:hiddenAt.current,wasPlaying:wasPlaying.current,premium:L.premium,enabled:L.enabled});
+     const action=visibilityAction({hidden:false,wasPlaying:wasPlaying.current,premium:L.premium,enabled:L.enabled,adActive:L.adActive});
      hiddenAt.current=0;wasPlaying.current=false;
-     if(toast){setReturned(toast);setTimeout(()=>setReturned(''),6000);}}};
-  document.addEventListener('visibilitychange',onVis);return()=>document.removeEventListener('visibilitychange',onVis)},[playing,premium,enabled,title,artist]); // eslint-disable-line
+     if(toast){setReturned(toast);setTimeout(()=>setReturned(''),6000);}
+     /* Auto-resume: live resync first, then retry play (iOS often
+        refuses the first attempt). Never override a lock-screen
+        pause the user tapped on purpose. */
+     if(action==='resume'&&!userPaused.current){L.onResume?.();retryPlay();}
+   };
+   const onVis=()=>{if(document.visibilityState==='hidden')onHidden();else onShown();};
+   document.addEventListener('visibilitychange',onVis);
+   window.addEventListener('pagehide',onHidden);
+   window.addEventListener('pageshow',onShown);
+   return()=>{document.removeEventListener('visibilitychange',onVis);
+     window.removeEventListener('pagehide',onHidden);
+     window.removeEventListener('pageshow',onShown);
+     retryTimers.current.forEach(clearTimeout);};
+ },[]); // eslint-disable-line
  const notice=<>
    {returned&&<div className="v11-bg-toast" role="status">▶ {returned} — Background Play is ON. <button type="button" aria-label="Dismiss" onClick={()=>setReturned('')}>✕</button></div>}
    {upsell&&<div className="v109-upsell" role="alert">⏸ Paused — screen-off/background play is a <b>Premium</b> feature. <Link to="/profile">Go Premium</Link> <button type="button" aria-label="Dismiss" onClick={()=>setUpsell(false)}>✕</button></div>}
  </>;
  return{premium,enabled,state,upsell,setUpsell,returned,notice};}
+
+export function BackgroundPlayHelp({compact}={}){
+ return <div className="v1131-bg-help" role="note" aria-label="Background play help">
+  <strong>📱 Background play on iPhone</strong>
+  <ol>
+    <li>Play a channel here in Watch (Premium, Background Play ON).</li>
+    <li>Lock the phone or switch apps — sound should keep playing.</li>
+    <li>If it pauses, tap <b>▶ Play on the lock screen</b> — Telnexa retries playback for you.</li>
+    <li>Coming back to Telnexa resumes automatically and jumps back to LIVE.</li>
+  </ol>
+  {!compact&&<p>Honest limit: iOS may still pause YouTube embeds when the screen locks — that is an Apple/YouTube rule no website can override. Direct MP4/HLS channels keep playing best, and picture-in-picture works for those. Free pauses off-screen; Premium attempts background play.</p>}
+ </div>;
+}
 
 /* v11 Profile panel: see it, test it, honest limits. */
 export function BackgroundPlayPanel({user}){
@@ -53,9 +150,10 @@ export function BackgroundPlayPanel({user}){
   <ol className="v11-bg-steps">
     <li>Open <Link className="inline-link" to="/watch">Watch</Link> and play a channel — the player shows a “{state.label}” pill at the top.</li>
     <li>Lock your phone or switch to another app.</li>
-    <li>Check the lock screen / notification: it shows the show title with play/pause. Sound keeps playing on Premium.</li>
+    <li>Check the lock screen: it shows the show title with play/pause and progress. If iOS paused it, tap <b>▶ Play on the lock screen</b>.</li>
     <li>Return to Telnexa — you will see “Played in background …”.</li>
   </ol>
+  <BackgroundPlayHelp />
   <label className="v11-bg-toggle"><input type="checkbox" checked={pref!=='off'} disabled={!state.premium}
     onChange={e=>{const v=e.target.checked?'on':'off';setPref(v);try{localStorage.setItem('stb_background_play',v)}catch{}}} />
     Background play {state.premium?'(Premium)':'(Premium feature — Free pauses off-screen)'}</label>
@@ -64,7 +162,7 @@ export function BackgroundPlayPanel({user}){
     <Link className="btn btn-glass" to="/watch">Open Watch to test</Link>
   </div>
   {testMsg&&<p className="notice banner" role="status">{testMsg}</p>}
-  <p className="muted small">Lock-screen controls: {supported?'supported on this browser':'not supported on this browser — playback may still continue, without lock-screen buttons'}. Honest limit: browsers/PWA rules apply and iOS may stop YouTube embeds when the screen locks; direct MP4/HLS channels keep playing best. Picture-in-picture is Premium too.</p>
+  <p className="muted small">Lock-screen controls: {supported?'supported on this browser':'not supported on this browser — playback may still continue, without lock-screen buttons'}. Honest limit: iOS may still pause YouTube embeds when the screen locks — an Apple/YouTube rule no website can override. Direct MP4/HLS channels keep playing best. Picture-in-picture is Premium too.</p>
  </section>;
 }
 

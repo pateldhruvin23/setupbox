@@ -7,7 +7,8 @@ import {
   useSubtitleLang, SubtitleOverlay, applyYouTubeSubtitleLang, SUBTITLE_LANGS,
 } from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, previewThumb, fmtSec, isPremiumUser } from './V109.jsx';
+import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser } from './V109.jsx';
+import { mediaSeekTarget } from './backgroundPlay.js';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
@@ -401,7 +402,38 @@ export default function MobileTv({ user }) {
     }
     pokeControls();
   }, [pause, play, pokeControls, liveEdgeSec, seekTo, showToast]);
-  const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show)});
+  /* v11.3.1 background play: lock-screen seek (live = back to edge,
+     never seek back), live resync on resume, auto-PiP for custom
+     MP4/HLS sources when the app hides. Ads never claim the session. */
+  const bgSeek = useCallback((action, details = {}) => {
+    const target = mediaSeekTarget({
+      action, position: stateRef.current.pos || 0, duration: dur,
+      seekOffset: details.seekOffset, seekTime: details.seekTime,
+      live: isLiveMode(modeRef.current), liveEdge: liveEdgeSec(),
+    });
+    if (target === null) return;
+    seekTo(target); play();
+  }, [dur, seekTo, liveEdgeSec, play]);
+  const bgResume = useCallback(() => {
+    if (!isLiveMode(modeRef.current)) return;
+    const edge = liveEdgeSec();
+    if (edge !== null && Math.abs(edge - (stateRef.current.pos || 0)) > 8) seekTo(edge);
+    setPausedLive(false);
+  }, [liveEdgeSec, seekTo]);
+  const bgHidden = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || video.paused) return; /* YouTube/embed: no PiP element */
+    try {
+      if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+        video.webkitSetPresentationMode('picture-in-picture');
+      } else if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
+        video.requestPictureInPicture?.().catch(() => {});
+      }
+    } catch { /* auto-PiP is best-effort; playback continues without it */ }
+  }, []);
+  const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show),
+    position:pos,duration:dur,playbackRate:live?1:speed,onSeek:bgSeek,
+    adActive:!adGateOpen||midAd,onResume:bgResume,onHidden:bgHidden});
   useEffect(()=>{if(!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
   useEffect(()=>{ if(!adGateOpen || midAd) pause(); },[adGateOpen,midAd,pause]);
   const userSeek = useCallback((seconds) => {
@@ -928,7 +960,7 @@ export default function MobileTv({ user }) {
           <div className="mtv-yt"><div ref={ytMountRef} /></div>
         )}
         {(type === 'mp4' || type === 'webm' || type === 'hls') && show && (
-          <video ref={videoRef} className="mtv-video" playsInline controls={false}
+          <video ref={videoRef} className="mtv-video" playsInline autoPictureInPicture controls={false}
             poster={poster(show) || undefined}
             onLoadedMetadata={(e) => applyCaptionsToVideo(e.currentTarget, captionsRef.current)}
             onPlay={(e) => { setPlaying(true); applyCaptionsToVideo(e.currentTarget, captionsRef.current); }}
@@ -1125,6 +1157,7 @@ export default function MobileTv({ user }) {
                 onClick={() => { stopRef.current = true; setMiniPlayer(null); pause(); navigate('/'); }}>
                 <Icon d={I.x} size={18} /> Stop watching
               </button>
+              <BackgroundPlayHelp compact />
               <p className="mtv-more-note">
                 {live
                   ? 'LIVE, just like TV — seeking is off. Use Catch up in the guide to watch from the start. '

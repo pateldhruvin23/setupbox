@@ -1,3 +1,35 @@
+# Telnexa v11.3.2 — Series Daily Flow (push THIS, includes v11.3.1)
+
+Like real TV: numbered series air one episode per day at a fixed
+daily slot (today Ep N, tomorrow Ep N+1, same time, Europe/London).
+New/synced episodes join the queue in episode order and air the day
+after the previous episode; missing numbers never leave a blank day;
+after the finale the series reruns from Ep 1. Other shows fill the
+rest of the day in the existing 24/7 rotation; channels with no
+numbered series are unchanged. Guide shows "Ep N · Tomorrow Ep N+1",
+yesterday's episode is in catch-up. Studio → Schedule: toggle
+"📺 Series daily flow" (default ON) + series list with today's and
+tomorrow's episode and slot time. No manual SQL, no new env vars,
+SW `telnexa-shell-v29`. Deploy: unzip in Downloads, push, Actions
+green, NEW Lightsail deployment, hard-refresh. Keep `server/.env`.
+
+# Telnexa v11.3.1 — bell panel fix + background play (push THIS, includes v11.3.0)
+
+Bell reminders panel no longer clips off the left edge on phone
+(fixed inset 12px, max-width 100vw-24px; desktop right-aligned).
+Background play (Premium): MediaSession metadata/artwork/play/pause/
+stop/seek handlers registered even while paused, lock-screen position
+state kept honest, play retries after lock/unlock, auto-resume on
+return with LIVE resync, intentional lock-screen pause respected,
+ads never claim the session, custom MP4/HLS auto picture-in-picture
+on app switch, iPhone help card in Watch + Profile. Free still pauses
+off-screen with the Premium upsell. Honest limit: iOS may still pause
+YouTube embeds when the screen locks (Apple/YouTube rule); tap Play
+on the lock screen, direct MP4/HLS works best. No manual SQL, no new
+env vars, SW `telnexa-shell-v28`. Deploy: unzip in Downloads, push,
+Actions green, NEW Lightsail deployment, hard-refresh. Keep
+`server/.env`.
+
 # Telnexa v11.3.0 — organised UI + PIN + episode sort (push THIS, includes v11.2.1)
 
 From owner screenshots: checkboxes fixed to 20px with labels beside them
