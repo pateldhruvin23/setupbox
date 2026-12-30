@@ -213,6 +213,9 @@ const defaultGlobalSettings = () => ({
     premiumAdFree: true, adApprovalRequired: false,
     adPer1000Gbp: 5, adPerDayGbp: 10, adFrequencyCapPerHour: 3,
     adSkipAfterSec: 5,
+    // v11.4.4 SportScore free live scores (football/basketball/cricket/tennis).
+    sportScoreEnabled: true,
+    sportScoreSports: ['football', 'basketball', 'cricket', 'tennis'],
   },
   // v10.10 advanced remote access.
   v1010: {
@@ -345,6 +348,9 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       adPerDayGbp: clampNum(v109.adPerDayGbp, 0, 1000, 10),
       adFrequencyCapPerHour: Math.round(clampNum(v109.adFrequencyCapPerHour, 0, 60, 3)),
       adSkipAfterSec: Math.round(clampNum(v109.adSkipAfterSec, 0, 30, 5)),
+      sportScoreEnabled: boolOr(v109.sportScoreEnabled, true),
+      sportScoreSports: (Array.isArray(v109.sportScoreSports) ? v109.sportScoreSports : ['football', 'basketball', 'cricket', 'tennis'])
+        .filter((x, i, a) => ['football', 'basketball', 'cricket', 'tennis'].includes(x) && a.indexOf(x) === i),
     },
     v1010: {
       advancedRemote: boolOr(v1010.advancedRemote, true),

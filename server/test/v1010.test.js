@@ -64,9 +64,9 @@ test('client/server wiring strings + version + SW', () => {
     'remote:health-ping', 'guest-qr']) assert.ok(panel.includes(s), s);
   for (const s of ['authorizeCommand', 'pairing code rotates', 'remoteAccess.registerRoutes',
     'runDueScenes', 'advancedRemote: true']) assert.ok(idx.includes(s), s);
-  assert.ok(idx.includes("const VERSION = '11.4.3'") || idx.includes('11.4.3'));
+  assert.ok(idx.includes("const VERSION = '11.4.4'") || idx.includes('11.4.4'));
   const sw = fs.readFileSync(path.join(root, 'client/public/sw.js'), 'utf8');
-  assert.ok(sw.includes('telnexa-shell-v33'));
+  assert.ok(sw.includes('telnexa-shell-v34'));
 });
 
 /* Integration against demo server */
@@ -178,7 +178,7 @@ test('integration: pairing rotation, devices, grant perms, locks, scenes, audit'
     assert.notStrictEqual(r.data.pairingCode, before);
     // health version
     r = await j(base, 'GET', '/api/health');
-    assert.strictEqual(r.data.version, '11.4.3');
+    assert.strictEqual(r.data.version, '11.4.4');
     assert.strictEqual(r.data.features.advancedRemote, true);
   });
 });

@@ -1,4 +1,4 @@
-/* Telnexa v11.4.3 — Live Score any sport, onboarding, ads UI, ADFREE3
+/* Telnexa v11.4.4 — Live Score any sport, onboarding, ads UI, ADFREE3
  * homepage offer, knowledge base. */
 'use strict';
 const test = require('node:test');
@@ -12,10 +12,10 @@ const v9 = require('../src/v9');
 const root = path.join(__dirname, '..', '..');
 const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
-test('version 11.4.3 + SW v33 + v1143 css last', () => {
+test('version 11.4.4 + SW v33 + v1143 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json'])
-    assert.equal(JSON.parse(read(r)).version, '11.4.3', r);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v33/);
+    assert.equal(JSON.parse(read(r)).version, '11.4.4', r);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v34/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1143.css') > main.indexOf('v1142.css'));
   assert.match(read('README.md'), /ADFREE3/);
@@ -105,7 +105,7 @@ test('server: live-score CRUD any sport, ADFREE3 offer + KB seeded, health', asy
       if (!health) await new Promise((r) => setTimeout(r, 400));
     }
     assert.ok(health, `server did not boot: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.4.3');
+    assert.equal(health.version, '11.4.4');
     assert.equal(health.features.liveScoreAnySport, true);
 
     // Demo seed matches: cricket + football, manual free, no API needed.
@@ -132,8 +132,8 @@ test('server: live-score CRUD any sport, ADFREE3 offer + KB seeded, health', asy
     assert.equal(upd.data.match.scoreA, '6-4 4-2');
     assert.match(upd.data.match.ballByBall.at(-1).text, /Break/);
     const refresh = await j('POST', '/api/live-score/refresh', {}, token);
-    assert.equal(refresh.status, 503, 'no API configured -> manual message');
-    assert.match(refresh.data.error || refresh.data.message || '', /manual/i);
+    assert.ok([200, 502].includes(refresh.status), 'no licensed API -> SportScore free sync attempt');
+    assert.match(refresh.data.error || refresh.data.message || '', /sportscore|manual/i);
     const del = await j('DELETE', `/api/live-score/matches/${id}`, undefined, token);
     assert.equal(del.data.ok, true);
 

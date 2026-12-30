@@ -1,0 +1,12 @@
+/* v11.4.4 SportScore free live scores */
+.sportscore-credit{margin:8px 0 0;font-size:11px;opacity:.75;text-align:right}
+.sportscore-credit a{color:inherit;text-decoration:underline}
+.sportscore-admin{color:#1e293b;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;
+  padding:12px;margin:10px 0;border:1px solid rgba(127,127,127,.25);border-radius:14px}
+.sportscore-admin .ss-toggle{font-weight:600;display:flex;gap:8px;align-items:center}
+.sportscore-admin .ss-sports{display:flex;flex-wrap:wrap;gap:8px 14px}
+.sportscore-admin .ss-sports label{display:flex;gap:6px;align-items:center;text-transform:capitalize}
+.sportscore-admin .ss-error{color:#e11d48}
+@media (max-width:640px){.sportscore-admin{flex-direction:column;align-items:flex-start}
+  .sportscore-credit{text-align:left}}
+.sportscore-admin label{color:#1e293b !important}

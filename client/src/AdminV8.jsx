@@ -1510,7 +1510,8 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
       </section>
 
       <section className="adm-card"><h3>v10.9 Cricket / Takeover / Ads / Background</h3>
-{toggle('Cricket Live Companion','Score card, reactions, follow','v109','cricket')}
+{toggle('Live Score','Score card, reactions, follow','v109','cricket')}
+{toggle('SportScore free live scores','Football/basketball/cricket/tennis auto scores, no key; pick sports in Live Score tab; credit link shown','v109','sportScoreEnabled')}
 {toggle('Birthday / festival takeover','Fullscreen celebrations','v109','takeover')}
 {toggle('Channel trailer maker','Studio 15s trailer','v109','trailerMaker')}
 {toggle('Ad system','Advertiser apply/pay/rotation','v109','ads')}

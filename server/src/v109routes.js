@@ -10,7 +10,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
     Manual admin update always free. Optional licensed API polling only
     when CRICKET_API_URL/KEY (or SCORE_API_URL/KEY) is set. */
  const matchView=(x,follows,uid)=>({...x,sport:x.sport||'cricket',icon:liveScore.sportIcon(x.sport),scoreLine:v109.scoreLine(x),mediaSession:v109.mediaSessionForMatch(x),following:follows.some(f=>f.userId===uid&&f.matchId===x.id)});
- async function listMatches(req,res){guard('cricket');let m=await store.v8List('cricket_matches');if(!m.length&&store.mode==='memory'){const d=await store.v8Create('cricket_matches',v109.normalizeMatch({sport:'cricket',teamA:'India',teamB:'England',competition:'T20 Series',format:'T20',status:'live',scoreA:'186/5',scoreB:'142/6',overs:'16.2',summary:'England need 45 off 22',ballByBall:[{over:'16.2',text:'SIX! Huge over long-on'}]}));const f=await store.v8Create('cricket_matches',v109.normalizeMatch({sport:'football',teamA:'Arsenal',teamB:'Chelsea',competition:'Premier League',format:'League',status:'live',scoreA:'2',scoreB:'1',clock:"67'",period:'2nd half',summary:'Arsenal leading'}));m=[d,f]}const follows=req.user?await store.v8List('cricket_follows'):[];const order={live:0,break:1,'half-time':1,'innings-break':1,upcoming:2,completed:3};m=[...m].sort((a,b)=>(order[a.status]??2)-(order[b.status]??2));res.json({matches:m.map(x=>matchView(x,follows,req.user?.id)),sports:liveScore.SPORTS,apiConfigured:liveScore.apiConfigured(process.env),pollSeconds:Math.round(liveScore.pollIntervalMs(process.env)/1000),manualFree:true})}
+ async function listMatches(req,res){guard('cricket');let m=await store.v8List('cricket_matches');if(!m.length&&store.mode==='memory'){const d=await store.v8Create('cricket_matches',v109.normalizeMatch({sport:'cricket',teamA:'India',teamB:'England',competition:'T20 Series',format:'T20',status:'live',scoreA:'186/5',scoreB:'142/6',overs:'16.2',summary:'England need 45 off 22',ballByBall:[{over:'16.2',text:'SIX! Huge over long-on'}]}));const f=await store.v8Create('cricket_matches',v109.normalizeMatch({sport:'football',teamA:'Arsenal',teamB:'Chelsea',competition:'Premier League',format:'League',status:'live',scoreA:'2',scoreB:'1',clock:"67'",period:'2nd half',summary:'Arsenal leading'}));m=[d,f]}const follows=req.user?await store.v8List('cricket_follows'):[];const order={live:0,break:1,'half-time':1,'innings-break':1,upcoming:2,completed:3};m=[...m].sort((a,b)=>(order[a.status]??2)-(order[b.status]??2));res.json({matches:m.map(x=>matchView(x,follows,req.user?.id)),sports:liveScore.SPORTS,sportScore:{...liveScore.sportScoreSettings(S()),credit:liveScore.SPORTSCORE_CREDIT,lastSync:sportScoreState.lastSync,lastError:sportScoreState.lastError},apiConfigured:liveScore.apiConfigured(process.env),pollSeconds:Math.round(liveScore.pollIntervalMs(process.env)/1000),manualFree:true})}
  async function createMatch(req,res){guard('cricket');const m=await store.v8Create('cricket_matches',v109.normalizeMatch(req.body||{}));io.emit('live-score:updated',{match:m});io.emit('cricket:updated',{match:m});res.status(201).json({match:matchView(m,[],null)})}
  async function updateMatch(req,res){const cur=await store.v8Get('cricket_matches',req.params.id);if(!cur)throw fail(404,'Match not found');let body={...(req.body||{})};if(body.ball){body.ballByBall=[...(cur.ballByBall||[]),{over:body.ball.over||cur.overs||cur.clock,text:body.ball.text,at:new Date().toISOString()}]}if(body.event){body.ballByBall=[...(cur.ballByBall||[]),{over:body.event.at||body.clock||cur.clock||cur.overs,text:body.event.text,at:new Date().toISOString()}]}const m=await store.v8Update('cricket_matches',cur.id,v109.normalizeMatch(body,cur));io.emit('live-score:updated',{match:m});io.emit('cricket:updated',{match:m});
    if(body.notify||/wicket|100|fifty|six|goal/i.test(body.ball?.text||body.event?.text||'')){const f=(await store.v8List('cricket_follows')).filter(x=>x.matchId===m.id);if(f.length)sendPushToUsers(f.map(x=>x.userId),{title:`${liveScore.sportIcon(m.sport)} ${v109.scoreLine(m)}`,body:m.summary||body.ball?.text||body.event?.text||'Score updated',url:'/'},'announcements')}
@@ -18,6 +18,52 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
  async function deleteMatch(req,res){if(!(await store.v8Delete('cricket_matches',req.params.id)))throw fail(404,'Match not found');io.emit('live-score:updated',{});io.emit('cricket:updated',{});res.json({ok:true})}
  async function reactMatch(req,res){const cur=await store.v8Get('cricket_matches',req.params.id);if(!cur)throw fail(404,'Match not found');const e=['🔥','👏','😱','❤️','🏏','⚽','🎾'].includes(req.body?.emoji)?req.body.emoji:'🔥';const reactions={...(cur.reactions||{})};reactions[e]=(reactions[e]||0)+1;const m=await store.v8Update('cricket_matches',cur.id,{reactions});io.emit('live-score:reaction',{matchId:m.id,reactions});io.emit('cricket:reaction',{matchId:m.id,reactions});res.json({reactions})}
  async function followMatch(req,res){const all=await store.v8List('cricket_follows');const ex=all.find(f=>f.userId===req.user.id&&f.matchId===req.params.id);if(ex){await store.v8Delete('cricket_follows',ex.id);return res.json({following:false})}await store.v8Create('cricket_follows',{userId:req.user.id,matchId:req.params.id});res.json({following:true,message:'Following — score updates on lock screen media controls + notifications for big moments.'})}
+ /* v11.4.4 SportScore free scores: server-side poll, cached/backoff,
+    manual scores win, credit shown in UI. No key needed. */
+ const sportScoreState={lastSync:null,lastError:null,failures:0,nextAt:0,inFlight:false};
+ async function refreshSportScore(fetchImpl){
+   const cfg=liveScore.sportScoreSettings(S());
+   if(!cfg.enabled)throw fail(503,'SportScore is turned off in Admin settings — manual score update still works (free).','sportscore_disabled');
+   if(!cfg.sports.length)throw fail(503,'No SportScore sports selected in Admin — manual score update still works (free).','sportscore_no_sports');
+   if(sportScoreState.inFlight)return{ok:true,skipped:'in-flight',message:'SportScore sync already running.'};
+   sportScoreState.inFlight=true;
+   try{
+     const doFetch=fetchImpl||safeFetch;
+     const errors=[];
+     const perSport=await Promise.all(cfg.sports.map(async(sport)=>{
+       const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),8000);
+       try{
+         const headers={'Accept':'application/json'};if(process.env.SPORTSCORE_API_KEY)headers['X-Api-Key']=process.env.SPORTSCORE_API_KEY;
+         const r=await doFetch(liveScore.sportScoreUrl(sport,10,'telnexa',process.env.SPORTSCORE_BASE_URL),{headers,signal:ctrl.signal});
+         if(!r.ok){errors.push(`${sport} HTTP ${r.status}`);return[]}
+         const d=await r.json().catch(()=>null);
+         return liveScore.parseSportScore(d,sport);
+       }catch(e){errors.push(`${sport} ${e.message}`);return[]}finally{clearTimeout(t)}
+     }));
+     const patches=perSport.flat();
+     if(!patches.length&&errors.length){const uniq=[...new Set(errors.map(e=>e.replace(/^\w+ /, '')))];throw fail(502,`SportScore unavailable (${uniq.join('; ')}) — manual scores kept.`)}
+     const existing=await store.v8List('cricket_matches');
+     const {apply,skippedManual}=liveScore.mergeSportScore(existing,patches);
+     let created=0,updated=0;
+     for(const patch of apply){
+       const cur=existing.find(x=>x.externalId===patch.externalId);
+       if(cur){await store.v8Update('cricket_matches',cur.id,v109.normalizeMatch(patch,cur));updated++}
+       else{await store.v8Create('cricket_matches',v109.normalizeMatch(patch));created++}
+     }
+     // Prune stale SportScore fixtures no longer returned (completed only;
+     // manual/api matches are never touched).
+     const seen=new Set(patches.map(x=>x.externalId));let pruned=0;
+     for(const m of existing){if(m.source==='sportscore'&&!seen.has(m.externalId)&&m.status==='completed'){await store.v8Delete('cricket_matches',m.id);pruned++}}
+     sportScoreState.lastSync=new Date().toISOString();sportScoreState.lastError=errors.length?[...new Set(errors)].join('; '):null;sportScoreState.failures=0;
+     if(apply.length||pruned){io.emit('live-score:updated',{});io.emit('cricket:updated',{})}
+     return{ok:true,source:'sportscore',parsed:patches.length,created,updated,pruned,skippedManual,errors,
+       message:patches.length?`SportScore synced ${patches.length} match(es) (${created} new, ${updated} updated${skippedManual?`, ${skippedManual} manual kept`:''}).`:'SportScore reached but no matches right now — manual update still works.'};
+   }catch(e){
+     sportScoreState.failures++;sportScoreState.lastError=e.message;
+     sportScoreState.nextAt=Date.now()+liveScore.backoffMs(liveScore.pollIntervalMs(process.env),sportScoreState.failures);
+     throw e;
+   }finally{sportScoreState.inFlight=false}
+ }
  async function refreshFromApi(){const url=liveScore.apiUrl(process.env);if(!url)throw fail(503,'No CRICKET_API_URL configured — use manual score update (free, always works).','cricket_api_not_configured');const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),8000);let r;try{r=await safeFetch(url,{headers:liveScore.apiKey(process.env)?{Authorization:`Bearer ${liveScore.apiKey(process.env)}`,'x-api-key':liveScore.apiKey(process.env)}:{},signal:ctrl.signal})}finally{clearTimeout(t)}if(!r.ok)throw fail(502,`Score API returned ${r.status} — manual scores kept.`);const d=await r.json().catch(()=>null);const parsed=liveScore.parseApiPayload(d);let created=0,updated=0;const existing=await store.v8List('cricket_matches');for(const patch of parsed){const cur=existing.find(x=>(patch.externalId&&x.externalId===patch.externalId)||(x.teamA===patch.teamA&&x.teamB===patch.teamB&&x.source==='api'));if(cur){await store.v8Update('cricket_matches',cur.id,v109.normalizeMatch(patch,cur));updated++}else{await store.v8Create('cricket_matches',v109.normalizeMatch(patch));created++}}if(parsed.length){io.emit('live-score:updated',{});io.emit('cricket:updated',{})}return{ok:true,parsed:parsed.length,created,updated,message:parsed.length?`Score API synced ${parsed.length} match(es).`:'API reached but no recognisable matches — manual update still works.'}}
  for(const base of ['/api/live-score','/api/cricket']){
   app.get(`${base}/matches`,optionalAuth,wrap(listMatches));
@@ -26,13 +72,21 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
   app.delete(`${base}/matches/:id`,auth,requirePermission('cricket.manage'),wrap(deleteMatch));
   app.post(`${base}/matches/:id/react`,auth,wrap(reactMatch));
   app.post(`${base}/matches/:id/follow`,auth,wrap(followMatch));
-  app.post(`${base}/refresh`,auth,requirePermission('cricket.manage'),wrap(async(req,res)=>{res.json(await refreshFromApi())}));
+  app.post(`${base}/refresh`,auth,requirePermission('cricket.manage'),wrap(async(req,res)=>{const src=req.body?.source||req.query.source;res.json(src==='sportscore'||!liveScore.apiConfigured(process.env)?await refreshSportScore():await refreshFromApi())}));
  }
  // Optional licensed-API polling: quota-safe (>=60s), only when configured,
  // failures keep manual scores. unref so tests/process can exit.
- if(liveScore.apiConfigured(process.env)&&process.env.NODE_ENV!=='test'){
-   const iv=setInterval(()=>{if(S().cricket!==false)refreshFromApi().catch(e=>console.error('[live-score poll]',e.message))},liveScore.pollIntervalMs(process.env));
+ if(process.env.NODE_ENV!=='test'){
+   const tick=()=>{
+     if(S().cricket===false)return;
+     if(liveScore.apiConfigured(process.env))refreshFromApi().catch(e=>console.error('[live-score poll]',e.message));
+     const cfg=liveScore.sportScoreSettings(S());
+     if(cfg.enabled&&cfg.sports.length&&Date.now()>=sportScoreState.nextAt)
+       refreshSportScore().catch(e=>console.error('[sportscore poll]',e.message));
+   };
+   const iv=setInterval(tick,liveScore.pollIntervalMs(process.env));
    if(iv.unref)iv.unref();
+   const first=setTimeout(tick,15000);if(first.unref)first.unref();
  }
  /* takeover */
  app.get('/api/takeovers/active',optionalAuth,wrap(async(req,res)=>{guard('takeover');const all=await store.v8List('takeovers');const mine=all.filter(t=>v109.takeoverActive(t,Date.now(),req.query.channelId||null)&&(!t.ownerId||t.ownerId===req.user?.id||t.scope==='all'));res.json({takeover:mine[0]||null})}));
@@ -439,6 +493,6 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    io.emit('ads:updated', {});
    res.json({ ad: u });
  }));
- return{confirmAdSession};
+ return{confirmAdSession,refreshSportScore,refreshFromApi,sportScoreState};
 }
 module.exports={createV109};

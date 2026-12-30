@@ -1,3 +1,21 @@
+# Telnexa v11.4.4 — SportScore free live scores (push THIS, includes v11.4.3)
+
+**SportScore free live scores integrated:** football, basketball, cricket and
+tennis auto-sync from SportScore's free public API
+(`GET https://sportscore.com/api/widget/matches/?sport=…&limit=10`) — **no key
+needed**, no signup. Server polls every 120s by default (`SCORE_POLL_SECONDS`,
+min 60s, quota-safe vs their ~10,000 req/day free tier), caches/backoff on
+errors (up to 30 min), and pushes updates to viewers realtime via socket.
+**Manual admin scores always win** — a SportScore fixture you already entered
+manually is never overwritten. Admin → Live Score: on/off toggle, sport
+selection, "Sync SportScore now", last sync/error. Free-tier credit
+"Powered by SportScore" (dofollow link to sportscore.com) is shown in the
+Live Score card, as their terms require. Optional `SPORTSCORE_API_KEY` env
+(free key, raises limits) and the optional licensed `CRICKET_API_URL/KEY`
+still work. No pirated streams. No manual SQL, no new required env,
+SW `telnexa-shell-v34`. Deploy: unzip in Downloads, push, Actions green,
+NEW Lightsail deployment, hard-refresh. Keep `server/.env`.
+
 # Telnexa v11.4.3 — Live Score any sport + onboarding + ADFREE3 offer (push THIS, includes v11.4.2)
 
 **Live Score (not only cricket):** cricket, football, tennis, badminton, hockey, kabaddi, basketball and more. **Manual update always free** — Admin → Live Score: sport, teams, competition, score, overs/clock, period, status line; viewers update instantly (realtime socket, LIVE badge, match tabs, follow/reactions). Optional licensed score API: set `CRICKET_API_URL` + `CRICKET_API_KEY` on Lightsail (new deployment; `SCORE_API_URL`/`SCORE_API_KEY` also accepted) — polls every 120s by default (`SCORE_POLL_SECONDS`, min 60s, quota-safe), common JSON shapes parsed/upserted, failures keep manual scores. **No pirated streams.** Old `/api/cricket/*` routes still work as aliases.

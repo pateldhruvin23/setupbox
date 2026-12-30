@@ -170,8 +170,8 @@ export function BackgroundPlayPanel({user}){
 }
 
 const SPORT_ICONS={cricket:'🏏',football:'⚽',tennis:'🎾',badminton:'🏸',hockey:'🏑',kabaddi:'🤼',basketball:'🏀',volleyball:'🏐','table-tennis':'🏓',golf:'⛳',motorsport:'🏎️',other:'🏆'};
-export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);const settings=useGlobalSettings();
- const load=()=>api('/api/live-score/matches').then(d=>setMatches(d.matches||[])).catch(()=>{});
+export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);const[ss,setSs]=useState(null);const settings=useGlobalSettings();
+ const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setSs(d.sportScore||null)}).catch(()=>{});
  useEffect(()=>{if(settings?.v109?.cricket===false)return;load();const s=getSocket();const on=()=>load();s?.on('live-score:updated',on);s?.on('cricket:updated',on);s?.on('live-score:reaction',on);s?.on('cricket:reaction',on);return()=>{s?.off('live-score:updated',on);s?.off('cricket:updated',on);s?.off('live-score:reaction',on);s?.off('cricket:reaction',on)}},[]);
  if(settings?.v109?.cricket===false||!matches.length)return null;
  const m=matches.find(x=>x.id===sel)||matches.find(x=>x.status==='live')||matches[0];
@@ -186,7 +186,9 @@ export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);
   {detail&&<p className="live-score-detail">{detail}</p>}
   {!compact&&<><div className="v109-reactions">{['🔥','👏','😱','❤️',m.icon||'🏆'].map(e=><button key={e} onClick={()=>react(e)}>{e} {m.reactions?.[e]||0}</button>)}</div>
   <ul>{(m.ballByBall||[]).slice(-4).reverse().map((b,i)=><li key={i}><b>{b.over}</b> {b.text}</li>)}</ul>
-  <small>Realtime score — updates instantly when admin/API updates it. Follow = lock-screen score + big-moment notifications.</small></>}</section>;}
+  <small>Realtime score — updates instantly when admin/API updates it. Follow = lock-screen score + big-moment notifications.</small></>}
+  {(ss?.enabled||matches.some(x=>x.source==='sportscore'))&&<p className="sportscore-credit"><a href="https://sportscore.com/" target="_blank" rel="noopener">Powered by SportScore</a></p>}
+ </section>;}
 export const CricketCard=LiveScoreCard;
 export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[hide,setHide]=useState(false);const settings=useGlobalSettings();
  useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(load,60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
@@ -326,15 +328,24 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
 
 
 export function LiveScoreAdmin(){const blank={sport:'cricket',teamA:'India',teamB:'England',competition:'',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',clock:'',period:'',summary:'',venue:''};
- const[f,setF]=useState(blank);const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');const[apiOn,setApiOn]=useState(false);
- const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setApiOn(!!d.apiConfigured)}).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
+ const[f,setF]=useState(blank);const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');const[apiOn,setApiOn]=useState(false);const[ss,setSs]=useState(null);
+ const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setApiOn(!!d.apiConfigured);setSs(d.sportScore||null)}).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
+ const saveSs=async(next)=>{try{const cur=await api('/api/admin/settings');const settings=structuredClone(cur.settings);settings.v109={...(settings.v109||{}),sportScoreEnabled:next.enabled,sportScoreSports:next.sports};await api('/api/admin/settings',{method:'PATCH',body:{settings}});setSs(s=>({...s,...next}));setMsg('SportScore settings saved ✓')}catch(e){setMsg(e.message)}};
  const create=async()=>{try{await api('/api/live-score/matches',{method:'POST',body:f});setMsg('Match added — live for everyone now.');load()}catch(e){setMsg(e.message)}};
  const upd=async(m,patch)=>{try{await api(`/api/live-score/matches/${m.id}`,{method:'PATCH',body:patch});setMsg('Score updated live ✓');load()}catch(e){setMsg(e.message)}};
  const del=async(m)=>{if(!window.confirm(`Remove ${m.teamA} vs ${m.teamB}?`))return;try{await api(`/api/live-score/matches/${m.id}`,{method:'DELETE'});load()}catch(e){setMsg(e.message)}};
- const refresh=async()=>{try{const d=await api('/api/live-score/refresh',{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
+ const refresh=async()=>{try{const d=await api('/api/live-score/refresh',{method:'POST',body:{source:'sportscore'}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
  const field=(k,label,ph)=> <label className="ls-field">{label}<input placeholder={ph||label} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>;
  return <section className="panel v109-panel live-score-admin"><h3>🏆 Live Score — any sport</h3>
- <p className="ls-note">Manual update is <strong>always free</strong> and updates every viewer instantly (realtime). {apiOn?'Licensed score API is configured and polling automatically.':'Optional: set CRICKET_API_URL + CRICKET_API_KEY on Lightsail for a licensed score API — no pirated streams.'}</p>
+ <p className="ls-note">Manual update is <strong>always free</strong> and updates every viewer instantly (realtime), and manual scores always win over SportScore. {apiOn?'Licensed score API is also configured and polling automatically.':'Optional licensed API: CRICKET_API_URL + CRICKET_API_KEY on Lightsail — no pirated streams.'}</p>
+ <div className="sportscore-admin">
+  <label className="ss-toggle"><input type="checkbox" checked={ss?.enabled!==false} onChange={e=>saveSs({enabled:e.target.checked,sports:ss?.sports||['football','basketball','cricket','tennis']})}/> SportScore free live scores (football · basketball · cricket · tennis, no key needed)</label>
+  <div className="ss-sports">{['football','basketball','cricket','tennis'].map(sp=><label key={sp}><input type="checkbox" checked={(ss?.sports||[]).includes(sp)} onChange={e=>{const cur=ss?.sports||[];saveSs({enabled:ss?.enabled!==false,sports:e.target.checked?[...cur,sp]:cur.filter(x=>x!==sp)})}}/> {SPORT_ICONS[sp]} {sp}</label>)}</div>
+  <button type="button" onClick={refresh}>↻ Sync SportScore now</button>
+  {ss?.lastSync&&<small>Last SportScore sync {new Date(ss.lastSync).toLocaleTimeString()}</small>}
+  {ss?.lastError&&<small className="ss-error">Last error: {ss.lastError} (manual scores kept)</small>}
+  <small>Free tier credit shown to viewers: <a href="https://sportscore.com/" target="_blank" rel="noopener">Powered by SportScore</a></small>
+ </div>
  <div className="v109-form ls-form">
   <label className="ls-field">Sport<select value={f.sport} onChange={e=>setF({...f,sport:e.target.value})}>{Object.keys(SPORT_ICONS).map(x=><option key={x} value={x}>{SPORT_ICONS[x]} {x}</option>)}</select></label>
   {field('teamA','Team A')}{field('teamB','Team B')}{field('competition','Competition','e.g. Premier League / IPL')}
@@ -342,7 +353,7 @@ export function LiveScoreAdmin(){const blank={sport:'cricket',teamA:'India',team
   {f.sport==='cricket'?field('overs','Overs','16.2'):field('clock','Clock / minute',"67'")}
   {field('period','Period','2nd half / Set 3 / Innings 2')}{field('summary','Status line','England need 45 off 22')}{field('venue','Venue')}
   <label className="ls-field">Status<select value={f.status} onChange={e=>setF({...f,status:e.target.value})}>{['upcoming','live','break','half-time','innings-break','completed'].map(x=><option key={x}>{x}</option>)}</select></label>
-  <button onClick={create}>➕ Add match</button>{apiOn&&<button type="button" onClick={refresh}>↻ Refresh from API now</button>}
+  <button onClick={create}>➕ Add match</button>
  </div>{msg&&<p role="status">{msg}</p>}
  {matches.map(m=><div key={m.id} className="v109-match-admin ls-match">
   <div className="ls-match-head"><b>{m.icon||SPORT_ICONS[m.sport]} {m.scoreLine}</b>{m.status==='live'?<em className="live-badge"><i/>LIVE</em>:<em className="live-status">{m.status}</em>}<small>{m.competition||m.format} · {m.source||'manual'}</small></div>
@@ -356,7 +367,7 @@ export function LiveScoreAdmin(){const blank={sport:'cricket',teamA:'India',team
   <button type="button" onClick={()=>del(m)}>Remove</button>
  </div>)}
  {!matches.length&&<p>No matches yet — add one above.</p>}
- <small>Manual update always free. Optional CRICKET_API_URL/KEY for a licensed score API (polls every 2 min by default, min 60s). No pirated streams.</small></section>;}
+ <small>Manual update always free and wins over SportScore. SportScore polls every 2 min by default (min 60s, backoff on errors). Optional SPORTSCORE_API_KEY / CRICKET_API_URL+KEY on Lightsail. No pirated streams.</small></section>;}
 export const CricketAdmin=LiveScoreAdmin;
 export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{api('/api/admin/stripe-status').then(d=>setS(d.stripe)).catch(()=>{})},[]);
  if(!s)return null;const row=(name,e)=><li key={name}><span>{e.set?'✅':'❌'} <code>{name}</code> — {e.neededFor}<br/><small>{e.hint}</small></span></li>;
