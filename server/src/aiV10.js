@@ -9,6 +9,7 @@ const v10 = require('./v10');
 const { normalizeProgramming } = require('./programming');
 const v81 = require('./v81');
 const v105 = require('./v105');
+const geminiImage = require('./geminiImage');
 
 function createAiV10(deps) {
   const {
@@ -496,9 +497,39 @@ function createAiV10(deps) {
   app.post('/api/ai/logo-maker', auth, wrap(async (req, res) => {
     guardAi('logoMaker'); await requireUploader(req);
     const name = v10.clean(req.body?.name, 60); if (!name) throw fail(400, 'Channel name is required');
-    const styles = v105.logoStyles(name, v10.clean(req.body?.category, 40) || 'General',
+    const category = v10.clean(req.body?.category, 40) || 'General';
+    const styles = v105.logoStyles(name, category,
       v10.clean(req.body?.tagline, 90), v10.clampInt(req.body?.roll, 0, 20, 0));
-    res.json({ styles, engineLabel: engineLabel() });
+    // v11.4.7: media/image generation routes to Gemini first.
+    const img = await geminiImage.generateGeminiImage(
+      geminiImage.logoPrompt(name, category), { kind: 'logo' });
+    if (img.ok) styles.unshift({ id: 'gemini', label: 'Gemini AI logo', logoUrl: img.dataUrl, provider: 'gemini' });
+    res.json({ styles, engineLabel: engineLabel(),
+      mediaAi: geminiImage.mediaAiStatus().media,
+      mediaMessage: img.ok ? 'Logo generated with Gemini.' : img.message });
+  }));
+
+  // v11.4.7: all image/media generation (logo/banner/poster) -> Gemini.
+  app.post('/api/ai/image', auth, wrap(async (req, res) => {
+    guardAi('logoMaker'); await requireUploader(req);
+    const kind = ['logo', 'banner', 'poster', 'image'].includes(req.body?.kind) ? req.body.kind : 'image';
+    const title = v10.clean(req.body?.title || req.body?.name, 120);
+    const prompt = v10.clean(req.body?.prompt, 900)
+      || (kind === 'logo' ? geminiImage.logoPrompt(title, req.body?.category)
+        : geminiImage.bannerPrompt(title, v10.clean(req.body?.subtitle, 160)));
+    if (!prompt || prompt.length < 8) throw fail(400, 'Give a title or image prompt');
+    const img = await geminiImage.generateGeminiImage(prompt, { kind });
+    if (!img.ok) {
+      // Graceful fallback: built-in SVG logo/banner, flow never breaks.
+      const fallback = kind === 'logo'
+        ? v105.logoStyles(title || 'Telnexa', v10.clean(req.body?.category, 40) || 'General', '', 0)[0]?.logoUrl
+        : v10.generatedLogo(title || 'Telnexa', req.body?.category || 'General');
+      return res.json({ ok: false, provider: 'builtin', imageUrl: fallback,
+        message: img.message, mediaAi: geminiImage.mediaAiStatus().media });
+    }
+    res.json({ ok: true, provider: 'gemini', model: img.model, cached: !!img.cached,
+      imageUrl: img.dataUrl, message: 'Image generated with Gemini.',
+      mediaAi: geminiImage.mediaAiStatus().media });
   }));
 
   app.post('/api/ai/name-writer', auth, wrap(async (req, res) => {

@@ -227,6 +227,8 @@ const defaultGlobalSettings = () => ({
   v1011: { aiEmployees: true, dailyBriefing: true, briefingHour: 9 },
   // v11.1 advance UX.
   v111: { commandPalette: true, myList: true, onboarding: true, offlineBanner: true, jumpBackIn: true, installPrompt: true },
+  // v11.4.7 premium glass design; Admin can roll back to classic.
+  ui: { design: 'glass' },
 });
 
 const boolOr = (v, fallback) => (v === undefined ? fallback : !!v);
@@ -253,6 +255,7 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
   const v1010 = { ...b.v1010, ...(src.v1010 || {}) };
   const v1011 = { ...b.v1011, ...(src.v1011 || {}) };
   const v111 = { ...b.v111, ...(src.v111 || {}) };
+  const ui = { ...(b.ui || {}), ...(src.ui || {}) };
   return {
     site: {
       // v10.8 rebrand: stored exact old default migrates; admin-customised names respected.
@@ -349,8 +352,18 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       adFrequencyCapPerHour: Math.round(clampNum(v109.adFrequencyCapPerHour, 0, 60, 3)),
       adSkipAfterSec: Math.round(clampNum(v109.adSkipAfterSec, 0, 30, 5)),
       sportScoreEnabled: boolOr(v109.sportScoreEnabled, true),
-      sportScoreSports: (Array.isArray(v109.sportScoreSports) ? v109.sportScoreSports : ['football', 'basketball', 'cricket', 'tennis'])
-        .filter((x, i, a) => ['football', 'basketball', 'cricket', 'tennis'].includes(x) && a.indexOf(x) === i),
+      // v11.4.7: expand any saved subset (live had ["cricket"] only, so
+      // football/tennis/basketball scores never showed) to all 4 sports.
+      // Admin can re-restrict in Admin → Live Score after this deploy;
+      // a restriction saved from now on is kept via sportScoreSportsV1147.
+      sportScoreSports: (() => {
+        const all = ['football', 'basketball', 'cricket', 'tennis'];
+        if (v109.sportScoreSportsV1147 === true && Array.isArray(v109.sportScoreSports)) {
+          return v109.sportScoreSports.filter((x, i, a) => all.includes(x) && a.indexOf(x) === i);
+        }
+        return all;
+      })(),
+      sportScoreSportsV1147: true,
     },
     v1010: {
       advancedRemote: boolOr(v1010.advancedRemote, true),
@@ -377,6 +390,7 @@ function normalizeGlobalSettings(input, base = defaultGlobalSettings()) {
       jumpBackIn: boolOr(v111.jumpBackIn, true),
       installPrompt: boolOr(v111.installPrompt, true),
     },
+    ui: { design: pickOr(ui.design, ['glass', 'classic'], 'glass') },
     maintenanceMessage: (() => { const m = cleanStr(
       src.maintenanceMessage !== undefined ? src.maintenanceMessage : b.maintenanceMessage, 500,
     ); return (!m || m === 'SetupBox is being looked after right now. Please try again soon.')

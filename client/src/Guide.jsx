@@ -6,7 +6,7 @@ import { trackEvent } from './v6.js';
 import { useGlobalSettings } from './globalConfig.js';
 import { ChannelBell } from './AiV10.jsx';
 import { EmptyState, PageSkeleton } from './UiV106.jsx';
-import { CricketCard } from './V109.jsx';
+import { CricketCard, LiveScoreStrip } from './V109.jsx';
 
 /**
  * v7 advanced guide — organised for desktop/TV and mobile:
@@ -87,7 +87,7 @@ function Badges({ programme }) {
       {programme.source === 'pinned' && <span className="prog-badge pinned">PINNED</span>}
       {programme.seriesFlow && (
         <span className="prog-badge series-flow" title={`${programme.seriesFlow.series} — next episode tomorrow at ${programme.seriesFlow.slotTime}`}>
-          📺 {programme.seriesFlow.label} · Tomorrow {programme.seriesFlow.tomorrowLabel}
+          📺 {programme.seriesFlow.label} · Daily {programme.seriesFlow.slotTime} · Tomorrow {programme.seriesFlow.tomorrowLabel}
         </span>
       )}
       {programme.category && programme.category !== 'General' && (
@@ -207,7 +207,7 @@ export default function GuidePage({ user }) {
 
   if (!user) {
     return (
-      <main className="page narrow center page-in"><CricketCard compact />
+      <main className="page narrow center page-in"><LiveScoreStrip />
         <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
           <h1>TV guide</h1>
@@ -377,6 +377,7 @@ export default function GuidePage({ user }) {
           <small>{clock.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</small>
         </span>
       </div>
+      <LiveScoreStrip />
 
       <div className="guide-days" role="tablist" aria-label="Guide day">
         {(data?.days || []).map((d) => (

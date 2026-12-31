@@ -218,7 +218,7 @@ test('integration: v9 gate, face clock, stale fix, premium, HR sections', async 
   });
   t.after(() => { child.kill('SIGKILL'); });
   const health = await waitForHealth(base, child);
-  assert.equal(health.version, '11.4.6');
+  assert.equal(health.version, '11.4.7');
   assert.equal(health.features.faceClock, true);
   assert.equal(health.features.premium, true);
   assert.equal(health.stripeConfigured, false);

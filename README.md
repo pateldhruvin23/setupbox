@@ -1,3 +1,59 @@
+# Telnexa v11.4.7 — in-app confirm/prompt dialogs (push THIS, includes v11.4.6)
+
+Every native `window.confirm` / `window.prompt` in the client (25 places:
+house-ad bypass activation, task comments, approval notes, duplicate
+removal, delete/ban/revoke confirmations, maintenance mode, R2 migration,
+announcement send, role change…) now uses a Telnexa-styled in-app modal
+(`client/src/confirmDialog.jsx`, host mounted once in `main.jsx`).
+Native dialogs are auto-cancelled by automated browsers, which stopped
+the Manager activating house ads or commenting on tasks — the in-app
+modal fixes that for Muse and looks better for everyone. Esc/backdrop =
+cancel, Enter = confirm, danger styling for delete/ban/revoke/remove,
+prompt cancel still returns null. No manual SQL, no new env vars, no
+Stripe/R2 changes. SW `telnexa-shell-v39`, footer v11.4.7.
+
+Also fixes black house video ads: uploaded creatives are `data:` URLs but
+CSP `media-src` had no `data:` (images worked, video did not). Both CSPs
+(`client/vercel.json`, `server/src/security.js`) now use
+`media-src 'self' data: blob: https:`, and the ad player converts
+`data:video` creatives to a blob URL (revoked on unmount) with a titled
+fallback instead of pure black if a video errors.
+
+## v11.4.7 hard fixes (31 Dec): background play + score on screen
+
+**Live Score always on screen:** compact score strip at the top of Home,
+on Watch (mobile TV) and in the Guide header, visible signed-out too;
+full card stays on Home. Polls `/api/live-score/matches` every 30s while
+visible (socket updates on top, 10s retry on failure) instead of
+socket-only. Never silently empty — slim "No live match right now"
+strip with SportScore credit. Clock formatted (no raw ISO). Top live
+match sets lock-screen MediaSession metadata automatically when no
+video is playing (or when followed), never fighting the player.
+Saved `sportScoreSports: ["cricket"]` expands to all 4 sports
+(football/basketball/cricket/tennis); re-restricting in Admin →
+Live Score after this deploy sticks (`sportScoreSportsV1147` marker).
+
+**Background play, strongest web path:** eligibility is now Premium OR
+ad-free active OR staff/manager/super-admin (one shared helper —
+`backgroundPlayEligibility` — for player, Profile panel and PiP; the
+owner's free-plan Manager account is no longer blocked by its own
+gate; free normal users still pause + upsell). MediaSession handlers +
+metadata registered inside the play tap (`arm()`), near-silent looping
+keep-alive audio holds the iOS audio session (inaudible, stopped on
+intentional pause/stop), hide retries play at 0.5/1.5/3/6s, auto-PiP
+for direct MP4/HLS (`webkitSetPresentationMode`/`requestPictureInPicture`)
+plus document-PiP for embeds where supported, lock-screen ▶ resumes +
+resyncs to LIVE, return auto-resumes. Watch shows "Background Play ON"
+pill and a Test button in the ⋯ menu; Profile test arms the session.
+
+Honest limit: iOS may still pause YouTube embeds on screen lock — an
+Apple/YouTube rule no website can override. Direct MP4/HLS + PiP +
+lock-screen ▶ retry is the strongest web path; no audio extraction.
+Device test: play a channel in Watch → lock phone → if paused, tap ▶
+on the lock screen → sound continues; return to Telnexa → back to LIVE.
+
+---
+
 # Telnexa v11.4.6 — backend security + auto-deploy (push THIS, includes v11.4.5)
 
 Dhruvin's picks: **5 auto-deploy, 8 slow-query report, 10 Google Sign-In
@@ -327,6 +383,40 @@ and feels like the real thing.
 - **Backend:** Express + Node + Socket.IO (realtime) — deploy on **AWS Lightsail Containers** (London)
 - **Database:** PostgreSQL on **Aiven Free**
 - **Video:** YouTube player + optional YouTube search API
+
+
+## v11.4.7 premium glass UI + rollback + Gemini media + series timing (31 Dec)
+
+**Glass + ambience design (user-side only, Admin untouched):** layered
+glass surfaces (blur+saturate, 1px light borders, inner highlight),
+slow aurora ambience + vignette, one motion system — play pulsing ring,
+like/bell pop+burst, share arrow slide, add-button fill/pop, primary
+shine sweep, card lift/sheen, skeleton shimmer, reduced-motion safe.
+All new CSS scoped under `html[data-design="glass"]`
+(`client/src/v1147-glass.css`). **Rollback:** Admin → Global settings →
+Design: New Glass / Classic (rollback) — one click, confirm dialog,
+applies live site-wide via public config/socket, no redeploy. Default
+after deploy = New Glass. Telnexa logo border/box removed everywhere
+(header, login, footer, boot splash, TV, admin brand). Live-TV arrow
+hints moved to the top-right corner (small, faded) and the show-info
+banner sits above bottom controls — no more overlap.
+
+**Gemini = media AI, Groq/builtin = text AI:** logo/banner/poster
+generation routes to Gemini (`GEMINI_IMAGE_MODEL`, default
+`gemini-3.1-flash-lite-image`) via logo-maker + `POST /api/ai/image`,
+cached/rate-limited/size-capped, graceful SVG/collage fallback.
+Honest note: Gemini image output is NOT on the free tier (paid key
+needed, ~US$0.02–0.04/image) — see `GEMINI-SETUP.md`. Health flag
+`geminiImageConfigured`.
+
+**Series + fixed daily timing (serial channels only):** stronger title
+parsing (ranges Ep 1778-1780, Hindi एपिसोड/भाग/अध्याय, dates and noise
+words stripped) so episodes group into their series; auto-sync joins
+new episodes automatically. Each series airs one episode per day at a
+fixed slot (scheduleTime respected, else deterministic evening slot,
+collisions avoided), same time daily, Guide badge shows
+"Daily HH:MM". Movie and song/music channels are excluded — rotation
+untouched, no forced slots/grouping.
 
 ## v11.0.2 — UI-perfect audit fix (includes v11.0.1 hero fix; push this one)
 

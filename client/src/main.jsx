@@ -24,10 +24,15 @@ import './v1142.css'; // v11.4.2 ad-free promo
 import './v1143.css'; // v11.4.3 live score/onboarding/ads/KB
 import './v1144.css';
 import './v1145.css'; // v11.4.5 performance
-import './v1146.css'; // v11.4.6 backend security — always last
+import './v1146.css'; // v11.4.6 backend security
+import './v1147.css'; // v11.4.7 in-app confirm/prompt dialog
+import './v1147-glass.css'; // v11.4.7 premium glass design (scoped, rollback-able) — last
+import { ConfirmDialogHost } from './confirmDialog.jsx';
 
 // Warm-up ping (v5.2): fire-and-forget so the free-tier backend starts
 // waking the moment the site opens. No UI effect, errors ignored.
+try { document.documentElement.dataset.design =
+  localStorage.getItem('telnexa_design') === 'classic' ? 'classic' : 'glass'; } catch { /* ignore */ }
 startR2ViewCounter(); // v11.4.1 batched browser Class B estimate
 try { fetch(`${API_BASE}/api/ping`, { cache: 'no-store' }).catch(() => {}); } catch { /* ignore */ }
 
@@ -36,6 +41,7 @@ createRoot(document.getElementById('root')).render(
     <ErrorBoundary>
       <BrowserRouter>
         <App />
+        <ConfirmDialogHost />
       </BrowserRouter>
     </ErrorBoundary>
   </React.StrictMode>,
@@ -54,8 +60,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.6') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.4.6');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.7') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.7');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

@@ -1,0 +1,75 @@
+/* v11.4.7 in-app confirm/prompt dialog (replaces native browser dialogs).
+   Deep petrol-teal glass, cyan accent; phone / tablet / laptop / TV safe. */
+.tnx-dialog-backdrop{
+  position:fixed; inset:0; z-index:9999;
+  display:flex; align-items:center; justify-content:center;
+  padding:16px; box-sizing:border-box;
+  background:rgba(2,14,19,.72);
+  backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+  animation:tnx-dialog-fade .16s ease-out;
+}
+@keyframes tnx-dialog-fade{from{opacity:0}to{opacity:1}}
+.tnx-dialog{
+  width:100%; max-width:440px; box-sizing:border-box;
+  background:linear-gradient(150deg,#0b2f3d,#06222b 70%);
+  border:1px solid rgba(111,220,247,.28);
+  border-radius:20px; padding:22px 22px 18px;
+  box-shadow:0 24px 60px rgba(1,10,14,.6);
+  color:#f4f6f1; font-family:var(--font,system-ui,sans-serif);
+  animation:tnx-dialog-pop .16s ease-out;
+}
+@keyframes tnx-dialog-pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.tnx-dialog--danger{border-color:rgba(242,109,109,.45)}
+.tnx-dialog-msg{
+  margin:0 0 16px; font-size:1rem; line-height:1.5;
+  overflow-wrap:anywhere; white-space:pre-wrap;
+}
+.tnx-dialog-input{
+  width:100%; box-sizing:border-box; margin:0 0 16px;
+  padding:12px 14px; font-size:1rem; color:#f4f6f1;
+  background:rgba(3,20,27,.65);
+  border:1px solid rgba(111,220,247,.35); border-radius:12px; outline:none;
+}
+.tnx-dialog-input:focus{border-color:#38c8f0; box-shadow:0 0 0 3px rgba(56,200,240,.25)}
+.tnx-dialog-actions{display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap}
+.tnx-dialog-btn{
+  min-height:44px; padding:10px 22px; border-radius:12px;
+  font-size:.95rem; font-weight:700; cursor:pointer;
+  font-family:inherit; transition:transform .08s ease, filter .12s ease;
+}
+.tnx-dialog-btn:active{transform:scale(.97)}
+.tnx-dialog-btn:focus-visible{outline:3px solid rgba(56,200,240,.55); outline-offset:2px}
+.tnx-dialog-btn--cancel{
+  background:rgba(126,211,232,.08); color:#cfe9ef;
+  border:1px solid rgba(158,224,242,.3);
+}
+.tnx-dialog-btn--confirm{
+  background:linear-gradient(118deg,#38c8f0,#2ee6c8); color:#032630; border:0;
+}
+.tnx-dialog-btn--confirm.is-danger{
+  background:linear-gradient(118deg,#f26d6d,#e5484d); color:#fff;
+}
+@media (max-width:480px){
+  .tnx-dialog{padding:18px 16px 14px; border-radius:16px}
+  .tnx-dialog-actions{justify-content:stretch}
+  .tnx-dialog-btn{flex:1 1 0}
+}
+@media (min-width:1600px){
+  .tnx-dialog{max-width:560px; padding:30px 30px 24px}
+  .tnx-dialog-msg{font-size:1.2rem}
+  .tnx-dialog-btn{min-height:52px; font-size:1.05rem; padding:12px 30px}
+}
+
+/* v11.4.7 hard fixes: always-visible live score strip */
+.live-score-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px auto;max-width:1560px;padding:10px 16px;border-radius:14px;color:#fff;background:linear-gradient(120deg,#052e22,#0b3b4d 55%,#312e81);border:1px solid rgba(45,212,191,.45);box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:14px}
+.live-score-strip-main{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.live-score-strip-score{font-size:clamp(15px,2.2vw,20px);white-space:normal}
+.live-score-strip-score em{color:#5eead4;font-style:normal}
+.live-score-strip-detail{opacity:.85;font-size:13px}
+.live-score-strip-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.live-score-strip-actions button{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-weight:650;cursor:pointer}
+.sportscore-credit-link{color:#99f6e4;font-size:11px;text-decoration:underline;white-space:nowrap}
+.live-score-strip.empty{opacity:.92}
+.mtv-score-strip--top{position:absolute;top:86px;left:12px;right:12px;pointer-events:auto;z-index:4}
+.mtv-score-strip--top .live-score-strip{margin:0;padding:7px 12px;font-size:13px;border-radius:12px}
+@media(max-width:700px){.live-score-strip{margin:10px;padding:9px 12px}.mtv-score-strip--top{top:96px;left:8px;right:8px}.mtv-score-strip--top .live-score-strip{margin:0}}

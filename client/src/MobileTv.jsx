@@ -7,7 +7,7 @@ import {
   useSubtitleLang, SubtitleOverlay, applyYouTubeSubtitleLang, SUBTITLE_LANGS,
 } from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { AdPlayer, CricketCard, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser, isAdFreeUser, adsOffUser } from './V109.jsx';
+import { AdPlayer, CricketCard, LiveScoreStrip, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser, isAdFreeUser, adsOffUser, backgroundPlayEligible } from './V109.jsx';
 import { mediaSeekTarget } from './backgroundPlay.js';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
@@ -124,6 +124,7 @@ export default function MobileTv({ user }) {
   const ytMountRef = useRef(null);
   const ytPlayerRef = useRef(null);
   const videoRef = useRef(null);
+  const playerBoxRef = useRef(null);
   const hlsRef = useRef(null);
   const hideTimer = useRef(null);
   const tapRef = useRef({ at: 0, x: 0 });
@@ -386,7 +387,9 @@ export default function MobileTv({ user }) {
     const prog = liveProgrammeOf(stateRef.current.channel);
     return prog ? liveOffsetSec(prog, serverNowMs()) : null;
   }, [serverNowMs]);
+  const bgRef = useRef(null);
   const togglePlay = useCallback(() => {
+    if (!stateRef.current.playing) bgRef.current?.arm?.(); /* inside tap: iOS session */
     if (stateRef.current.playing) {
       pause();
       if (isLiveMode(modeRef.current)) setPausedLive(true);
@@ -422,18 +425,39 @@ export default function MobileTv({ user }) {
   }, [liveEdgeSec, seekTo]);
   const bgHidden = useCallback(() => {
     const video = videoRef.current;
-    if (!video || video.paused) return; /* YouTube/embed: no PiP element */
     try {
-      if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
-        video.webkitSetPresentationMode('picture-in-picture');
-      } else if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
-        video.requestPictureInPicture?.().catch(() => {});
+      if (video && !video.paused) {
+        if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+          video.webkitSetPresentationMode('picture-in-picture'); return;
+        }
+        if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
+          video.requestPictureInPicture?.().catch(() => {}); return;
+        }
+      }
+      /* YouTube/embed: no PiP element — try document PiP on the player
+         container where supported (Chrome desktop/Android). */
+      const box = playerBoxRef.current;
+      if (box && window.documentPictureInPicture?.requestWindow
+        && !window.documentPictureInPicture.window) {
+        window.documentPictureInPicture.requestWindow({ width: 420, height: 236 })
+          .then((pipWin) => {
+            const holder = document.createElement('div');
+            holder.style.cssText = 'position:fixed;inset:0;background:#000';
+            pipWin.document.body.style.margin = '0';
+            pipWin.document.body.appendChild(holder);
+            const iframe = box.querySelector('iframe');
+            if (iframe) holder.appendChild(iframe);
+            pipWin.addEventListener('pagehide', () => {
+              if (iframe && box) box.appendChild(iframe);
+            });
+          }).catch(() => {});
       }
     } catch { /* auto-PiP is best-effort; playback continues without it */ }
   }, []);
   const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show),
     position:pos,duration:dur,playbackRate:live?1:speed,onSeek:bgSeek,
     adActive:!adGateOpen||midAd,onResume:bgResume,onHidden:bgHidden});
+  bgRef.current = bg;
   useEffect(()=>{if(!adsOff&&!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
   useEffect(()=>{ if(!adGateOpen || midAd) pause(); },[adGateOpen,midAd,pause]);
   const userSeek = useCallback((seconds) => {
@@ -800,7 +824,7 @@ export default function MobileTv({ user }) {
     if (videoRef.current) videoRef.current.playbackRate = rate;
   };
   const togglePip = async () => {
-    if(!isPremiumUser(user)){showToast('Picture-in-picture is Premium — upgrade in Profile');return}
+    if(!backgroundPlayEligible(user)){showToast('Picture-in-picture is Premium — upgrade in Profile');return}
     const video = videoRef.current;
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
@@ -955,7 +979,7 @@ export default function MobileTv({ user }) {
   return (
     <main ref={rootRef} className={`mtv ${aspect === 'fill' ? 'mtv--fill' : ''} ${controlsOn && !locked ? 'mtv--controls' : ''}`}
       onClickCapture={(e) => { if (e.target.closest('button')) haptic(8); }}>
-      <div className="mtv-media" style={{ filter: `brightness(${brightness}%)` }}>
+      <div ref={playerBoxRef} className="mtv-media" style={{ filter: `brightness(${brightness}%)` }}>
         {type === 'youtube' && show && (
           <div className="mtv-yt"><div ref={ytMountRef} /></div>
         )}
@@ -1067,6 +1091,7 @@ export default function MobileTv({ user }) {
                 aria-expanded={more} onClick={() => setMore((m) => !m)}><Icon d={I.dots} /></button>
             </span>
           </header>
+          <div className="mtv-score-strip mtv-score-strip--top"><LiveScoreStrip /></div>
 
           {more && (
             <div className="mtv-more" role="menu" aria-label="More options">
@@ -1157,6 +1182,9 @@ export default function MobileTv({ user }) {
                 onClick={() => { stopRef.current = true; setMiniPlayer(null); pause(); navigate('/'); }}>
                 <Icon d={I.x} size={18} /> Stop watching
               </button>
+              {bg.enabled && <button type="button" className="mtv-more-item"
+                onClick={() => { bg.arm(); showToast('Background play armed — lock your phone, tap ▶ on lock screen if it pauses'); }}>
+                🎧 Test background play</button>}
               <BackgroundPlayHelp compact />
               <p className="mtv-more-note">
                 {live

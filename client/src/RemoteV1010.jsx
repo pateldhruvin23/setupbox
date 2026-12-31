@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import QRCode from 'qrcode';
 import { api, getSocket } from './api.js';
 
@@ -296,7 +297,7 @@ export function AdvancedRemote({ user, tvId, tvs, channels, isOwner, command, se
               {!data.devices.length && <p className="muted small">No devices yet — pair a phone to see it here.</p>}
             </div>
             <button type="button" className="btn btn-danger-ghost btn-sm"
-              onClick={() => { if (window.confirm('Revoke ALL remote phones/guests and rotate pairing code?')) act(() => api(`/api/tvs/${tvId}/devices/revoke-all`, { method: 'POST', body: {} }), 'All remotes revoked 🔐'); }}>
+              onClick={async () => { if (await confirmDialog('Revoke ALL remote phones/guests and rotate pairing code?')) act(() => api(`/api/tvs/${tvId}/devices/revoke-all`, { method: 'POST', body: {} }), 'All remotes revoked 🔐'); }}>
               Revoke all remotes
             </button>
           </div>

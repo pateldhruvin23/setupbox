@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link } from 'react-router-dom';
 import { api, API_BASE, getToken } from './api.js';
 import { fileToDataUrl } from './upload.js';
@@ -670,7 +671,7 @@ export function LeaveTab({ setError, setNotice }) {
   const [holiday, setHoliday] = useState({ date: '', name: '' });
   if (!data) return <div className="adm-skel" />;
   const decide = async (r, approve) => {
-    const note = window.prompt(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
+    const note = await promptDialog(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
     try {
       await api(`/api/admin/v9/leave/${r.id}/decide`, { method: 'PATCH', body: { approve, note } });
       setNotice(approve ? 'Leave approved.' : 'Leave rejected.'); reload();
@@ -1160,7 +1161,7 @@ export function KbTab({ setError, setNotice, can }) {
                   tags: (a.tags || []).join(', '), pinned: !!a.pinned, body: a.body,
                 })}>Edit</button>
                 <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
-                  if (!window.confirm(`Delete "${a.title}"?`)) return;
+                  if (!await confirmDialog(`Delete "${a.title}"?`)) return;
                   await api(`/api/admin/v9/kb/${a.id}`, { method: 'DELETE' }).catch(setError); reload();
                 }}>Delete</button>
               </>)}
@@ -1417,7 +1418,7 @@ export function FilesTab({ setError, setNotice, me }) {
                 <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
                   style={{ marginLeft: 8 }}
                   onClick={async () => {
-                    if (!window.confirm(`Delete folder "${folder.name}" and its files?`)) return;
+                    if (!await confirmDialog(`Delete folder "${folder.name}" and its files?`)) return;
                     await api(`/api/admin/v9/files/folders/${folder.id}`, { method: 'DELETE' }).catch(setError);
                     reload();
                   }}>Delete folder</button>
@@ -1464,7 +1465,7 @@ export function AttendanceControlTab({ setError, setNotice }) {
   const [editing, setEditing] = useState(null);
   if (!data) return <div className="adm-skel" />;
   const clockAct = async (userId, action) => {
-    const reason = window.prompt(`Reason for admin ${action} (audit log)`) || '';
+    const reason = await promptDialog(`Reason for admin ${action} (audit log)`) || '';
     try {
       await api('/api/admin/v9/attendance/manage/clock', {
         method: 'POST', body: { userId, action, reason },

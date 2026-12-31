@@ -4,6 +4,7 @@
  * name writer, auto-refresh planning and premium builder. Pure where
  * possible; network only in callAiBrain with injected fetch for tests. */
 const v10 = require('./v10');
+const geminiImage = require('./geminiImage');
 const { clean, clampInt, titleCase } = v10;
 
 const DEFAULT_GEMINI_MODEL='gemini-3.8-flash';
@@ -21,7 +22,10 @@ function aiProviders(env=process.env){
 const aiStatus=(env=process.env)=>({engine:aiProviders(env).length?`builtin+${aiProviders(env)[0].id}`:'builtin',
  label:aiProviders(env).length?`Telnexa AI (${aiProviders(env)[0].label} + built-in fallback)`:'Telnexa AI (built-in)',
  providers:aiProviders(env).map(p=>({id:p.id,label:p.label,model:p.model,configured:true})),
- geminiConfigured:!!env.GEMINI_API_KEY,groqConfigured:!!env.GROQ_API_KEY,openaiConfigured:!!env.OPENAI_API_KEY});
+ geminiConfigured:!!env.GEMINI_API_KEY,groqConfigured:!!env.GROQ_API_KEY,openaiConfigured:!!env.OPENAI_API_KEY,
+ // v11.4.7 provider split: Gemini = media/image, Groq/builtin = text/other.
+ geminiImageConfigured:geminiImage.geminiImageConfigured(env),
+ mediaAi:geminiImage.mediaAiStatus(env).media,textAi:geminiImage.mediaAiStatus(env).text});
 
 function parseJsonText(text){const s=String(text||'');const a=s.indexOf('{'),b=s.lastIndexOf('}');if(a<0||b<=a)return null;try{return JSON.parse(s.slice(a,b+1));}catch{return null;}}
 async function fetchJson(fetchImpl,url,opts,timeoutMs=7000){
@@ -35,20 +39,21 @@ async function callAiBrain(idea,opts={},deps={}){
  const env=deps.env||process.env, fetchImpl=deps.fetchImpl||globalThis.fetch;
  if(!fetchImpl) return null;
  const prompt=BRAIN_PROMPT(idea,opts), timeout=clampInt(env.AI_TIMEOUT_MS,2000,20000,7000);
- // Gemini first (free tier), then Groq, then OpenAI-compatible.
+ // v11.4.7 split: text/other AI = Groq first, Gemini text only as fallback
+ // (Gemini's job is media/image generation), then OpenAI-compatible.
+ if(env.GROQ_API_KEY){
+  try{const data=await fetchJson(fetchImpl,'https://api.groq.com/openai/v1/chat/completions',
+   {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.GROQ_API_KEY}`},
+    body:JSON.stringify({model:env.GROQ_MODEL||DEFAULT_GROQ_MODEL,temperature:.7,response_format:{type:'json_object'},messages:[{role:'system',content:'Reply JSON only.'},{role:'user',content:prompt}]})},timeout);
+   const parsed=parseJsonText(data.choices?.[0]?.message?.content);if(parsed)return{...parsed,_provider:'groq'};
+  }catch{/* fallback */}
+ }
  if(env.GEMINI_API_KEY){
   try{const model=env.GEMINI_MODEL||DEFAULT_GEMINI_MODEL;
    const data=await fetchJson(fetchImpl,`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.7,responseMimeType:'application/json'}})},timeout);
    const parsed=parseJsonText(data.candidates?.[0]?.content?.parts?.map(p=>p.text).join(''));
    if(parsed)return{...parsed,_provider:'gemini'};
-  }catch{/* fallback */}
- }
- if(env.GROQ_API_KEY){
-  try{const data=await fetchJson(fetchImpl,'https://api.groq.com/openai/v1/chat/completions',
-   {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${env.GROQ_API_KEY}`},
-    body:JSON.stringify({model:env.GROQ_MODEL||DEFAULT_GROQ_MODEL,temperature:.7,response_format:{type:'json_object'},messages:[{role:'system',content:'Reply JSON only.'},{role:'user',content:prompt}]})},timeout);
-   const parsed=parseJsonText(data.choices?.[0]?.message?.content);if(parsed)return{...parsed,_provider:'groq'};
   }catch{/* fallback */}
  }
  if(env.OPENAI_API_KEY){

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { api } from './api.js';
 
 /** v11.2 Studio tools: duplicate preview (never auto-delete) +
@@ -66,8 +67,8 @@ export default function StudioToolsV112({ channel, onChanged }) {
   const checkDup = () => run('dup', async () => {
     setDup(await api(`/api/channels/${channel.id}/duplicates`));
   });
-  const removeDup = () => {
-    if (!window.confirm(`Remove ${dup.duplicateCount} duplicate show(s)? First copy of each stays.`)) return;
+  const removeDup = async () => {
+    if (!await confirmDialog(`Remove ${dup.duplicateCount} duplicate show(s)? First copy of each stays.`)) return;
     run('remove', async () => {
       const d = await api(`/api/channels/${channel.id}/duplicates/remove`,
         { method: 'POST', body: { confirm: true } });

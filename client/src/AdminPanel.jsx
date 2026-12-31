@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { api, API_BASE, getToken } from './api.js';
 import { fmtNum, fmtWatchTime } from './v6.js';
@@ -421,8 +422,8 @@ function UsersTab({ setError, setNotice, me, can }) {
                         {can('users.ban') && !locked && (
                           <button type="button" disabled={isSelf}
                             className={`adm-btn adm-btn--sm ${u.banned ? '' : 'adm-btn--danger'}`}
-                            onClick={() => {
-                              if (u.banned || window.confirm(`Ban ${u.email}? They will not be able to sign in.`)) {
+                            onClick={async () => {
+                              if (u.banned || await confirmDialog(`Ban ${u.email}? They will not be able to sign in.`)) {
                                 patch(u, { banned: !u.banned }, `${u.email} ${u.banned ? 'unbanned' : 'banned'}.`);
                               }
                             }}>{u.banned ? 'Unban' : 'Ban'}</button>
@@ -441,9 +442,9 @@ function UsersTab({ setError, setNotice, me, can }) {
                           <select className="adm-input" style={{ width: 'auto', minHeight: 32, padding: '4px 30px 4px 10px' }}
                             aria-label={`Role for ${u.email}`}
                             value={isSuper ? 'super_admin' : u.role}
-                            onChange={(e) => {
+                            onChange={async (e) => {
                               const role = e.target.value;
-                              if (window.confirm(`Change ${u.email} to ${roleLabel(role)}?`)) {
+                              if (await confirmDialog(`Change ${u.email} to ${roleLabel(role)}?`)) {
                                 patch(u, { role }, `${u.email} is now ${roleLabel(role)}.`);
                               } else load(q.trim());
                             }}>
@@ -471,8 +472,8 @@ function UsersTab({ setError, setNotice, me, can }) {
                         )}
                         {can('users.delete') && !locked && !isSuper && (
                           <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" disabled={isSelf}
-                            onClick={() => {
-                              if (window.confirm(`Permanently delete ${u.email} and their channels? This cannot be undone.`)) {
+                            onClick={async () => {
+                              if (await confirmDialog(`Permanently delete ${u.email} and their channels? This cannot be undone.`)) {
                                 act(() => api(`/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.email} deleted.`);
                               }
                             }}>Delete</button>
@@ -589,8 +590,8 @@ function ChannelsTab({ setError, setNotice, can }) {
                       )}
                       {can('channels.delete') && (
                         <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
-                          onClick={() => {
-                            if (window.confirm(`Permanently delete channel “${c.name}”? This cannot be undone.`)) {
+                          onClick={async () => {
+                            if (await confirmDialog(`Permanently delete channel “${c.name}”? This cannot be undone.`)) {
                               act(() => api(`/api/admin/channels/${c.id}`, { method: 'DELETE' }), `“${c.name}” deleted.`);
                             }
                           }}>Delete</button>
@@ -624,7 +625,7 @@ function AnnouncementsTab({ setError, setNotice }) {
   const [sent, setSent] = useState([]);
   const submit = async (e) => {
     e.preventDefault();
-    if (!window.confirm('Send this announcement to everyone with announcements enabled?')) return;
+    if (!await confirmDialog('Send this announcement to everyone with announcements enabled?')) return;
     setBusy(true); setError(null); setNotice('');
     try {
       const payload = { title: form.title.trim(), body: form.body.trim(), target: form.target };
@@ -903,8 +904,8 @@ function EmployeesTab({ setError, setNotice }) {
                             {u.staffSuspended ? 'Restore' : 'Suspend'}
                           </button>
                           <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
-                            onClick={() => {
-                              if (window.confirm(`Remove ${u.email} as an employee? Their account stays as a normal user.`)) {
+                            onClick={async () => {
+                              if (await confirmDialog(`Remove ${u.email} as an employee? Their account stays as a normal user.`)) {
                                 act(() => api(`/api/admin/employees/${u.id}`, { method: 'DELETE' }),
                                   `${u.email} is no longer an employee.`);
                               }

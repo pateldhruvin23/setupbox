@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = {
   },
   uploader: { approvalRequired: false },
   v111: { commandPalette:true,myList:true,onboarding:true,offlineBanner:true,jumpBackIn:true,installPrompt:true },
+  ui: { design: 'glass' },
   v109: { cricket:true,takeover:true,trailerMaker:true,ads:true,catchupPreviews:true,backgroundPlay:true,liveInfoBox:true,premiumAdFree:true,adApprovalRequired:false,adPer1000Gbp:5,adPerDayGbp:10,adFrequencyCapPerHour:3,adSkipAfterSec:5 },
 };
 
@@ -71,8 +72,15 @@ function publish(config) {
       uploader: { ...DEFAULT_SETTINGS.uploader, ...(config.settings?.uploader || {}) },
       v109: { ...DEFAULT_SETTINGS.v109, ...(config.settings?.v109 || {}) },
       v111: { ...DEFAULT_SETTINGS.v111, ...(config.settings?.v111 || {}) },
+      ui: { ...DEFAULT_SETTINGS.ui, ...(config.settings?.ui || {}) },
     },
   };
+  // v11.4.7 design rollback: glass (new) | classic (previous look).
+  try {
+    const design = cache.settings.ui?.design === 'classic' ? 'classic' : 'glass';
+    document.documentElement.dataset.design = design;
+    localStorage.setItem('telnexa_design', design);
+  } catch { /* non-browser */ }
   for (const fn of listeners) fn(cache);
 }
 

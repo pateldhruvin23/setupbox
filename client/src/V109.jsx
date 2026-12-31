@@ -1,14 +1,48 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link } from 'react-router-dom';
 import { api, getSocket, getDeviceId } from './api.js';
 import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { backgroundPlayState, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS } from './backgroundPlay.js';
+import { backgroundPlayState, backgroundPlayEligibility, isPremiumUser as isPremiumUserBg, isAdFreeUser as isAdFreeUserBg, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS, SILENT_AUDIO_DATA_URI } from './backgroundPlay.js';
+import { SPORT_ICONS, SCORE_POLL_MS, SCORE_RETRY_MS, matchDetailLine, pickTopMatch, scoreStripState, scoreLine } from './liveScoreStrip.js';
 
-export const isPremiumUser=(u)=>!!(u?.isPremium||u?.premium?.active||(u?.premium?.until&&new Date(u.premium.until)>new Date()));
+export const isPremiumUser=isPremiumUserBg;
 /* v11.4.2: ad-free promo benefit — ads off only, NOT Premium. */
-export const isAdFreeUser=(u)=>!!(u?.isAdFree||u?.adFree?.active||((u?.adFreeUntil||u?.adFree?.until)&&new Date(u.adFreeUntil||u.adFree.until)>new Date()));
+export const isAdFreeUser=isAdFreeUserBg;
 export const adsOffUser=(u)=>isPremiumUser(u)||isAdFreeUser(u);
+/* v11.4.7: ONE background-play eligibility rule (Premium OR ad-free
+   OR staff) shared by player, Profile panel and PiP. */
+export const backgroundPlayEligible=(u)=>backgroundPlayEligibility(u).eligible;
+
+/* v11.4.7 keep-alive audio session: a near-silent looping <audio>
+   started from the user's own play tap holds the iOS audio session,
+   so lock-screen controls appear and playback survives screen lock.
+   Inaudible (silent samples, volume 0.001); stopped on intentional
+   pause / stop / unmount. Free users never start it. */
+let keepAliveEl=null;
+export function startKeepAlive(){
+ try{
+  if(typeof document==='undefined')return false;
+  if(!keepAliveEl){
+    keepAliveEl=document.createElement('audio');
+    keepAliveEl.src=SILENT_AUDIO_DATA_URI;
+    keepAliveEl.loop=true;keepAliveEl.preload='auto';
+    keepAliveEl.setAttribute('playsinline','');
+    keepAliveEl.setAttribute('aria-hidden','true');
+    keepAliveEl.style.display='none';
+    document.body.appendChild(keepAliveEl);
+  }
+  keepAliveEl.volume=0.001;
+  const r=keepAliveEl.play();
+  if(r&&r.catch)r.catch(()=>{});
+  return true;
+ }catch{return false}
+}
+export function stopKeepAlive(){
+ try{keepAliveEl?.pause();if(keepAliveEl)keepAliveEl.currentTime=0;}catch{}
+}
+export const keepAlivePlaying=()=>!!(keepAliveEl&&!keepAliveEl.paused);
 export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSeek,onStop,position,duration,playbackRate,playing}={}){
  try{
   if(!('mediaSession'in navigator))return;
@@ -31,14 +65,14 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
  const settings=useGlobalSettings();const[upsell,setUpsell]=useState(false);const[returned,setReturned]=useState('');
  const pref=typeof localStorage!=='undefined'?localStorage.getItem('stb_background_play')||'on':'on';
  const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
- const premium=state.premium;const enabled=state.active;
+ const premium=state.premium;const eligible=state.eligible;const enabled=state.active;
  const hiddenAt=useRef(0);const wasPlaying=useRef(false);const userPaused=useRef(false);
  const retryTimers=useRef([]);
  const meta=mediaSessionTitle({showTitle:title,channelName:artist});
  /* Latest callbacks/values in refs: lock-screen handlers registered
     once must never call a stale play/pause or read a stale gate. */
  const liveRef=useRef({});
- liveRef.current={play,pause,onSeek,onResume,onHidden,enabled,premium,playing,adActive,position,duration,playbackRate,meta,artwork};
+ liveRef.current={play,pause,onSeek,onResume,onHidden,enabled,premium,eligible,playing,adActive,position,duration,playbackRate,meta,artwork};
  const retryPlay=()=>{
    retryTimers.current.forEach(clearTimeout);retryTimers.current=[];
    RESUME_RETRY_DELAYS_MS.forEach((ms)=>{retryTimers.current.push(setTimeout(()=>{
@@ -50,13 +84,25 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
  };
  const handlers={
    onPlay:()=>{const L=liveRef.current;if(!L.enabled||L.adActive){try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}return;}
-     userPaused.current=false;L.onResume?.();retryPlay();},
-   onPause:()=>{userPaused.current=true;retryTimers.current.forEach(clearTimeout);
+     userPaused.current=false;startKeepAlive();L.onResume?.();retryPlay();},
+   onPause:()=>{userPaused.current=true;retryTimers.current.forEach(clearTimeout);stopKeepAlive();
      try{liveRef.current.pause?.();}catch{}
      try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}},
    onSeek:(action,details)=>{const L=liveRef.current;if(!L.enabled||L.adActive)return;L.onSeek?.(action,details||{});},
  };
  const handlersRef=useRef(handlers);handlersRef.current=handlers;
+ /* arm(): call synchronously inside the user's play tap so the
+    keep-alive audio + MediaSession start inside the gesture (iOS
+    requires this); the playing effect below is the backstop. */
+ const arm=()=>{if(enabled&&!adActive){startKeepAlive();
+   const h=handlersRef.current;
+   setMediaSession({...meta,artwork,playing:true,position,duration,playbackRate,
+     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});}};
+ useEffect(()=>{
+   try{window.__telnexaVideoPlaying=!!(playing&&!adActive);}catch{}
+   if(playing&&enabled&&!adActive&&!userPaused.current)startKeepAlive();
+   if(!playing&&userPaused.current)stopKeepAlive();
+ },[playing,enabled,adActive]); // eslint-disable-line
  /* Metadata + handlers + playbackState, playing or paused (but never
     claim the session during an ad — the ad is not the show). */
  useEffect(()=>{
@@ -80,11 +126,12 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
      if(hiddenAt.current)return; /* visibility + pagehide both fire */
      hiddenAt.current=Date.now();wasPlaying.current=!!liveRef.current.playing;
      const L=liveRef.current;
-     const action=visibilityAction({hidden:true,playing:L.playing,premium:L.premium,enabled:L.enabled,adActive:L.adActive});
+     const action=visibilityAction({hidden:true,playing:L.playing,premium:L.premium,eligible:L.eligible,enabled:L.enabled,adActive:L.adActive});
      if(action==='keep'){
        const h=handlersRef.current;
        setMediaSession({...L.meta,artwork:L.artwork,playing:true,position:L.position,duration:L.duration,playbackRate:L.playbackRate,
          onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});
+       startKeepAlive();retryPlay(); /* fight the iOS lock pause */
        L.onHidden?.(); /* custom sources: auto picture-in-picture */
      }else if(action==='pause'||action==='pause-upsell'){
        try{L.pause?.();}catch{}
@@ -94,8 +141,8 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
    const onShown=()=>{
      if(!hiddenAt.current)return;
      const L=liveRef.current;
-     const toast=backgroundReturnToast({hiddenAt:hiddenAt.current,wasPlaying:wasPlaying.current,premium:L.premium,enabled:L.enabled});
-     const action=visibilityAction({hidden:false,wasPlaying:wasPlaying.current,premium:L.premium,enabled:L.enabled,adActive:L.adActive});
+     const toast=backgroundReturnToast({hiddenAt:hiddenAt.current,wasPlaying:wasPlaying.current,premium:L.premium,eligible:L.eligible,enabled:L.enabled});
+     const action=visibilityAction({hidden:false,wasPlaying:wasPlaying.current,premium:L.premium,eligible:L.eligible,enabled:L.enabled,adActive:L.adActive});
      hiddenAt.current=0;wasPlaying.current=false;
      if(toast){setReturned(toast);setTimeout(()=>setReturned(''),6000);}
      /* Auto-resume: live resync first, then retry play (iOS often
@@ -110,13 +157,14 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
    return()=>{document.removeEventListener('visibilitychange',onVis);
      window.removeEventListener('pagehide',onHidden);
      window.removeEventListener('pageshow',onShown);
-     retryTimers.current.forEach(clearTimeout);};
+     retryTimers.current.forEach(clearTimeout);stopKeepAlive();
+     try{window.__telnexaVideoPlaying=false;}catch{}};
  },[]); // eslint-disable-line
  const notice=<>
    {returned&&<div className="v11-bg-toast" role="status">▶ {returned} — Background Play is ON. <button type="button" aria-label="Dismiss" onClick={()=>setReturned('')}>✕</button></div>}
    {upsell&&<div className="v109-upsell" role="alert">⏸ Paused — screen-off/background play is a <b>Premium</b> feature. <Link to="/profile">Go Premium</Link> <button type="button" aria-label="Dismiss" onClick={()=>setUpsell(false)}>✕</button></div>}
  </>;
- return{premium,enabled,state,upsell,setUpsell,returned,notice};}
+ return{premium,eligible,enabled,state,upsell,setUpsell,returned,notice,arm};}
 
 export function BackgroundPlayHelp({compact}={}){
  return <div className="v1131-bg-help" role="note" aria-label="Background play help">
@@ -139,10 +187,11 @@ export function BackgroundPlayPanel({user}){
  const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
  const supported=typeof navigator!=='undefined'&&'mediaSession'in navigator;
  const runTest=()=>{
+   if(state.active)startKeepAlive(); /* inside this tap: holds iOS session */
    setMediaSession({title:'Telnexa background play test',artist:'Telnexa',album:'Telnexa',artwork:'/icon-512.png'});
    try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='playing';}catch{}
    setTestMsg(state.active
-     ? 'Test ready: play any channel in Watch, then lock your phone or switch apps. The lock screen should show the show title and sound should keep playing. Come back and Telnexa will toast “Played in background …”.'
+     ? 'Test running: background session is armed. Now play any channel in Watch, then lock your phone — tap ▶ on the lock screen if it pauses. Sound should keep playing; come back and Telnexa will toast “Played in background …”.'
      : state.state==='locked'
        ? 'You are on Free, so Watch will pause when the screen locks and show the Premium upsell — that is the test result for Free. Go Premium above, then repeat: play, lock screen, sound continues.'
        : 'Background Play is off, so Watch will pause when the screen locks. Turn it on above, play a channel, lock the screen — sound should continue.');
@@ -157,9 +206,9 @@ export function BackgroundPlayPanel({user}){
     <li>Return to Telnexa — you will see “Played in background …”.</li>
   </ol>
   <BackgroundPlayHelp />
-  <label className="v11-bg-toggle"><input type="checkbox" checked={pref!=='off'} disabled={!state.premium}
+  <label className="v11-bg-toggle"><input type="checkbox" checked={pref!=='off'} disabled={!state.eligible}
     onChange={e=>{const v=e.target.checked?'on':'off';setPref(v);try{localStorage.setItem('stb_background_play',v)}catch{}}} />
-    Background play {state.premium?'(Premium)':'(Premium feature — Free pauses off-screen)'}</label>
+    Background play {state.eligible?`(${state.reason==='staff'?'Staff':state.reason==='ad-free'?'Ad-free':'Premium'})`:'(Premium feature — Free pauses off-screen)'}</label>
   <div className="row">
     <button type="button" className="btn btn-primary" onClick={runTest}>Test background play</button>
     <Link className="btn btn-glass" to="/watch">Open Watch to test</Link>
@@ -169,16 +218,76 @@ export function BackgroundPlayPanel({user}){
  </section>;
 }
 
-const SPORT_ICONS={cricket:'🏏',football:'⚽',tennis:'🎾',badminton:'🏸',hockey:'🏑',kabaddi:'🤼',basketball:'🏀',volleyball:'🏐','table-tennis':'🏓',golf:'⛳',motorsport:'🏎️',other:'🏆'};
-export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);const[ss,setSs]=useState(null);const settings=useGlobalSettings();
- const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setSs(d.sportScore||null)}).catch(()=>{});
- useEffect(()=>{if(settings?.v109?.cricket===false)return;load();const s=getSocket();const on=()=>load();s?.on('live-score:updated',on);s?.on('cricket:updated',on);s?.on('live-score:reaction',on);s?.on('cricket:reaction',on);return()=>{s?.off('live-score:updated',on);s?.off('cricket:updated',on);s?.off('live-score:reaction',on);s?.off('cricket:reaction',on)}},[]);
- if(settings?.v109?.cricket===false||!matches.length)return null;
- const m=matches.find(x=>x.id===sel)||matches.find(x=>x.status==='live')||matches[0];
+export function LiveScoreCard({compact,strip}){
+ const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);
+ const[ss,setSs]=useState(null);const[loaded,setLoaded]=useState(false);
+ const settings=useGlobalSettings();
+ const enabled=settings?.v109?.cricket!==false;
+ useEffect(()=>{
+   if(!enabled)return;
+   let dead=false;let retry=null;
+   const load=()=>api('/api/live-score/matches')
+     .then(d=>{if(dead)return;setMatches(d.matches||[]);setSs(d.sportScore||null);setLoaded(true);})
+     .catch(()=>{if(dead)return;setLoaded(true);
+       clearTimeout(retry);retry=setTimeout(load,SCORE_RETRY_MS);});
+   load();
+   const s=getSocket();const on=()=>load();
+   s?.on('live-score:updated',on);s?.on('cricket:updated',on);
+   s?.on('live-score:reaction',on);s?.on('cricket:reaction',on);
+   /* Polling fallback: socket alone left the score invisible when it
+      dropped. 30s while visible only (quota-saver friendly). */
+   const iv=setInterval(()=>{if(!document.hidden)load();},SCORE_POLL_MS);
+   const onVis=()=>{if(!document.hidden)load();};
+   document.addEventListener('visibilitychange',onVis);
+   return()=>{dead=true;clearInterval(iv);clearTimeout(retry);
+     document.removeEventListener('visibilitychange',onVis);
+     s?.off('live-score:updated',on);s?.off('cricket:updated',on);
+     s?.off('live-score:reaction',on);s?.off('cricket:reaction',on);};
+ },[enabled]); // eslint-disable-line
+ const m=pickTopMatch(matches,sel);
+ /* Lock-screen score without needing Follow: claim MediaSession
+    metadata for the top live match ONLY when no video is playing
+    (or the user follows it) so we never fight the player's session. */
+ const topKey=m?`${m.id}:${m.scoreA}:${m.scoreB}:${m.following?'f':''}`:'';
+ useEffect(()=>{
+   if(!m||m.status!=='live')return;
+   let videoPlaying=false;
+   try{videoPlaying=!!window.__telnexaVideoPlaying;}catch{}
+   if(videoPlaying&&!m.following)return;
+   setMediaSession({title:`${m.icon||SPORT_ICONS[m.sport]||'🏆'} ${scoreLine(m)}`,
+     artist:`${m.competition||'Live Score'} · Telnexa`,album:'Telnexa Live Score',
+     artwork:'/icon-512.png',playing:!!m.following});
+ },[topKey]); // eslint-disable-line
+ if(!enabled)return null;
+ const credit=(ss?.enabled||matches.some(x=>x.source==='sportscore'))
+   ?<a className="sportscore-credit-link" href="https://sportscore.com/" target="_blank" rel="noopener">Powered by SportScore</a>:null;
+ const state=scoreStripState({matches,enabled});
+ if(state.kind!=='live'||!m){
+   return <section className={`live-score-strip empty ${strip?'strip':''}`} aria-label="Live score">
+     <span className="live-score-strip-main">🏆 <strong>Live Score</strong>
+       <span className="live-score-strip-detail">{loaded?'No live match right now — scores appear here automatically.':'Loading scores…'}</span></span>
+     {credit}</section>;
+ }
  const live=m.status==='live';
- const react=e=>api(`/api/live-score/matches/${m.id}/react`,{method:'POST',body:{emoji:e}}).then(load).catch(()=>{});
- const follow=()=>api(`/api/live-score/matches/${m.id}/follow`,{method:'POST',body:{}}).then(d=>{if(d.following&&m.mediaSession)setMediaSession({...m.mediaSession,artwork:'/icon-512.png'});load()}).catch(()=>{});
- const detail=[m.competition||m.format,m.sport==='cricket'&&m.overs?`${m.overs} overs`:null,m.clock,m.period,m.summary].filter(Boolean).join(' · ');
+ const react=e=>api(`/api/live-score/matches/${m.id}/react`,{method:'POST',body:{emoji:e}}).catch(()=>{});
+ const follow=()=>api(`/api/live-score/matches/${m.id}/follow`,{method:'POST',body:{}})
+   .then(d=>{if(d.following)setMediaSession({title:`${m.icon||'🏆'} ${scoreLine(m)}`,
+     artist:`${m.competition||'Live Score'} · Telnexa`,album:'Telnexa Live Score',artwork:'/icon-512.png',playing:true});})
+   .catch(()=>{});
+ const detail=matchDetailLine(m);
+ if(strip){
+   return <section className="live-score-strip" aria-label="Live score">
+     <span className="live-score-strip-main">
+       <span>{m.icon||SPORT_ICONS[m.sport]||'🏆'} <strong>LIVE SCORE</strong>
+       {live?<em className="live-badge"><i/>LIVE</em>:<em className="live-status">{m.status}</em>}</span>
+       <strong className="live-score-strip-score">{m.teamA} {m.scoreA||'—'} <em>vs</em> {m.teamB} {m.scoreB||'—'}</strong>
+       {detail&&<span className="live-score-strip-detail">{detail}</span>}
+     </span>
+     <span className="live-score-strip-actions">
+       <button type="button" onClick={follow}>{m.following?'🔔 Following':'Follow'}</button>
+       {credit}</span>
+   </section>;
+ }
  return <section className={`v109-cricket live-score ${compact?'compact':''}`} aria-label="Live score">
   <div className="v109-cricket-head"><span>{m.icon||SPORT_ICONS[m.sport]||'🏆'} LIVE SCORE {live?<em className="live-badge"><i/>LIVE</em>:<em className="live-status">{m.status}</em>}</span><button onClick={follow}>{m.following?'🔔 Following':'Follow score'}</button></div>
   {matches.length>1&&<div className="live-score-tabs" role="tablist" aria-label="Matches">{matches.slice(0,6).map(x=><button key={x.id} role="tab" aria-selected={x.id===m.id} className={x.id===m.id?'on':''} onClick={()=>setSel(x.id)}>{x.icon||SPORT_ICONS[x.sport]||'🏆'} {x.teamA} v {x.teamB}{x.status==='live'?' •':''}</button>)}</div>}
@@ -186,10 +295,11 @@ export function LiveScoreCard({compact}){const[matches,setMatches]=useState([]);
   {detail&&<p className="live-score-detail">{detail}</p>}
   {!compact&&<><div className="v109-reactions">{['🔥','👏','😱','❤️',m.icon||'🏆'].map(e=><button key={e} onClick={()=>react(e)}>{e} {m.reactions?.[e]||0}</button>)}</div>
   <ul>{(m.ballByBall||[]).slice(-4).reverse().map((b,i)=><li key={i}><b>{b.over}</b> {b.text}</li>)}</ul>
-  <small>Realtime score — updates instantly when admin/API updates it. Follow = lock-screen score + big-moment notifications.</small></>}
-  {(ss?.enabled||matches.some(x=>x.source==='sportscore'))&&<p className="sportscore-credit"><a href="https://sportscore.com/" target="_blank" rel="noopener">Powered by SportScore</a></p>}
+  <small>Realtime score — updates automatically. Lock screen shows the score; Follow adds big-moment notifications.</small></>}
+  {credit&&<p className="sportscore-credit">{credit}</p>}
  </section>;}
 export const CricketCard=LiveScoreCard;
+export const LiveScoreStrip=()=> <LiveScoreCard strip />;
 export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[hide,setHide]=useState(false);const settings=useGlobalSettings();
  useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(()=>{if(!document.hidden)load()},60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
  if(!t||hide||sessionStorage.getItem(`takeover-${t.id}`))return null;
@@ -216,7 +326,12 @@ export function TrailerMaker({channel,shows}){const[plan,setPlan]=useState(null)
  {plan&&<><button onClick={download}>⬇ Download WebM</button> <a target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`▶️ ${channel.name} on Telnexa — ${plan.tagline}`)}`}>Share WhatsApp</a> <button onClick={()=>navigator.clipboard?.writeText(`${channel.name} on Telnexa`)}>Copy</button></>}
  <canvas ref={canvasRef} width="1280" height="720" hidden/>{msg&&<p>{msg}</p>}</section>;}
 
-export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const done=useRef(false);const serveRef=useRef({});const countedRef=useRef(false);
+export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const[videoError,setVideoError]=useState(false);const done=useRef(false);const serveRef=useRef({});const countedRef=useRef(false);
+ // v11.4.7: uploaded creatives are stored as data: URLs; play them via a
+ // blob URL (CSP media-src now allows data: too) so the player never
+ // shows black. Revoked when the ad changes/unmounts.
+ const videoSrc=useMemo(()=>{const u=ad?.mediaType==='video'?ad.mediaUrl:'';if(!u||!u.startsWith('data:video'))return u||'';try{const comma=u.indexOf(',');const mime=(u.slice(5,comma).split(';')[0])||'video/mp4';const bin=atob(u.slice(comma+1));const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return URL.createObjectURL(new Blob([bytes],{type:mime}))}catch{return u}},[ad?.mediaUrl,ad?.mediaType]);
+ useEffect(()=>()=>{if(videoSrc&&videoSrc.startsWith('blob:'))URL.revokeObjectURL(videoSrc)},[videoSrc]);
  const sendEvent=(type,extra={})=>{if(!ad)return;api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type,deviceId:getDeviceId(),serveToken:serveRef.current.serveToken,variant:serveRef.current.variant,watchSec:elapsed,visible:document.visibilityState==='visible',...extra}}).catch(()=>{})};
  useEffect(()=>{const t=setTimeout(()=>{if(!done.current){done.current=true;onDone?.()}},8000);api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){serveRef.current={serveToken:d.serveToken,variant:d.variant};setAd(d.ad);setSkipAfter(d.skipAfterSec??5)}else onDone?.()}).catch(()=>onDone?.()).finally(()=>clearTimeout(t));return()=>clearTimeout(t)},[]);
  // Viewable impression only: player visible for at least 2 seconds.
@@ -226,7 +341,7 @@ export function AdPlayer({placement='preroll',channelId,category,onDone}){const[
  if(!ad)return <div className="v109-ad v109-ad-loading" role="status" aria-busy="true"><div className="v109-ad-house">Loading…<br/><strong>Your video will start in a moment</strong></div></div>;const bumper=ad.format==='bumper';const canSkip=!bumper&&elapsed>=skipAfter;const dur=bumper?6:30;
  if(elapsed>=dur)setTimeout(()=>finish('complete'),0);
  const remaining=Math.max(0,Math.ceil(dur-elapsed));
- return <div className="v109-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first"><div className="v109-ad-media">{ad.mediaType==='video'?<video src={ad.mediaUrl} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')}/>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>
+ return <div className="v109-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first"><div className="v109-ad-media">{ad.mediaType==='video'&&!videoError?<video src={videoSrc} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')} onError={()=>setVideoError(true)}/>:ad.mediaType==='video'?<div className="v109-ad-house">{ad.title}<br/><strong>{ad.business||'Telnexa'}</strong></div>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>
  <div className="v109-ad-bar"><span>Ad · {ad.title} <small title="Shown because this advertiser targeted this channel/category/audience">Why this ad?</small><br/><strong>Your video will start after ad · {remaining}s</strong></span>
  <button onClick={()=>setMuted(!muted)}>{muted?'🔇':'🔊'}</button>{ad.ctaUrl&&<a href={ad.ctaUrl} target="_blank" rel="noreferrer" onClick={()=>sendEvent('click')}>{ad.ctaText||'Learn more'} ↗</a>}
  {canSkip?<button className="v109-skip" onClick={()=>finish('skip')}>Skip Ad ⏭</button>:<span>{bumper?'Ad ends soon':`Skip in ${Math.max(0,skipAfter-elapsed)}s`}</span>}</div>
@@ -241,7 +356,7 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  const saveDraft=async()=>{try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,draft:true,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
  const pay=async ad=>{try{const d=await api(`/api/ads/${ad.id}/checkout`,{method:'POST',body:{}});location.href=d.url}catch(e){setMsg(e.message)}};
  const canBypass=user?.role==='super_admin'||user?.permissions?.includes('ads.manage');
- const bypass=async ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" now? No money will be taken.`))return;try{const d=await api(`/api/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
+ const bypass=async ad=>{if(!await confirmDialog(`Bypass payment and activate "${ad.title}" now? No money will be taken.`))return;try{const d=await api(`/api/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
  const per1000=rates?.rates?.per1000ImpressionsGbp??settings?.v109?.adPer1000Gbp??5;
  const perDay=rates?.rates?.perDayGbp??settings?.v109?.adPerDayGbp??10;
  const skipAfter=rates?.skipAfterSec??settings?.v109?.adSkipAfterSec??5;
@@ -330,10 +445,10 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
 export function LiveScoreAdmin(){const blank={sport:'cricket',teamA:'India',teamB:'England',competition:'',format:'T20',status:'live',scoreA:'',scoreB:'',overs:'',clock:'',period:'',summary:'',venue:''};
  const[f,setF]=useState(blank);const[matches,setMatches]=useState([]);const[msg,setMsg]=useState('');const[apiOn,setApiOn]=useState(false);const[ss,setSs]=useState(null);
  const load=()=>api('/api/live-score/matches').then(d=>{setMatches(d.matches||[]);setApiOn(!!d.apiConfigured);setSs(d.sportScore||null)}).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
- const saveSs=async(next)=>{try{const cur=await api('/api/admin/settings');const settings=structuredClone(cur.settings);settings.v109={...(settings.v109||{}),sportScoreEnabled:next.enabled,sportScoreSports:next.sports};await api('/api/admin/settings',{method:'PATCH',body:{settings}});setSs(s=>({...s,...next}));setMsg('SportScore settings saved ✓')}catch(e){setMsg(e.message)}};
+ const saveSs=async(next)=>{try{const cur=await api('/api/admin/settings');const settings=structuredClone(cur.settings);settings.v109={...(settings.v109||{}),sportScoreEnabled:next.enabled,sportScoreSports:next.sports,sportScoreSportsV1147:true};await api('/api/admin/settings',{method:'PATCH',body:{settings}});setSs(s=>({...s,...next}));setMsg('SportScore settings saved ✓')}catch(e){setMsg(e.message)}};
  const create=async()=>{try{await api('/api/live-score/matches',{method:'POST',body:f});setMsg('Match added — live for everyone now.');load()}catch(e){setMsg(e.message)}};
  const upd=async(m,patch)=>{try{await api(`/api/live-score/matches/${m.id}`,{method:'PATCH',body:patch});setMsg('Score updated live ✓');load()}catch(e){setMsg(e.message)}};
- const del=async(m)=>{if(!window.confirm(`Remove ${m.teamA} vs ${m.teamB}?`))return;try{await api(`/api/live-score/matches/${m.id}`,{method:'DELETE'});load()}catch(e){setMsg(e.message)}};
+ const del=async(m)=>{if(!await confirmDialog(`Remove ${m.teamA} vs ${m.teamB}?`))return;try{await api(`/api/live-score/matches/${m.id}`,{method:'DELETE'});load()}catch(e){setMsg(e.message)}};
  const refresh=async()=>{try{const d=await api('/api/live-score/refresh',{method:'POST',body:{source:'sportscore'}});setMsg(d.message);load()}catch(e){setMsg(e.message)}};
  const field=(k,label,ph)=> <label className="ls-field">{label}<input placeholder={ph||label} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>;
  return <section className="panel v109-panel live-score-admin"><h3>🏆 Live Score — any sport</h3>
@@ -380,7 +495,7 @@ export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{a
 export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const[filter,setFilter]=useState('all');const[q,setQ]=useState('');
  const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
  const act=(ad,status)=>api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(load).catch(e=>setMsg(e.message));
- const bypass=ad=>{if(!window.confirm(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
+ const bypass=async ad=>{if(!await confirmDialog(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
  const counts=ads.reduce((a,x)=>(a[x.status]=(a[x.status]||0)+1,a),{});
  const shown=ads.filter(a=>(filter==='all'||a.status===filter)&&(!q||`${a.title} ${a.business} ${a.contactEmail||''}`.toLowerCase().includes(q.toLowerCase())));
  const badge=st=>({active:'is-live',pending_payment:'is-wait',pending_approval:'is-wait',paused:'is-paused',rejected:'is-bad',refund_flagged:'is-bad',completed:'is-done',draft:'is-draft'}[st]||'');

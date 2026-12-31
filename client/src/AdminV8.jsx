@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { api, API_BASE, getToken, getSocket } from './api.js';
 import { fmtNum } from './v6.js';
 import { AttachmentField, AttachmentList, FaceClockButton } from './AdminV9.jsx';
@@ -246,7 +247,7 @@ export function RolesTab({ setError, setNotice }) {
             <button type="button" className="adm-btn adm-btn--sm"
               onClick={() => act(() => api(`/api/admin/roles/${r.id}/clone`, { method: 'POST' }), 'Role cloned.')}>Clone</button>
             <button type="button" className="adm-btn adm-btn--sm adm-btn--danger"
-              onClick={() => { if (window.confirm(`Delete role ${r.name}? Employees keep their current toggles.`)) act(() => api(`/api/admin/roles/${r.id}`, { method: 'DELETE' }), 'Role deleted.'); }}>Delete</button>
+              onClick={async () => { if (await confirmDialog(`Delete role ${r.name}? Employees keep their current toggles.`)) act(() => api(`/api/admin/roles/${r.id}`, { method: 'DELETE' }), 'Role deleted.'); }}>Delete</button>
           </li>
         ))}</ul>
       </section>
@@ -404,8 +405,8 @@ export function TasksTab({ setError, setNotice, can, me }) {
               <option value="in_progress">In progress</option>
               <option value="done">Done</option>
             </select>
-            <button type="button" className="adm-btn adm-btn--sm" onClick={() => {
-              const comment = window.prompt('Add a comment');
+            <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
+              const comment = await promptDialog('Add a comment');
               if (comment) patch(t, { comment });
             }}>Comment</button>
           </li>
@@ -635,7 +636,7 @@ export function ApprovalsTab({ setError, setNotice, can }) {
   const [proof, setProof] = useState([]);
   if (!data) return <div className="adm-skel" />;
   const decide = async (a, approve) => {
-    const note = window.prompt(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
+    const note = await promptDialog(approve ? 'Approval note (optional)' : 'Reason for rejecting') || '';
     try {
       await api(`/api/admin/approvals/${a.id}/decide`, { method: 'POST', body: { approve, note } });
       setNotice(approve ? 'Approved and done.' : 'Rejected.'); reload();
@@ -739,7 +740,7 @@ export function SecurityTab({ setError, setNotice }) {
 export function BulkBar({ kind, selected, clear, actions, setError, setNotice, reload }) {
   if (!selected.length) return null;
   const run = async (action, label) => {
-    if (action === 'delete' && !window.confirm(`Bulk delete ${selected.length} ${kind}?`)) return;
+    if (action === 'delete' && !await confirmDialog(`Bulk delete ${selected.length} ${kind}?`)) return;
     try {
       const d = await api('/api/admin/bulk', { method: 'POST', body: { kind, action, ids: selected } });
       setNotice(d.approvalRequired ? d.message : `${label}: ${d.done} done, ${d.failed} failed.`);
@@ -1030,7 +1031,7 @@ export function FlagsTab({ setError, setNotice, can }) {
   if (!data) return <div className="adm-skel" />;
   const toggle = async (key, on) => {
     if (key === 'maintenance' && on
-      && !window.confirm('Turn maintenance mode ON? Normal users will see a maintenance page. Staff can still use everything.')) return;
+      && !await confirmDialog('Turn maintenance mode ON? Normal users will see a maintenance page. Staff can still use everything.')) return;
     try {
       const d = await api('/api/admin/flags', {
         method: 'PATCH', body: { flags: { ...data.flags, [key]: on } },
@@ -1225,8 +1226,8 @@ export function SecurityOverviewCard({ setError, showR2Actions = false }) {
               {busy === 'test' ? 'Uploading…' : 'Test R2 upload (tiny image)'}
             </button>
             <button type="button" className="adm-btn" disabled={!!busy || !r2.configured}
-              onClick={() => {
-                if (!window.confirm('Move existing database images to R2? Images only — videos stay as links/DB. Safe to run again; already-moved images are skipped.')) return;
+              onClick={async () => {
+                if (!await confirmDialog('Move existing database images to R2? Images only — videos stay as links/DB. Safe to run again; already-moved images are skipped.')) return;
                 act('migrate', async () => {
                   const d = await api('/api/admin/media/migrate-images', { method: 'POST', body: {} });
                   setMsg(d.report.message);
@@ -1265,7 +1266,7 @@ export function HealthTab({ setError }) {
   useEffect(() => { loadSaver(); }, [loadSaver]);
   useEffect(() => { const t = setInterval(() => { if (!document.hidden) reload(); }, 60000); return () => clearInterval(t); }, [reload]);
   const runCleanup = async () => {
-    if (!window.confirm('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
+    if (!await confirmDialog('Delete old analytics (90d+), audit (180d+), announcements (90d+) and strip old chat attachments? This frees database storage.')) return;
     setCleaning(true); setCleanupMsg('');
     try {
       const d = await api('/api/admin/db-saver/cleanup', { method: 'POST', body: {} });
@@ -1360,7 +1361,7 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
   const { data, reload, setData } = useLoad('/api/admin/settings', setError);
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (data?.settings) setForm(structuredClone(data.settings)); }, [data]);
+  useEffect(() => { if (data?.settings) { const f = structuredClone(data.settings); f.ui = { design: 'glass', ...(f.ui || {}) }; setForm(f); } }, [data]);
   if (!data || !form) return <div className="adm-skel" />;
   const editable = can('settings.manage');
   const set = (group, key, value) => setForm((f) => ({
@@ -1368,7 +1369,11 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
   }));
   const save = async () => {
     if (form.features.maintenance && !data.settings.features.maintenance
-      && !window.confirm('Turn maintenance mode ON for all normal users? Staff can still use everything.')) return;
+      && !await confirmDialog('Turn maintenance mode ON for all normal users? Staff can still use everything.')) return;
+    if ((form.ui?.design || 'glass') !== (data.settings.ui?.design || 'glass')
+      && !await confirmDialog(form.ui.design === 'classic'
+        ? 'Roll back to the Classic design for all users? The new Glass design will turn off everywhere, live.'
+        : 'Switch all users to the new Glass design? It applies live everywhere.')) return;
     setBusy(true);
     try {
       const d = await api('/api/admin/settings', { method: 'PATCH', body: { settings: form } });
@@ -1426,6 +1431,25 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
           {field('Site logo URL', 'site', 'logoUrl', { placeholder: 'https://… (blank = default mark)' })}
           {field('Footer text', 'site', 'footerText', { placeholder: 'Shown at the bottom of the app' })}
         </div>
+      </section>
+
+      <section className="adm-card">
+        <h3>Design</h3>
+        <p className="adm-muted" style={{ marginTop: 0 }}>
+          User-side look for everyone. <strong>New Glass</strong> is the premium
+          glass + ambience design. <strong>Classic</strong> rolls back to the
+          previous design instantly — no redeploy, applies live.
+        </p>
+        <div className="adm-form-grid">
+          {select('Design: New Glass / Classic (rollback)', 'ui', 'design', [
+            ['glass', 'New Glass — premium glass + ambience'],
+            ['classic', 'Classic — previous design (rollback)'],
+          ])}
+        </div>
+        <p className="adm-muted">
+          Currently saved: <strong>{data.settings.ui?.design === 'classic' ? 'Classic (rollback)' : 'New Glass'}</strong>
+          {' '}— pick above and press “Save global settings” below; you will be asked to confirm.
+        </p>
       </section>
 
       <section className="adm-card">
@@ -1550,8 +1574,12 @@ export function GlobalSettingsTab({ setError, setNotice, can }) {
 <section className="adm-card">
         <h3>Telnexa AI (built-in) & uploaders</h3>
         <p className="adm-muted adm-small">
-          AI works with no AI key (built-in smart engine). Optional a Gemini key / a Groq key / an OpenAI key
-          on the server only power the Smart AI brain; built-in fallback always works.
+          AI works with no AI key (built-in smart engine). Provider split:
+          <strong> Media AI = Gemini</strong> (channel logos, banners, poster/offer images —
+          set the Gemini key on Lightsail; image output needs a paid-tier Gemini key,
+          built-in SVG/collage fallback until then).
+          <strong> Text AI = Groq / built-in</strong> (channel plans, writer, search, help).
+          Keys live on the server only, never in chat or GitHub — see GEMINI-SETUP.md.
           Studio is shown only to uploaders; existing channel owners/editors
           and staff are grandfathered automatically.
         </p>

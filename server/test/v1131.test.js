@@ -9,13 +9,13 @@ const bgImport = () => import(path.join(root, 'client/src/backgroundPlay.js'));
 
 test('version 11.4.1 + SW v28 + v1131 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.6', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.7', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v36/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.6'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.7'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1131.css') > main.indexOf('v113.css'));
-  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.6'/);
+  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.7'/);
 });
 
 test('bell panel fixed inset-inline on phone, never off left edge', () => {

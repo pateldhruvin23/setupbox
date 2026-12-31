@@ -32,15 +32,9 @@ function episodeLabel(parsed) {
 }
 
 function seriesNameOf(show, parsed) {
-  const raw = String(show?.title || '').trim();
-  const cleaned = raw
-    .replace(/\bS\d{1,2}\s*E\d{1,4}\b/gi, ' ')
-    .replace(/\bseason\s*\d{1,2}\b/gi, ' ')
-    .replace(/\b(?:ep|episode|epi|part|pt)\.?\s*#?\s*\d{1,4}\b/gi, ' ')
-    .replace(/\bE\d{1,4}\b/gi, ' ')
-    .replace(/[\[\](){}|:_–—-]+/g, ' ')
-    .replace(/\s+/g, ' ').trim();
-  return cleaned || parsed?.base || raw || 'Series';
+  const base = parsed?.base || '';
+  if (base) return base.replace(/\b\w/g, (c) => c.toUpperCase());
+  return String(show?.title || '').trim() || 'Series';
 }
 
 /** Group numbered shows into series (>=2 episodes), episodes in order. */
@@ -107,17 +101,44 @@ function slotMinutesFor(group, index) {
  * today/tomorrow/yesterday are show objects (tomorrow wraps to the
  * first episode after the finale — rerun).
  */
+const NON_SERIES = /\b(movie|movies|film|films|song|songs|music|bollywood beats|hits|jukebox|album|remix|dj)\b/i;
+const SERIES_HINT = /\b(serial|series|drama|entertainment|kids|cartoon|devotional|katha|comedy|family)\b/i;
+/**
+ * Fixed daily flow is ONLY for series/serial channels (Dhruvin,
+ * 2026-12-31): movie and song/music channels keep their rotation
+ * untouched. Studio toggle off always wins; a movie/music channel
+ * needs explicit seriesDailyFlowForce to opt in.
+ */
+function isSeriesChannel(channel, shows, settings = {}) {
+  if (settings.seriesDailyFlow === false) return false;
+  const label = `${channel?.category || ''} ${channel?.name || ''}`;
+  if (NON_SERIES.test(label) && !SERIES_HINT.test(String(channel?.category || ''))) {
+    return settings.seriesDailyFlowForce === true;
+  }
+  return true;
+}
+
 function flowForDay(channel, shows, date, settings = {}) {
-  if (settings.seriesDailyFlow === false) return [];
+  if (!isSeriesChannel(channel, shows, settings)) return [];
   const groups = groupSeries(shows);
   if (!groups.length) return [];
   const diff = dayNumber(date) - anchorDayNumber(channel, shows, settings);
+  const usedSlots = new Set();
+  const slotFor = (g, gi) => {
+    let slot = slotMinutesFor(g, gi);
+    if (usedSlots.has(slot)) {
+      slot = SLOT_MINUTES.find((s) => !usedSlots.has(s))
+        ?? (Math.max(...usedSlots) + 30) % (24 * 60);
+    }
+    usedSlots.add(slot);
+    return slot;
+  };
   return groups.map((g, gi) => {
     const count = g.episodes.length;
     const index = ((diff % count) + count) % count;
     const at = (i) => g.episodes[((i % count) + count) % count];
     const labelAt = (i) => episodeLabel(g.parsed[((i % count) + count) % count]);
-    const slotMinutes = slotMinutesFor(g, gi);
+    const slotMinutes = slotFor(g, gi);
     return {
       key: g.key,
       name: g.name,
@@ -153,6 +174,6 @@ function flowSummary(channel, shows, date, settings = {}) {
 }
 
 module.exports = {
-  groupSeries, flowForDay, flowSummary, flowEpisodeIds,
+  groupSeries, flowForDay, flowSummary, flowEpisodeIds, isSeriesChannel,
   episodeLabel, seriesNameOf, anchorDayNumber, SLOT_MINUTES,
 };

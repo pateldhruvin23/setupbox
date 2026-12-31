@@ -49,8 +49,8 @@ const { hostingInfo } = require('./hosting');
 const episodeSort = require('./episodeSort');
 const perf = require('./perf');
 const v1146 = require('./v1146');
-const { flowSummary } = require('./seriesFlow');
-const VERSION = '11.4.6';
+const { flowSummary, isSeriesChannel } = require('./seriesFlow');
+const VERSION = '11.4.7';
 const LEGAL_UPDATED = '30 December 2026';
 const contactEmail = () => String(process.env.CONTACT_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
 const v81 = require('./v81');
@@ -1375,7 +1375,7 @@ app.get('/api/health', (_req, res) => res
   emailConfigured: emailConfigured(),
   emailProvider: emailProvider(),
   pushConfigured: pushSender.configured(),
-  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, liveScoreAnySport: true, onboardingV1143: true, sportScoreFree: true, performanceV1145: true, backendSecurityV1146: true, googleSignIn: !!process.env.GOOGLE_CLIENT_ID, turnstile: !!process.env.TURNSTILE_SECRET_KEY, adminTwoFactor: true, slowQueryReport: true, autoDeployReady: true, securityHeaders: true, apiProtection: true, legalPages: true },
+  features: { guideV7: true, catchUpDays: CATCHUP_DAYS, autoProgramming: true, voiceAssistant: true, mobileLiveLocked: true, adminV8: true, unifiedLiveClock: true, logoOverlay: true, globalSettings: true, adminV9: true, premium: true, promoCodes: true, leave: true, rota: true, payroll: true, onboarding: true, knowledgeBase: true, meetings: true, staffFiles: true, homepageOffers: true, faceClock: true, clockInGate: true, aiChannelGenerator: true, aiAutoFill: true, uploaderStudio: true, notificationControls: true, exactVolume: true, aiExtras: true, aiWhatToWatch: true, aiSubtitles: true, aiChannelHealth: true, aiBestTime: true, aiTitleFixer: true, aiLinkChecker: true, aiPlaylistChannels: true, aiStaffScheduler: true, dbQuotaSaver: true, gracefulDegradation: true, mediaRefs: true, awsReady: true, mediaObjectStorage: mediaStorage.configured(), smartAiChannel: true, aiBrain: true, smartScoring: true, seriesOrder: true, logoMaker: true, nameWriter: true, aiAutoRefresh: true, premiumBuilder: true, cricketLive: true, takeover: true, trailerMaker: true, adSystem: true, adSkip: true, catchupPreviews: true, backgroundPlayPremium: true, liveInfoBox: true, advancedRemote: true, deviceManager: true, remotePermissions: true, lockModes: true, multiTv: true, remoteScenes: true, findMyRemote: true, touchpadRemote: true, remoteHealth: true, remoteSecurity: true, aiEmployees: true, advanceUxV111: true, v112Fixes: true, seriesDailyFlow: true, r2ImagesOnly: true, r2FreeTierGuard: true, adFreePromo: true, liveScoreAnySport: true, onboardingV1143: true, sportScoreFree: true, performanceV1145: true, backendSecurityV1146: true, inAppDialogsV1147: true, geminiImageConfigured: !!process.env.GEMINI_API_KEY, glassDesignV1147: true, googleSignIn: !!process.env.GOOGLE_CLIENT_ID, turnstile: !!process.env.TURNSTILE_SECRET_KEY, adminTwoFactor: true, slowQueryReport: true, autoDeployReady: true, securityHeaders: true, apiProtection: true, legalPages: true },
   stripeConfigured: adminV9.stripeConfigured(),
   version: VERSION, flags: adminV8.flags(),
   ai: v105.aiStatus(),
@@ -2760,6 +2760,10 @@ app.post('/api/channels/:id/shows/bulk', auth, wrap(async (req, res) => {
 // v11.3: auto-organise by Ep/Episode/E01/Part number in titles.
 async function autoOrganiseShows(channelId) {
   const all = await store.listShows(channelId);
+  // v11.4.7: episode grouping only for series/serial channels —
+  // movie/song channels keep their order untouched.
+  const channel = await store.getChannel(channelId).catch(() => null);
+  if (channel && !isSeriesChannel(channel, all, {})) return all;
   if (!episodeSort.hasEpisodeNumbers(all)) return all;
   const sorted = episodeSort.sortShowsByEpisode(all);
   if (sorted.every((s, i) => s.id === all[i].id)) return all;

@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
@@ -41,7 +42,7 @@ import {
 import {
   loadPrefs, toggleFavourite, removeProgress, haptic,
 } from './mobilePrefs.js';
-import { CricketCard, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, adsOffUser, BackgroundPlayPanel } from './V109.jsx';
+import { CricketCard, LiveScoreStrip, TakeoverOverlay, TakeoverStudio, TrailerMaker, AdvertisePage, CricketAdmin, AdsAdmin, AdPlayer, isPremiumUser, adsOffUser, BackgroundPlayPanel } from './V109.jsx';
 import { AdvancedRemote } from './RemoteV1010.jsx';
 import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh, SearchPage, StudioTabs, applyAccessibility } from './UiV106.jsx';
 import V111 from './V111.jsx';
@@ -683,6 +684,7 @@ function Home({ installPrompt, onInstall, isPhone, user, setUser }) {
   };
   return (
     <main className="page page-in">
+      <LiveScoreStrip />
       <section className="hero hero--cinema" onMouseMove={onHeroMove}
         onMouseLeave={() => { if (heroPostersRef.current) heroPostersRef.current.style.transform = ''; }}>
         <PosterCollage posters={posters} className="poster-collage--hero" />
@@ -3544,8 +3546,8 @@ function ChannelAutoSync({ channel, onChanged }) {
                 {f.enabled ? 'Pause' : 'Resume'}
               </button>
               <button className="btn btn-danger-ghost btn-sm" disabled={busyId === f.id}
-                onClick={() => {
-                  if (!window.confirm(`Stop auto-syncing “${f.youtubeTitle}”? Shows already added will stay.`)) return;
+                onClick={async () => {
+                  if (!await confirmDialog(`Stop auto-syncing “${f.youtubeTitle}”? Shows already added will stay.`)) return;
                   act(f,
                     () => api(`/api/channels/${channelId}/youtube-follows/${f.id}`, { method: 'DELETE' }),
                     'Auto-sync removed. Shows already added stay in the channel.');
@@ -4410,7 +4412,7 @@ function Studio({ user, setUser }) {
                 </button>
                 {c.myRole === 'owner' && (
                   <button className="btn btn-danger-ghost btn-sm" onClick={act(async () => {
-                    if (!window.confirm(`Delete channel "${c.name}"?`)) return;
+                    if (!await confirmDialog(`Delete channel "${c.name}"?`)) return;
                     await api(`/api/channels/${c.id}`, { method: 'DELETE' });
                     setSelected(null); await loadChannels();
                   })}>Delete</button>
@@ -5466,7 +5468,7 @@ function SiteFooter() {
         <Link to="/privacy">Privacy Policy</Link>
         <Link to="/cookies">Cookies</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.2 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.7 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }
