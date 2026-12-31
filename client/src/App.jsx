@@ -5468,7 +5468,7 @@ function SiteFooter() {
         <Link to="/privacy">Privacy Policy</Link>
         <Link to="/cookies">Cookies</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.7 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.8 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }

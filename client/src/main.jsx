@@ -60,8 +60,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.7') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.4.7');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.8') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.8');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

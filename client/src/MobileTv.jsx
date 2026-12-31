@@ -8,7 +8,7 @@ import {
 } from './AiV101.jsx';
 import { useGlobalSettings } from './globalConfig.js';
 import { AdPlayer, CricketCard, LiveScoreStrip, TakeoverOverlay, useBackgroundPlay, BackgroundPlayHelp, previewThumb, fmtSec, isPremiumUser, isAdFreeUser, adsOffUser, backgroundPlayEligible } from './V109.jsx';
-import { mediaSeekTarget } from './backgroundPlay.js';
+import { mediaSeekTarget, restoreSoundAndPlay, effectiveSound, lockScreenPosition } from './backgroundPlay.js';
 import { applyVolumeCommand, normalizeVolumeState, volumeLabel } from './volume.js';
 import {
   useCaptions, applyCaptionsSoon, applyCaptionsToVideo,
@@ -244,7 +244,7 @@ export default function MobileTv({ user }) {
   const skewRef = useRef(0); // serverNow - clientNow, from the EPG payload
   const serverNowMs = useCallback(() => Date.now() + skewRef.current, []);
   stateRef.current = {
-    channel, show, shows, showIndex, playing, volume, muted, quality, speed,
+    channel, show, shows, showIndex, playing, volume, muted, prevVolume: volState.prevVolume, quality, speed,
     mode, liveProgramme, user,
   };
   usePlaybackAnalytics({ channelId: channel?.id, showId: show?.id, playing });
@@ -352,7 +352,7 @@ export default function MobileTv({ user }) {
 
   /* ----- player plumbing ----- */
   const applyVolume = useCallback(() => {
-    const { volume: v, muted: m } = stateRef.current;
+    const { volume: v, muted: m } = effectiveSound(stateRef.current);
     const yt = ytPlayerRef.current;
     try {
       if (yt?.setVolume) {
@@ -368,9 +368,16 @@ export default function MobileTv({ user }) {
   useEffect(() => { applyVolume(); }, [volume, muted, applyVolume, show?.id]);
 
   const play = useCallback(() => {
-    try { ytPlayerRef.current?.playVideo?.(); } catch { /* ignore */ }
-    videoRef.current?.play?.().catch(() => {});
-  }, []);
+    /* v11.4.8: unMute + setVolume(saved, never 0 unless user muted)
+       BEFORE playVideo — lock-screen/hide retries land here, and
+       the old bare playVideo() could resume a muted player. */
+    const { sound } = restoreSoundAndPlay({
+      yt: ytPlayerRef.current, video: videoRef.current,
+      volume: stateRef.current.volume, muted: stateRef.current.muted,
+      prevVolume: stateRef.current.prevVolume,
+    });
+    if (sound.restored) setVolumeState({ volume: sound.volume, muted: false, prevVolume: sound.volume });
+  }, [setVolumeState]);
   const pause = useCallback(() => {
     try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* ignore */ }
     videoRef.current?.pause?.();
@@ -454,8 +461,39 @@ export default function MobileTv({ user }) {
       }
     } catch { /* auto-PiP is best-effort; playback continues without it */ }
   }, []);
+  const stepChannelRef = useRef(null);
+  const getPlayerState = useCallback(() => {
+    try {
+      const yt = ytPlayerRef.current;
+      if (yt?.getPlayerState) {
+        const st = yt.getPlayerState();
+        const names = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
+        return { state: names[st] || `yt-${st}`, playing: st === 1,
+          muted: yt.isMuted?.(), volume: yt.getVolume?.() };
+      }
+    } catch { /* ignore */ }
+    const v = videoRef.current;
+    if (v) return { state: v.paused ? 'paused' : 'playing', playing: !v.paused, muted: v.muted, volume: Math.round(v.volume * 100) };
+    return { state: stateRef.current.playing ? 'playing' : 'paused', playing: !!stateRef.current.playing };
+  }, []);
+  const getPositionState = useCallback(() => {
+    const prog = liveProgrammeOf(stateRef.current.channel);
+    const isLive = isLiveMode(modeRef.current);
+    return lockScreenPosition({
+      live: isLive,
+      liveElapsed: prog ? liveOffsetSec(prog, serverNowMs()) : stateRef.current.pos,
+      liveTotal: prog ? (programmeDurationSec(prog) || dur) : dur,
+      position: stateRef.current.pos, duration: dur,
+      playbackRate: isLive ? 1 : stateRef.current.speed,
+      playing: getPlayerState().playing,
+    });
+  }, [dur, serverNowMs, getPlayerState]);
   const bg = useBackgroundPlay({user,playing,pause,play,title:show?.title||channel?.name,artist:channel?.name,artwork:poster(show),
-    position:pos,duration:dur,playbackRate:live?1:speed,onSeek:bgSeek,
+    position:live&&liveProgramme?liveOffsetSec(liveProgramme,serverNowMs()):pos,
+    duration:live&&liveProgramme?(programmeDurationSec(liveProgramme)||dur):dur,
+    playbackRate:live?1:speed,onSeek:bgSeek,live,
+    onPrev:()=>stepChannelRef.current?.(-1),onNext:()=>stepChannelRef.current?.(1),
+    muted,volume,getPlayerState,getPositionState,
     adActive:!adGateOpen||midAd,onResume:bgResume,onHidden:bgHidden});
   bgRef.current = bg;
   useEffect(()=>{if(!adsOff&&!live&&dur>600&&pos>dur/2&&!midAdRef.current){midAdRef.current=true;pause();setMidAd(true)}},[pos,dur,live]);
@@ -527,6 +565,7 @@ export default function MobileTv({ user }) {
     const next = list[(idx + delta + list.length) % list.length];
     selectChannel(next);
   }, [channels, channel]); // eslint-disable-line react-hooks/exhaustive-deps
+  stepChannelRef.current = stepChannel;
   /* Centre prev/next: channel up/down in LIVE (like a TV remote),
      previous/next show in catch-up. */
   const stepCentre = useCallback((delta) => {
@@ -623,8 +662,9 @@ export default function MobileTv({ user }) {
             else applyCaptionsSoon(e.target, captionsRef.current);
             try {
               e.target.setPlaybackRate(isLiveMode(modeRef.current) ? 1 : (stateRef.current.speed || 1));
-              e.target.setVolume(stateRef.current.volume);
-              if (stateRef.current.muted) e.target.mute();
+              const snd = effectiveSound(stateRef.current);
+              if (snd.muted) e.target.mute(); else e.target.unMute();
+              e.target.setVolume(snd.volume);
               e.target.playVideo();
             } catch { /* ignore */ }
           },

@@ -105,7 +105,7 @@ export function mediaSessionPosition({ duration, position, playbackRate } = {}) 
   return {
     duration: d,
     position: Math.min(d, Math.max(0, pos)),
-    playbackRate: Number.isFinite(rate) && rate > 0 ? rate : 1,
+    playbackRate: Number.isFinite(rate) && rate >= 0 ? rate : 1,
   };
 }
 
@@ -138,4 +138,170 @@ export function artworkList(artwork) {
   const type = /\.jpe?g($|\?)/i.test(src) ? 'image/jpeg'
     : /\.webp($|\?)/i.test(src) ? 'image/webp' : 'image/png';
   return ['96x96', '192x192', '512x512'].map((sizes) => ({ src, sizes, type }));
+}
+
+/* ===== v11.4.8 lock-screen accuracy + score badge + sound =====
+   Dhruvin's iPhone screenshot: lock card showed pause icon + moving
+   progress + ±10s seek, but no sound and no score. Causes: retries
+   set playbackState='playing' optimistically while iOS had paused
+   the YouTube iframe (only the silent keep-alive was "playing"),
+   seek handlers were registered in LIVE mode, position state was
+   throttled/stale, score metadata was skipped while a video played,
+   and play() never un-muted / restored volume. Helpers below are
+   pure so the exact behaviour is unit-tested. */
+
+/* Which lock-screen buttons exist per mode. LIVE: no seek at all
+   (iOS hides ±10s when no seek handler is registered); prev/next
+   track = previous/next channel. Catch-up: seek stays. */
+export function lockScreenHandlerPlan({ live } = {}) {
+  return live
+    ? { play: true, pause: true, stop: true, seekto: false, seekbackward: false, seekforward: false, previoustrack: true, nexttrack: true }
+    : { play: true, pause: true, stop: true, seekto: true, seekbackward: true, seekforward: true, previoustrack: true, nexttrack: true };
+}
+
+/* Effective sound: never land at volume 0 unless the user muted.
+   A stored volume of 0 with muted=false (sleep-timer fade, gesture
+   swipe, sync drift) restores prevVolume, else 80. */
+export function effectiveSound({ volume, muted, prevVolume } = {}) {
+  const v = Math.round(Number(volume));
+  const prev = Math.round(Number(prevVolume));
+  if (muted) return { volume: Number.isFinite(v) && v > 0 ? Math.min(100, v) : (Number.isFinite(prev) && prev > 0 ? Math.min(100, prev) : 80), muted: true, restored: false };
+  if (!Number.isFinite(v) || v <= 0) {
+    return { volume: Number.isFinite(prev) && prev > 0 ? Math.min(100, prev) : 80, muted: false, restored: true };
+  }
+  return { volume: Math.min(100, v), muted: false, restored: false };
+}
+
+/* Restore sound then play, in that exact order, on whichever player
+   exists. Returns the action log (tests assert unmute BEFORE play).
+   User-muted is respected: mute() then play, never forced audible. */
+export function restoreSoundAndPlay({ yt, video, volume, muted, prevVolume } = {}) {
+  const sound = effectiveSound({ volume, muted, prevVolume });
+  const actions = [];
+  try {
+    if (yt?.playVideo) {
+      if (sound.muted) { yt.mute?.(); actions.push('yt.mute'); }
+      else { yt.unMute?.(); actions.push('yt.unMute'); }
+      yt.setVolume?.(sound.volume); actions.push(`yt.setVolume:${sound.volume}`);
+      yt.playVideo(); actions.push('yt.playVideo');
+    }
+  } catch { /* player not ready; retry loop calls again */ }
+  try {
+    if (video) {
+      video.muted = sound.muted; actions.push(`video.muted:${sound.muted}`);
+      video.volume = sound.volume / 100; actions.push(`video.volume:${sound.volume}`);
+      const r = video.play?.(); if (r?.catch) r.catch(() => {});
+      actions.push('video.play');
+    }
+  } catch { /* ignore */ }
+  return { sound, actions };
+}
+
+/* Honest position state: LIVE = offset/total of the current
+   programme; catch-up = real player position/duration. Paused =>
+   playbackRate 0 so iOS does not extrapolate a moving progress bar
+   over a paused (silent) player. Always clamped/finite. */
+export function lockScreenPosition({ live, liveElapsed, liveTotal, position, duration, playbackRate, playing } = {}) {
+  const pos = live ? liveElapsed : position;
+  const dur = live ? liveTotal : duration;
+  const base = mediaSessionPosition({ duration: dur, position: pos, playbackRate });
+  if (!base) return null;
+  return { ...base, playbackRate: playing ? base.playbackRate : 0 };
+}
+
+const trunc = (s, n) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+/* Compact score for the lock-screen artist line / artwork badge. */
+export function scoreBadgeText(match, maxLen = 64) {
+  if (!match || match.status !== 'live') return '';
+  const icon = match.icon || '🏆';
+  let text = `${icon} ${match.teamA} ${match.scoreA || '—'} vs ${match.teamB} ${match.scoreB || '—'}`;
+  if (text.length > maxLen) {
+    text = `${icon} ${trunc(match.teamA, 16)} ${match.scoreA || '—'} vs ${trunc(match.teamB, 16)} ${match.scoreB || '—'}`;
+  }
+  return trunc(text, maxLen);
+}
+
+/* Metadata while a video plays AND a live match exists: title stays
+   the show; artist carries channel + score. No match => clean. */
+export function metadataWithScore({ showTitle, channelName, match } = {}) {
+  const meta = mediaSessionTitle({ showTitle, channelName });
+  const score = scoreBadgeText(match);
+  if (!score) return { ...meta, score: '' };
+  return { ...meta, artist: `${meta.artist} • ${score}`, score };
+}
+
+/* Draw the score badge strip on a canvas context (bottom bar).
+   Pure drawing calls so tests can mock ctx and assert the text. */
+export function drawScoreBadge(ctx, width, height, text) {
+  if (!ctx || !text) return false;
+  const barH = Math.max(44, Math.round(height * 0.16));
+  ctx.fillStyle = 'rgba(4,32,38,0.92)';
+  ctx.fillRect(0, height - barH, width, barH);
+  ctx.fillStyle = '#22d3ee';
+  ctx.fillRect(0, height - barH, width, 4);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let size = Math.round(barH * 0.42);
+  ctx.font = `700 ${size}px system-ui, sans-serif`;
+  while (size > 14 && ctx.measureText && ctx.measureText(text).width > width - 32) {
+    size -= 2; ctx.font = `700 ${size}px system-ui, sans-serif`;
+  }
+  ctx.fillText(text, width / 2, height - barH / 2 + 2, width - 24);
+  return true;
+}
+
+/* Artwork = show thumbnail with score badge strip, as a data URL.
+   Any failure (CORS-tainted canvas, image load error, no canvas)
+   returns null and the caller falls back to the plain thumbnail.
+   Injectable doc/ImageCtor for tests. */
+export async function generateScoreArtwork({ src, text, doc, ImageCtor, size = 512 } = {}) {
+  if (!text) return null;
+  try {
+    const d = doc || (typeof document !== 'undefined' ? document : null);
+    const Img = ImageCtor || (typeof Image !== 'undefined' ? Image : null);
+    if (!d?.createElement || !Img) return null;
+    const canvas = d.createElement('canvas');
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    // Branded backdrop first, so even a failed thumbnail still badges.
+    ctx.fillStyle = '#04262e'; ctx.fillRect(0, 0, size, size);
+    if (src) {
+      const img = await new Promise((resolve) => {
+        const i = new Img();
+        try { i.crossOrigin = 'anonymous'; } catch { /* mock */ }
+        i.onload = () => resolve(i);
+        i.onerror = () => resolve(null);
+        i.src = src;
+      });
+      if (img) {
+        const iw = img.naturalWidth || img.width || size;
+        const ih = img.naturalHeight || img.height || size;
+        const scale = Math.max(size / iw, size / ih);
+        const w = iw * scale; const h = ih * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      }
+    }
+    if (!drawScoreBadge(ctx, size, size, text)) return null;
+    return canvas.toDataURL('image/png');
+  } catch { return null; }
+}
+
+/* Diagnostic snapshot for the Background Play panel, so the next
+   screenshot/report says exactly what state the session was in. */
+export function backgroundDiagSnapshot({ eligibility, keepAlive, playerState, muted, volume, live, score, playing, at } = {}) {
+  return {
+    at: at || new Date().toISOString(),
+    eligible: !!eligibility?.eligible,
+    reason: eligibility?.reason || null,
+    keepAlive: keepAlive || 'unknown',
+    playerState: playerState || 'unknown',
+    playing: !!playing,
+    muted: !!muted,
+    volume: Number.isFinite(Number(volume)) ? Number(volume) : null,
+    mode: live ? 'live' : 'catchup',
+    score: score || '',
+  };
 }

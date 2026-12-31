@@ -9,12 +9,12 @@ const { defaultGlobalSettings, normalizeGlobalSettings } = require('../src/v81')
 
 test('version 11.3.0 + SW v26 + v111 css last', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.4.7', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.4.8', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v111.css') > main.indexOf('ui-v1102.css'));
-  assert.match(read('server/src/index.js'), /VERSION = '11\.4\.7'/);
+  assert.match(read('server/src/index.js'), /VERSION = '11\.4\.8'/);
   assert.match(read('server/src/index.js'), /advanceUxV111: true/);
 });
 

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { api, getSocket, getDeviceId } from './api.js';
 import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
 import { useGlobalSettings } from './globalConfig.js';
-import { backgroundPlayState, backgroundPlayEligibility, isPremiumUser as isPremiumUserBg, isAdFreeUser as isAdFreeUserBg, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS, SILENT_AUDIO_DATA_URI } from './backgroundPlay.js';
+import { backgroundPlayState, backgroundPlayEligibility, isPremiumUser as isPremiumUserBg, isAdFreeUser as isAdFreeUserBg, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS, SILENT_AUDIO_DATA_URI, lockScreenHandlerPlan, lockScreenPosition, metadataWithScore, scoreBadgeText, generateScoreArtwork, backgroundDiagSnapshot } from './backgroundPlay.js';
 import { SPORT_ICONS, SCORE_POLL_MS, SCORE_RETRY_MS, matchDetailLine, pickTopMatch, scoreStripState, scoreLine } from './liveScoreStrip.js';
 
 export const isPremiumUser=isPremiumUserBg;
@@ -33,17 +33,27 @@ export function startKeepAlive(){
     keepAliveEl.style.display='none';
     document.body.appendChild(keepAliveEl);
   }
-  keepAliveEl.volume=0.001;
+  keepAliveEl.volume=0.001;keepAliveMode='holding';
   const r=keepAliveEl.play();
   if(r&&r.catch)r.catch(()=>{});
   return true;
  }catch{return false}
 }
 export function stopKeepAlive(){
- try{keepAliveEl?.pause();if(keepAliveEl)keepAliveEl.currentTime=0;}catch{}
+ try{keepAliveEl?.pause();if(keepAliveEl)keepAliveEl.currentTime=0;}catch{} keepAliveMode='off';
 }
 export const keepAlivePlaying=()=>!!(keepAliveEl&&!keepAliveEl.paused);
-export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSeek,onStop,position,duration,playbackRate,playing}={}){
+let keepAliveMode='off'; /* off | holding | standby (real playback confirmed) */
+export const keepAliveState=()=>keepAlivePlaying()?'holding':keepAliveMode;
+export function standbyKeepAlive(){ /* real player is audible: silent track must not be what iOS locks onto */
+ try{keepAliveEl?.pause();}catch{} keepAliveMode='standby'; }
+export function getBackgroundDiag(){
+ try{return JSON.parse(localStorage.getItem('stb_bg_diag')||'null');}catch{return null}
+}
+function saveBackgroundDiag(diag){
+ try{window.__telnexaBgDiag=diag;localStorage.setItem('stb_bg_diag',JSON.stringify(diag));}catch{}
+}
+export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSeek,onStop,onPrev,onNext,live,position,duration,playbackRate,playing}={}){
  try{
   if(!('mediaSession'in navigator))return;
   navigator.mediaSession.metadata=new window.MediaMetadata({title:title||'Telnexa',artist:artist||'Telnexa',album:album||'Telnexa',artwork:artworkList(artwork)});
@@ -52,39 +62,87 @@ export function setMediaSession({title,artist,album,artwork,onPlay,onPause,onSee
      registered even while paused, so the lock-screen play button
      works after iOS pauses the embed (v11.3.1). */
   const set=(action,fn)=>{try{navigator.mediaSession.setActionHandler(action,fn||null);}catch{}};
+  /* v11.4.8: LIVE registers NO seek handlers, so iOS hides the
+     ±10s buttons; prev/next track = previous/next channel. */
+  const plan=lockScreenHandlerPlan({live:!!live});
   set('play',onPlay); set('pause',onPause); set('stop',onStop||onPause);
-  set('seekto',onSeek?(d)=>onSeek('seekto',d):null);
-  set('seekbackward',onSeek?(d)=>onSeek('seekbackward',d):null);
-  set('seekforward',onSeek?(d)=>onSeek('seekforward',d):null);
+  set('seekto',plan.seekto&&onSeek?(d)=>onSeek('seekto',d):null);
+  set('seekbackward',plan.seekbackward&&onSeek?(d)=>onSeek('seekbackward',d):null);
+  set('seekforward',plan.seekforward&&onSeek?(d)=>onSeek('seekforward',d):null);
+  set('previoustrack',plan.previoustrack?onPrev||null:null);
+  set('nexttrack',plan.nexttrack?onNext||null:null);
   if(playing!==undefined){try{navigator.mediaSession.playbackState=playing?'playing':'paused';}catch{}}
   const posState=mediaSessionPosition({duration,position,playbackRate});
   if(posState){try{navigator.mediaSession.setPositionState(posState);}catch{}}
  }catch{}
 }
-export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,position,duration,playbackRate,onSeek,adActive,onResume,onHidden}){
+export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,position,duration,playbackRate,onSeek,adActive,onResume,onHidden,live,onPrev,onNext,muted,volume,getPlayerState,getPositionState}){
  const settings=useGlobalSettings();const[upsell,setUpsell]=useState(false);const[returned,setReturned]=useState('');
  const pref=typeof localStorage!=='undefined'?localStorage.getItem('stb_background_play')||'on':'on';
  const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
  const premium=state.premium;const eligible=state.eligible;const enabled=state.active;
  const hiddenAt=useRef(0);const wasPlaying=useRef(false);const userPaused=useRef(false);
  const retryTimers=useRef([]);
- const meta=mediaSessionTitle({showTitle:title,channelName:artist});
+ /* v11.4.8 score badge: poll top live match so lock-screen
+    metadata/artwork carry the score WHILE the video plays. */
+ const [scoreMatch,setScoreMatch]=useState(null);
+ const [badgeArtwork,setBadgeArtwork]=useState('');
+ const scoreEnabled=settings?.v109?.cricket!==false;
+ useEffect(()=>{
+   if(!scoreEnabled){setScoreMatch(null);return undefined;}
+   let dead=false;
+   const load=()=>api('/api/live-score/matches')
+     .then(d=>{if(!dead)setScoreMatch(pickTopMatch(d.matches||[]));}).catch(()=>{});
+   load();
+   const s=getSocket();const on=()=>load();
+   s?.on('live-score:updated',on);s?.on('cricket:updated',on);
+   const iv=setInterval(load,SCORE_POLL_MS); /* also while hidden/locked where timers survive */
+   return()=>{dead=true;clearInterval(iv);s?.off('live-score:updated',on);s?.off('cricket:updated',on);};
+ },[scoreEnabled]); // eslint-disable-line
+ const liveMatch=scoreMatch?.status==='live'?scoreMatch:null;
+ const meta=metadataWithScore({showTitle:title,channelName:artist,match:liveMatch});
+ const badgeKey=liveMatch?`${liveMatch.id}:${liveMatch.scoreA}:${liveMatch.scoreB}:${artwork||''}`:'';
+ useEffect(()=>{ /* regenerate artwork ONLY on score/channel change */
+   if(!badgeKey){setBadgeArtwork('');return undefined;}
+   let dead=false;
+   generateScoreArtwork({src:artwork,text:scoreBadgeText(liveMatch)})
+     .then(url=>{if(!dead)setBadgeArtwork(url||'');}).catch(()=>{});
+   return()=>{dead=true;};
+ },[badgeKey]); // eslint-disable-line
+ const sessionArtwork=badgeArtwork||artwork;
  /* Latest callbacks/values in refs: lock-screen handlers registered
     once must never call a stale play/pause or read a stale gate. */
  const liveRef=useRef({});
- liveRef.current={play,pause,onSeek,onResume,onHidden,enabled,premium,eligible,playing,adActive,position,duration,playbackRate,meta,artwork};
+ liveRef.current={play,pause,onSeek,onResume,onHidden,onPrev,onNext,getPlayerState,getPositionState,enabled,premium,eligible,playing,adActive,position,duration,playbackRate,meta,artwork:sessionArtwork,live,muted,volume,score:meta.score};
+ const syncPlaybackState=()=>{
+   /* Honest state from the REAL player, never optimistic: the old
+      code claimed 'playing' while iOS had paused the iframe and
+      only the silent keep-alive ran (pause icon, no sound). */
+   const L=liveRef.current;
+   let actual=L.playing;
+   try{const ps=L.getPlayerState?.();if(ps&&typeof ps.playing==='boolean')actual=ps.playing;}catch{}
+   try{if('mediaSession'in navigator)navigator.mediaSession.playbackState=actual?'playing':'paused';}catch{}
+   return actual;
+ };
  const retryPlay=()=>{
    retryTimers.current.forEach(clearTimeout);retryTimers.current=[];
    RESUME_RETRY_DELAYS_MS.forEach((ms)=>{retryTimers.current.push(setTimeout(()=>{
      const L=liveRef.current;
      if(!L.enabled||L.adActive||userPaused.current)return;
-     try{L.play?.();}catch{}
-     try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='playing';}catch{}
+     try{L.play?.();}catch{} /* MobileTv play(): unMute+setVolume BEFORE playVideo */
+     setTimeout(syncPlaybackState,350);
    },ms));});
  };
  const handlers={
    onPlay:()=>{const L=liveRef.current;if(!L.enabled||L.adActive){try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}return;}
-     userPaused.current=false;startKeepAlive();L.onResume?.();retryPlay();},
+     userPaused.current=false;
+     /* Real player first (unmute+volume+play inside L.play), only
+        then re-hold the session — the silent track must not be
+        what the lock-screen button drives. */
+     L.onResume?.();retryPlay();
+     setTimeout(()=>{if(!userPaused.current)startKeepAlive();},900);},
+   onPrev:()=>{const L=liveRef.current;if(!L.enabled||L.adActive)return;L.onPrev?.();retryPlay();},
+   onNext:()=>{const L=liveRef.current;if(!L.enabled||L.adActive)return;L.onNext?.();retryPlay();},
    onPause:()=>{userPaused.current=true;retryTimers.current.forEach(clearTimeout);stopKeepAlive();
      try{liveRef.current.pause?.();}catch{}
      try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}},
@@ -96,11 +154,17 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
     requires this); the playing effect below is the backstop. */
  const arm=()=>{if(enabled&&!adActive){startKeepAlive();
    const h=handlersRef.current;
-   setMediaSession({...meta,artwork,playing:true,position,duration,playbackRate,
-     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});}};
+   setMediaSession({...meta,artwork:sessionArtwork,live,playing:true,position,duration,playbackRate,
+     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek,onPrev:h.onPrev,onNext:h.onNext});}};
  useEffect(()=>{
    try{window.__telnexaVideoPlaying=!!(playing&&!adActive);}catch{}
-   if(playing&&enabled&&!adActive&&!userPaused.current)startKeepAlive();
+   if(playing&&enabled&&!adActive&&!userPaused.current){
+     /* Once the REAL player is audibly playing in the foreground,
+        park the silent track so iOS locks onto the real player.
+        It re-holds on hide / lock-screen play. */
+     const t=setTimeout(()=>{if(!document.hidden)standbyKeepAlive();},1200);
+     return()=>clearTimeout(t);
+   }
    if(!playing&&userPaused.current)stopKeepAlive();
  },[playing,enabled,adActive]); // eslint-disable-line
  /* Metadata + handlers + playbackState, playing or paused (but never
@@ -108,19 +172,29 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
  useEffect(()=>{
    if(adActive){try{if('mediaSession'in navigator)navigator.mediaSession.playbackState='paused';}catch{}return;}
    const h=handlersRef.current;
-   setMediaSession({...meta,artwork,playing,position,duration,playbackRate,
-     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});
- },[playing,title,artist,artwork,adActive]); // eslint-disable-line
+   setMediaSession({...meta,artwork:sessionArtwork,live,playing,position,duration,playbackRate,
+     onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek,onPrev:h.onPrev,onNext:h.onNext});
+ },[playing,title,artist,artwork,sessionArtwork,meta.artist,meta.score,live,adActive]); // eslint-disable-line
  /* Keep lock-screen progress honest (was stuck at 0:00): refresh the
     position state as playback moves, throttled to ~5s steps. */
- const lastPosState=useRef(-99);
- useEffect(()=>{
-   if(adActive||Math.abs((position||0)-lastPosState.current)<5)return;
-   const posState=mediaSessionPosition({duration,position,playbackRate});
-   if(!posState)return;
-   lastPosState.current=position||0;
-   try{navigator.mediaSession?.setPositionState?.(posState);}catch{}
- },[position,duration,playbackRate,adActive]);
+ useEffect(()=>{ /* every 1s: fresh live offset / player position */
+   if(adActive)return undefined;
+   const tick=()=>{
+     const L=liveRef.current;
+     let ps=null;
+     try{ps=L.getPositionState?.();}catch{}
+     const posState=lockScreenPosition(ps||{live:L.live,position:L.position,duration:L.duration,
+       liveElapsed:L.position,liveTotal:L.duration,playbackRate:L.playbackRate,playing:L.playing});
+     if(posState){try{navigator.mediaSession?.setPositionState?.(posState);}catch{}}
+     saveBackgroundDiag(backgroundDiagSnapshot({
+       eligibility:backgroundPlayEligibility(user),keepAlive:keepAliveState(),
+       playerState:(()=>{try{return L.getPlayerState?.()?.state||(L.playing?'playing':'paused');}catch{return 'unknown';}})(),
+       muted:L.muted,volume:L.volume,live:L.live,score:L.score,playing:L.playing}));
+   };
+   tick();
+   const iv=setInterval(tick,1000);
+   return()=>clearInterval(iv);
+ },[adActive]); // eslint-disable-line
  useEffect(()=>{
    const onHidden=()=>{
      if(hiddenAt.current)return; /* visibility + pagehide both fire */
@@ -129,8 +203,8 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
      const action=visibilityAction({hidden:true,playing:L.playing,premium:L.premium,eligible:L.eligible,enabled:L.enabled,adActive:L.adActive});
      if(action==='keep'){
        const h=handlersRef.current;
-       setMediaSession({...L.meta,artwork:L.artwork,playing:true,position:L.position,duration:L.duration,playbackRate:L.playbackRate,
-         onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek});
+       setMediaSession({...L.meta,artwork:L.artwork,live:L.live,playing:true,position:L.position,duration:L.duration,playbackRate:L.playbackRate,
+         onPlay:h.onPlay,onPause:h.onPause,onSeek:h.onSeek,onPrev:h.onPrev,onNext:h.onNext});
        startKeepAlive();retryPlay(); /* fight the iOS lock pause */
        L.onHidden?.(); /* custom sources: auto picture-in-picture */
      }else if(action==='pause'||action==='pause-upsell'){
@@ -148,7 +222,7 @@ export function useBackgroundPlay({user,playing,pause,play,title,artist,artwork,
      /* Auto-resume: live resync first, then retry play (iOS often
         refuses the first attempt). Never override a lock-screen
         pause the user tapped on purpose. */
-     if(action==='resume'&&!userPaused.current){L.onResume?.();retryPlay();}
+     if(action==='resume'&&!userPaused.current){L.onResume?.();retryPlay();setTimeout(syncPlaybackState,600);}
    };
    const onVis=()=>{if(document.visibilityState==='hidden')onHidden();else onShown();};
    document.addEventListener('visibilitychange',onVis);
@@ -183,7 +257,7 @@ export function BackgroundPlayHelp({compact}={}){
 export function BackgroundPlayPanel({user}){
  const settings=useGlobalSettings();
  const [pref,setPref]=useState(()=>{try{return localStorage.getItem('stb_background_play')||'on'}catch{return 'on'}});
- const [testMsg,setTestMsg]=useState('');
+ const [testMsg,setTestMsg]=useState('');const [diag,setDiag]=useState(()=>getBackgroundDiag());
  const state=backgroundPlayState({user,pref,adminEnabled:settings?.v109?.backgroundPlay!==false});
  const supported=typeof navigator!=='undefined'&&'mediaSession'in navigator;
  const runTest=()=>{
@@ -214,6 +288,18 @@ export function BackgroundPlayPanel({user}){
     <Link className="btn btn-glass" to="/watch">Open Watch to test</Link>
   </div>
   {testMsg&&<p className="notice banner" role="status">{testMsg}</p>}
+  <div className="v11-bg-diag" role="status" aria-label="Background play diagnostic">
+    <strong>🔎 Diagnostic</strong>{' '}
+    <button type="button" className="btn btn-glass btn-sm" onClick={()=>setDiag(getBackgroundDiag())}>Refresh</button>
+    {diag?<ul>
+      <li>Eligibility: {diag.eligible?`yes (${diag.reason||'eligible'})`:'no (Free)'}</li>
+      <li>Keep-alive session: {diag.keepAlive}</li>
+      <li>Player state: {diag.playerState} · playing: {diag.playing?'yes':'no'} · mode: {diag.mode}</li>
+      <li>Muted: {diag.muted?'yes':'no'} · volume: {diag.volume??'—'}%</li>
+      <li>Lock-screen score: {diag.score||'no live match'}</li>
+      <li>Updated: {diag.at?new Date(diag.at).toLocaleTimeString('en-GB'):'—'} — screenshot this panel if sound/score is wrong.</li>
+    </ul>:<p className="muted small">No diagnostic yet — play a channel in Watch first, then come back and Refresh.</p>}
+  </div>
   <p className="muted small">Lock-screen controls: {supported?'supported on this browser':'not supported on this browser — playback may still continue, without lock-screen buttons'}. Honest limit: iOS may still pause YouTube embeds when the screen locks — an Apple/YouTube rule no website can override. Direct MP4/HLS channels keep playing best. Picture-in-picture is Premium too.</p>
  </section>;
 }

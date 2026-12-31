@@ -16,9 +16,9 @@ const uniq = () => `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
 test('version 11.4.6 + SW v36 + docs + env placeholders', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.7', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1146.css') > main.indexOf('v1145.css'));
   for (const doc of ['AUTO-DEPLOY.md', 'GOOGLE-SETUP.md', 'TURNSTILE-SETUP.md', 'LOAD-BALANCER.md']) {
@@ -26,7 +26,7 @@ test('version 11.4.6 + SW v36 + docs + env placeholders', () => {
   }
   assert.match(read('.env.example'), /GOOGLE_CLIENT_ID/);
   assert.match(read('.env.example'), /TURNSTILE_SECRET_KEY/);
-  assert.match(read('README.md'), /v11\.4\.7/);
+  assert.match(read('README.md'), /v11\.4\.8/);
 });
 
 test('pick 5 auto-deploy: workflow skips green without AWS secrets, preserves env', () => {
@@ -373,5 +373,5 @@ test('pick 10/11 HTTP: google + turnstile off = previous behaviour', async () =>
   assert.equal(u.status, 201);
   const ready = await j('GET', '/api/ready');
   assert.equal(ready.status, 200);
-  assert.equal(ready.data.version, '11.4.7');
+  assert.equal(ready.data.version, '11.4.8');
 });

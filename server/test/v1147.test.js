@@ -14,13 +14,13 @@ const clientFiles = () => fs.readdirSync(path.join(root, 'client/src'))
 
 test('version 11.4.7 + SW v38 + footer', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.7', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.7'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.8'/);
   assert.match(read('server/src/index.js'), /inAppDialogsV1147: true/);
-  assert.match(read('client/src/App.jsx'), /v11\.4\.7/);
-  assert.match(read('README.md'), /v11\.4\.7/);
+  assert.match(read('client/src/App.jsx'), /v11\.4\.8/);
+  assert.match(read('README.md'), /v11\.4\.8/);
 });
 
 test('no native confirm/prompt/alert anywhere in client/src', () => {
@@ -178,7 +178,7 @@ test('glass CSS fully scoped for real rollback + TV overlap fix + admin control'
   const adm = read('client/src/AdminV8.jsx');
   assert.match(adm, /Design: New Glass \/ Classic \(rollback\)/);
   assert.match(adm, /Roll back to the Classic design/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
 });
 
 test('logo has no border/box frame anywhere', () => {

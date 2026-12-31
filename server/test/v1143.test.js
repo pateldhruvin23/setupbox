@@ -14,8 +14,8 @@ const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
 test('version 11.4.4 + SW v33 + v1143 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json'])
-    assert.equal(JSON.parse(read(r)).version, '11.4.7', r);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1143.css') > main.indexOf('v1142.css'));
   assert.match(read('README.md'), /ADFREE3/);
@@ -105,7 +105,7 @@ test('server: live-score CRUD any sport, ADFREE3 offer + KB seeded, health', asy
       if (!health) await new Promise((r) => setTimeout(r, 400));
     }
     assert.ok(health, `server did not boot: ${log.slice(-500)}`);
-    assert.equal(health.version, '11.4.7');
+    assert.equal(health.version, '11.4.8');
     assert.equal(health.features.liveScoreAnySport, true);
 
     // Demo seed matches: cricket + football, manual free, no API needed.

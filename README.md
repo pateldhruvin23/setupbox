@@ -1,3 +1,26 @@
+# Telnexa v11.4.8 — lock-screen accuracy, score badge, sound restore
+
+Dhruvin's iPhone lock-screen screenshot showed the media card (title,
+progress, pause icon, ±10s seek) but no sound and no score. Fixes:
+honest playbackState/position from the real player (no optimistic
+'playing' over an iOS-paused iframe; paused => playbackRate 0),
+position state refreshed every 1s (LIVE = programme offset/total,
+catch-up = real position/duration, clamped), NO seek handlers in
+LIVE mode (iOS hides ±10s; prev/next track = previous/next channel),
+score badge while video plays (artist line "Channel • 🏆 A 167/5 vs
+B 49/4" + canvas artwork with score strip, regenerated only on
+score/channel change, plain-thumbnail fallback), sound restore on
+every play path (unMute + setVolume(saved, never 0 unless user
+muted) BEFORE playVideo), keep-alive parks once real playback is
+confirmed audible in foreground and re-holds on hide/lock-screen
+play (real player first), Background Play panel diagnostic
+(eligibility, keep-alive, player state, muted/volume, mode, score).
+SW `telnexa-shell-v40`, footer v11.4.8. No manual SQL, no new env
+vars. Honest limit: iOS decides final lock-screen layout and may
+still pause YouTube embeds on lock; sound then returns via the
+lock-screen play button (now routed to the real player with sound
+restore) or PiP/direct MP4-HLS.
+
 # Telnexa v11.4.7 — in-app confirm/prompt dialogs (push THIS, includes v11.4.6)
 
 Every native `window.confirm` / `window.prompt` in the client (25 places:

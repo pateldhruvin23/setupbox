@@ -14,15 +14,15 @@ const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
 test('version 11.4.5 + SW v35 + v1145 css last + health feature + env docs', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.7', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1145.css') > main.indexOf('v1144.css'));
   assert.match(read('server/src/index.js'), /performanceV1145: true/);
   assert.match(read('.env.example'), /PERF_CACHE/);
   assert.match(read('.env.example'), /DB_POOL_MAX/);
-  assert.match(read('README.md'), /v11\.4\.7/);
+  assert.match(read('README.md'), /v11\.4\.8/);
 });
 
 test('guidePayload batches shows once; no per-channel listShows in guide', () => {

@@ -7,10 +7,10 @@ const read = (rel) => fs.readFileSync(path.join(__dirname, '..', '..', rel), 'ut
 
 test('version 11.3.0 + SW v26', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.4.7', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.4.8', rel);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v39/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.7'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.8'/);
 });
 
 test('TV ad/ping/cursor state lives in TvScreen, not Nav (blank /tv root cause)', () => {
