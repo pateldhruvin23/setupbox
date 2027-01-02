@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { confirmDialog, promptDialog } from './confirmDialog.jsx';
-import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api, getGuestToken, getSocket, getToken, resetSocket, setGuestToken, setToken } from './api.js';
 import MobileTv from './MobileTv.jsx';
@@ -48,6 +48,9 @@ import { AccessibilityPanel, EmptyState, HomeLiveRows, PageSkeleton, PullRefresh
 import V111 from './V111.jsx';
 import { PinGate, PinSettings, RemindersPage, cleanBrand } from './V113.jsx';
 import { GoogleButton, TurnstileWidget, TwoFactorSection } from './V1146.jsx';
+import { createUploader, fmtSize } from './videoUpload.js';
+import { VersionsPage } from './Versions.jsx';
+import { VerifyPage } from './Finance.jsx';
 
 /* ------------------------------------------------------------------ */
 /* Small inline SVG icons (no icon library, no emoji UI)               */
@@ -1903,7 +1906,7 @@ function TvScreen({ user }) {
           onError={() => showToast('This video could not be played — the host may block playback from other sites (CORS), or the link is offline.')} />
       )}
       {!isYouTube && sourceType === 'embed' && show && adGateOpen && (
-        <iframe key={show.id} className="tv-embed" title={show.title}
+        <iframe key={show.id} className="tv-embed embed-shielded" title={show.title} data-telnexa-controls="custom"
           src={showSourceUrl(show)}
           sandbox="allow-scripts allow-same-origin allow-presentation"
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
@@ -3030,6 +3033,7 @@ function ScreensaverSettings() {
         <h2>Screensaver</h2>
         <p className="muted">Shows on the TV when nothing is playing, paused, or idle. Any remote command, tap or key wakes it.</p>
       </div>
+      <DeviceUploadForm channels={channels} selected={selected} onAdded={onAdded} />
       <GatedNotice error={error} />
       {notice && <p className="notice banner" role="status">{notice}</p>}
       <div className="form">
@@ -3912,6 +3916,77 @@ function validateSourceUrl(raw) {
     : '';
   return { type, url, warning };
 }
+
+/* v11.4.9: upload a video file from this device (phone/laptop) into a
+   channel. Chunked + resumable, direct to R2; Telnexa controls on play. */
+function DeviceUploadForm({ channels, selected, onAdded }) {
+  const [file, setFile] = useState(null);
+  const [title, setTitle] = useState('');
+  const [status, setStatus] = useState(null);
+  const [prog, setProg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [msg, setMsg] = useState('');
+  const upRef = useRef(null);
+  const editable = (channels || []).filter((c) => !isViewOnly(c)
+    && (c.isOwner || ['owner', 'editor'].includes(c.myRole)));
+  const target = editable.find((c) => c.id === selected?.channel?.id) || editable[0] || null;
+  useEffect(() => { api('/api/studio/video-upload/status').then(setStatus).catch(() => setStatus(null)); }, []);
+  const start = async () => {
+    if (!file || !target) return;
+    setBusy(true); setMsg(''); setPaused(false);
+    try {
+      const up = createUploader(file, { channelId: target.id, title: title || file.name,
+        onProgress: setProg });
+      upRef.current = up;
+      const r = await up.start();
+      await api(`/api/channels/${target.id}/shows`, { method: 'POST', body: {
+        title: (title || file.name.replace(/\.[^.]+$/, '')).slice(0, 200),
+        source_type: r.sourceType, source_url: r.publicUrl, media_type: 'movie' } });
+      setMsg(`✅ “${title || file.name}” uploaded (${r.sizeLabel}) and added to “${target.name}”. It plays with Telnexa controls.`);
+      setFile(null); setProg(null); onAdded?.(target.id);
+    } catch (e) { setMsg(`⚠️ ${e.message}`); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="device-upload">
+      <h3>📤 Upload from this device</h3>
+      <p className="muted small">Pick a video from your phone or laptop — up to 50GB per file,
+        chunked so a network drop resumes instead of restarting. It plays with
+        Telnexa controls, never the file's default player.</p>
+      {status && !status.configured && <p className="notice banner" role="status">⚙️ {status.storageNote}</p>}
+      {status?.guardBlocked && <p className="notice banner" role="status">🛑 {status.guardReason} — uploads paused by the storage guard.</p>}
+      <label className="device-upload-pick">
+        <input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v"
+          onChange={(e) => { const f = e.target.files?.[0] || null; setFile(f);
+            if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, '')); }} />
+        <span>{file ? `🎬 ${file.name} · ${fmtSize(file.size)}` : 'Choose video file…'}</span>
+      </label>
+      {file && <p className="muted small">This file will use {fmtSize(file.size)} of storage.
+        {status?.storageNote ? ` ${status.storageNote}` : ''}</p>}
+      <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)}
+        placeholder="Show / movie title" /></label>
+      {prog && <div className="upload-progress" role="progressbar" aria-valuenow={prog.pct}
+        aria-valuemin="0" aria-valuemax="100">
+        <i style={{ width: `${prog.pct}%` }} />
+        <span>{prog.pct}% · {fmtSize(prog.sent)} / {fmtSize(prog.total)} · part {prog.doneParts}/{prog.totalParts}</span>
+      </div>}
+      <div className="upload-actions">
+        {!busy && <button type="button" className="btn btn-primary" disabled={!file || !target}
+          onClick={start}>Upload to {target ? `“${target.name}”` : 'channel'}</button>}
+        {busy && !paused && <button type="button" className="btn btn-glass"
+          onClick={() => { upRef.current?.pause(); setPaused(true); }}>⏸ Pause</button>}
+        {busy && paused && <button type="button" className="btn btn-primary"
+          onClick={() => { upRef.current?.resume(); setPaused(false); }}>▶ Resume</button>}
+        {busy && <button type="button" className="btn btn-danger-ghost"
+          onClick={() => upRef.current?.cancel()}>✕ Cancel upload</button>}
+      </div>
+      {msg && <p role="status" className="small">{msg}</p>}
+      <p className="muted small">Only upload content you own or have the rights to use.</p>
+    </div>
+  );
+}
+
 function CustomSourceForm({ channels, selected, onAdded }) {
   const [form, setForm] = useState({ url: '', title: '', poster: '', mediaType: 'movie',
     season: '1', episode: '1', durationMin: '', scheduleTime: '' });
@@ -5464,15 +5539,17 @@ function SiteFooter() {
         <Link to="/advertise">Advertise</Link>
         <Link to="/studio">Studio</Link>
         <Link to="/profile">Profile &amp; Premium</Link>
+        <Link to="/versions">Versions</Link>
         <Link to="/terms">Terms &amp; Conditions</Link>
         <Link to="/privacy">Privacy Policy</Link>
         <Link to="/cookies">Cookies</Link>
       </nav>
-      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.8 · Made for the big screen and the phone in your hand.</p>
+      <p className="v11-footer-meta">© {new Date().getFullYear()} {name} · v11.4.9 · Made for the big screen and the phone in your hand.</p>
     </footer>
   );
 }
 
+function VerifyRoute() { const { token } = useParams(); return <VerifyPage token={token} />; }
 function NotFound() {
   return (
     <main className="page narrow center page-in v11-404">
@@ -5591,6 +5668,8 @@ export default function App() {
         <Route path="/advertise" element={<PinGate user={user} label="Advertise"><AdvertisePage user={user} /></PinGate>} />
         <Route path="/studio" element={<PinGate user={user} label="Studio"><Studio user={user} setUser={setUser} /></PinGate>} />
         <Route path="/reminders" element={<RemindersPage user={user} />} />
+        <Route path="/versions" element={<VersionsPage />} />
+        <Route path="/verify/:token" element={<VerifyRoute />} />
         <Route path="/terms" element={<LegalPage kind="terms" />} />
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />
         <Route path="/cookies" element={<LegalPage kind="cookies" />} />

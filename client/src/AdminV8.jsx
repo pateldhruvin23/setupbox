@@ -343,75 +343,174 @@ export function EmployeeMetaEditor({ employee, setError, setNotice, onSaved }) {
 /* ---------- 4 Tasks ---------- */
 export function TasksTab({ setError, setNotice, can, me }) {
   const { data, reload } = useLoad('/api/admin/tasks', setError);
-  const [form, setForm] = useState({ title: '', description: '', assigneeId: '', priority: 'normal', deadline: '' });
+  const [form, setForm] = useState({ title: '', description: '', memberIds: [], priority: 'normal', deadline: '' });
   const [filter, setFilter] = useState('all');
+  const [view, setView] = useState('board');
+  const [q, setQ] = useState('');
+  const [memberQ, setMemberQ] = useState('');
+  const [edit, setEdit] = useState(null);
   if (!data) return <div className="adm-skel" />;
+  const employees = data.employees || [];
+  const memberPicker = (selected, onChange) => (
+    <div className="task-members">
+      <input placeholder="Search members to add…" value={memberQ} aria-label="Search members"
+        onChange={(e) => setMemberQ(e.target.value)} />
+      <div className="task-member-list">
+        {employees.filter((u) => !memberQ
+          || `${u.name || ''} ${u.email}`.toLowerCase().includes(memberQ.toLowerCase()))
+          .map((u) => {
+            const on = selected.includes(u.id);
+            return (
+              <button key={u.id} type="button" className={`task-member-chip${on ? ' on' : ''}`}
+                aria-pressed={on}
+                onClick={() => onChange(on ? selected.filter((x) => x !== u.id) : [...selected, u.id])}>
+                <span className="task-avatar">{(u.name || u.email || '?')[0].toUpperCase()}</span>
+                {u.name || u.email}{on ? ' ✓' : ''}
+              </button>
+            );
+          })}
+      </div>
+      <small>{selected.length} member(s) on this task</small>
+    </div>
+  );
   const create = async () => {
     try {
       await api('/api/admin/tasks', { method: 'POST', body: { ...form, deadline: form.deadline || null } });
-      setForm({ ...form, title: '', description: '' }); setNotice('Task assigned.'); reload();
+      setForm({ ...form, title: '', description: '', memberIds: [] });
+      setNotice('Task created and members notified.'); reload();
     } catch (e) { setError(e); }
   };
   const patch = async (task, body) => {
     try { await api(`/api/admin/tasks/${task.id}`, { method: 'PATCH', body }); reload(); }
     catch (e) { setError(e); }
   };
-  const tasks = data.tasks.filter((t) => filter === 'all'
-    || (filter === 'mine' && t.assigneeId === me.user.id)
-    || (filter === 'overdue' && t.overdue) || t.status === filter);
+  const tasks = data.tasks.filter((t) => (!q
+    || `${t.title} ${t.description || ''}`.toLowerCase().includes(q.toLowerCase()))
+    && (filter === 'all'
+      || (filter === 'mine' && (t.memberIds || [t.assigneeId]).includes(me.user.id))
+      || (filter === 'overdue' && t.overdue) || t.status === filter));
+  const card = (t) => (
+    <article key={t.id} className={`task-card${t.overdue ? ' is-overdue' : ''}`}>
+      <header><strong>{t.title}</strong>
+        <em className={`ad-badge ${t.priority === 'urgent' || t.priority === 'high' ? 'is-bad' : t.priority === 'low' ? 'is-draft' : 'is-wait'}`}>{t.priority}</em></header>
+      {t.description && <p>{t.description}</p>}
+      <div className="task-card-members">
+        {(t.members || []).map((m) => (
+          <span key={m.id} className="task-member-chip on" title={m.name}>
+            <span className="task-avatar">{(m.name || '?')[0].toUpperCase()}</span>{m.name}
+          </span>
+        ))}
+      </div>
+      <small>{t.deadline ? `Due ${fmtDT(t.deadline)}` : 'No due date'}{t.overdue ? ' · ⚠️ OVERDUE' : ''}
+        {' · by '}{t.assignerName}</small>
+      {(t.comments || []).slice(-3).map((c) => (
+        <small key={c.id} className="adm-comment">{c.name}: {c.text}</small>
+      ))}
+      <div className="task-card-actions">
+        <select aria-label="Task status" value={t.status}
+          onChange={(e) => patch(t, { status: e.target.value })}>
+          <option value="todo">To do</option>
+          <option value="in_progress">In progress</option>
+          <option value="done">Done</option>
+        </select>
+        <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
+          const comment = await promptDialog('Add a comment');
+          if (comment) patch(t, { comment });
+        }}>💬 Comment</button>
+        {can('tasks.assign') && (
+          <button type="button" className="adm-btn adm-btn--sm" onClick={() => setEdit({
+            ...t, memberIds: t.memberIds || [t.assigneeId],
+            deadline: t.deadline ? String(t.deadline).slice(0, 16) : '',
+          })}>✏️ Edit / members</button>
+        )}
+        {can('tasks.assign') && (
+          <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
+            if (!await confirmDialog(`Delete task "${t.title}"?`)) return;
+            await api(`/api/admin/tasks/${t.id}`, { method: 'DELETE' }).catch(setError); reload();
+          }}>Delete</button>
+        )}
+      </div>
+    </article>
+  );
+  const cols = [['todo', '📋 To do'], ['in_progress', '🔄 In progress'], ['done', '✅ Done']];
   return (
     <>
       {can('tasks.assign') && (
-        <section className="adm-card"><h3>Assign a task</h3>
+        <section className="adm-card task-create"><h3>➕ New task</h3>
           <div className="adm-form-grid">
             <label className="adm-field">Title<input value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Review 10 channels" /></label>
-            <label className="adm-field">Employee
-              <select value={form.assigneeId} onChange={(e) => setForm({ ...form, assigneeId: e.target.value })}>
-                <option value="">Choose…</option>
-                {data.employees.map((u) => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
-              </select></label>
             <label className="adm-field">Priority
               <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
                 {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p}>{p}</option>)}
               </select></label>
-            <label className="adm-field">Deadline<input type="datetime-local" value={form.deadline}
+            <label className="adm-field">Due date<input type="datetime-local" value={form.deadline}
               onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></label>
           </div>
           <label className="adm-field">Description<textarea rows="2" value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-          <button type="button" className="adm-btn adm-btn--primary" onClick={create}>Assign task</button>
+          <p className="adm-field"><span>Members (add one or many)</span>
+            {memberPicker(form.memberIds, (ids) => setForm({ ...form, memberIds: ids }))}</p>
+          <button type="button" className="adm-btn adm-btn--primary" onClick={create}>Create task</button>
         </section>
       )}
-      <div className="adm-toolbar">
+      <div className="adm-toolbar task-toolbar">
+        <input className="drive-search" placeholder="Search tasks…" value={q}
+          onChange={(e) => setQ(e.target.value)} aria-label="Search tasks" />
         {['all', 'mine', 'todo', 'in_progress', 'done', 'overdue'].map((f) => (
           <button key={f} type="button" className={`adm-chip ${filter === f ? 'on' : ''}`}
-            onClick={() => setFilter(f)}>{f.replace('_', ' ')}</button>
+            onClick={() => setFilter(f)}>{f === 'mine' ? 'My tasks' : f.replace('_', ' ')}</button>
         ))}
+        <span className="task-view-toggle">
+          <button type="button" className={`adm-chip ${view === 'board' ? 'on' : ''}`} onClick={() => setView('board')}>▦ Board</button>
+          <button type="button" className={`adm-chip ${view === 'list' ? 'on' : ''}`} onClick={() => setView('list')}>☰ List</button>
+        </span>
       </div>
-      <section className="adm-card">
-        {tasks.length === 0 && <p className="adm-muted">No tasks here.</p>}
-        <ul className="adm-mini">{tasks.map((t) => (
-          <li key={t.id} className={t.overdue ? 'adm-overdue' : ''}>
-            <span className="grow"><strong>{t.title}</strong>
-              <small>{t.assigneeName} · {t.priority}{t.deadline ? ` · due ${fmtDT(t.deadline)}` : ''}
-                {t.overdue ? ' · OVERDUE' : ''}{t.description ? ` · ${t.description}` : ''}</small>
-              {(t.comments || []).map((c) => (
-                <small key={c.id} className="adm-comment">{c.name}: {c.text}</small>
-              ))}</span>
-            <select aria-label="Task status" value={t.status}
-              onChange={(e) => patch(t, { status: e.target.value })}>
-              <option value="todo">To do</option>
-              <option value="in_progress">In progress</option>
-              <option value="done">Done</option>
-            </select>
-            <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
-              const comment = await promptDialog('Add a comment');
-              if (comment) patch(t, { comment });
-            }}>Comment</button>
-          </li>
-        ))}</ul>
-      </section>
+      {view === 'board' ? (
+        <div className="task-board">
+          {cols.map(([status, label]) => (
+            <section key={status} className="task-column">
+              <h4>{label} <span>({tasks.filter((t) => t.status === status).length})</span></h4>
+              {tasks.filter((t) => t.status === status).map(card)}
+              {!tasks.some((t) => t.status === status) && <p className="adm-muted">Nothing here.</p>}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <section className="adm-card"><div className="task-list">
+          {tasks.map(card)}{!tasks.length && <p className="adm-muted">No tasks here.</p>}
+        </div></section>
+      )}
+      {edit && (
+        <div className="ads-edit-overlay" role="dialog" aria-modal="true" aria-label="Edit task">
+          <div className="ads-edit-modal">
+            <h3>✏️ Edit task</h3>
+            <div className="ads-edit-grid">
+              <label>Title<input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
+              <label>Priority<select value={edit.priority} onChange={(e) => setEdit({ ...edit, priority: e.target.value })}>
+                {['low', 'normal', 'high', 'urgent'].map((p) => <option key={p}>{p}</option>)}</select></label>
+              <label>Due date<input type="datetime-local" value={edit.deadline}
+                onChange={(e) => setEdit({ ...edit, deadline: e.target.value })} /></label>
+              <label>Status<select value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>
+                <option value="todo">To do</option><option value="in_progress">In progress</option>
+                <option value="done">Done</option></select></label>
+            </div>
+            <label className="adm-field">Description<textarea rows="3" value={edit.description || ''}
+              onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></label>
+            <p className="adm-field"><span>Members</span>
+              {memberPicker(edit.memberIds, (ids) => setEdit({ ...edit, memberIds: ids }))}</p>
+            <div className="ads-edit-actions">
+              <button type="button" className="btn btn-glass" onClick={() => setEdit(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={async () => {
+                await patch(edit, { title: edit.title, description: edit.description,
+                  priority: edit.priority, deadline: edit.deadline || null,
+                  status: edit.status, memberIds: edit.memberIds });
+                setEdit(null); setNotice('Task updated — members notified.');
+              }}>Save task</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -512,6 +611,10 @@ export function ChatTab({ setError, me }) {
   const [attachments, setAttachments] = useState([]);
   const [typing, setTyping] = useState('');
   const [newChannel, setNewChannel] = useState('');
+  const [replyTo, setReplyTo] = useState(null);
+  const [search, setSearch] = useState('');
+  const [recording, setRecording] = useState(false);
+  const recorderRef = useRef(null);
   const bottomRef = useRef(null);
   const loadMessages = useCallback(async (target) => {
     if (!target) return;
@@ -553,9 +656,10 @@ export function ChatTab({ setError, me }) {
       const d = await api('/api/admin/chat/messages', {
         method: 'POST',
         body: active.type === 'channel'
-          ? { channelId: active.id, text, attachments }
-          : { dmUserId: active.id, text, attachments },
+          ? { channelId: active.id, text, attachments, replyToId: replyTo?.id }
+          : { dmUserId: active.id, text, attachments, replyToId: replyTo?.id },
       });
+      setReplyTo(null);
       setMessages((m) => [...m.filter((x) => x.id !== d.message.id), d.message]);
       setText(''); setAttachments([]);
     } catch (e) { setError(e); }
@@ -596,22 +700,65 @@ export function ChatTab({ setError, me }) {
         {pinned.length > 0 && (
           <div className="adm-pinned">📌 {pinned[pinned.length - 1].senderName}: {pinned[pinned.length - 1].text}</div>
         )}
-        <div className="adm-chat-msgs">
-          {messages.map((m) => (
-            <div key={m.id} className={`adm-msg ${m.senderId === me.user.id ? 'mine' : ''}`}>
-              <strong>{m.senderName}</strong>
-              {m.text && <span>{m.text}</span>}
-              <AttachmentList attachments={m.attachments} />
-              <small>{fmtDT(m.createdAt)}{m.pinned ? ' · pinned' : ''}
-                <button type="button" className="adm-link-btn" onClick={async () => {
-                  await api(`/api/admin/chat/messages/${m.id}/pin`, { method: 'POST' }).catch(setError);
-                  loadMessages(active);
-                }}>{m.pinned ? 'Unpin' : 'Pin'}</button>
-              </small>
+        <div className="chat-search">
+          <input placeholder="🔎 Search in this chat…" value={search} aria-label="Search in chat"
+            onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <div className="adm-chat-msgs chat-premium">
+          {messages.filter((m) => !search || String(m.text || '').toLowerCase().includes(search.toLowerCase()))
+            .map((m, idx, arr) => {
+            const day = new Date(m.createdAt).toDateString();
+            const showDay = idx === 0 || new Date(arr[idx - 1].createdAt).toDateString() !== day;
+            const mine = m.senderId === me.user.id;
+            return (
+            <div key={m.id}>
+              {showDay && <div className="chat-date-sep">{day}</div>}
+              <div className={`adm-msg chat-bubble ${mine ? 'mine' : ''}`}>
+                <span className="task-avatar chat-avatar">{(m.senderName || '?')[0].toUpperCase()}</span>
+                <div className="chat-bubble-body">
+                  <strong>{m.senderName}</strong>
+                  {m.replyTo && <blockquote className="chat-quote">↩ {m.replyTo.senderName}: {m.replyTo.text}</blockquote>}
+                  {m.text && <span>{m.text}</span>}
+                  <AttachmentList attachments={m.attachments} />
+                  {Object.entries(m.reactions || {}).filter(([, v]) => v.length).length > 0 && (
+                    <span className="chat-reactions">
+                      {Object.entries(m.reactions).filter(([, v]) => v.length)
+                        .map(([e, v]) => <em key={e}>{e} {v.length}</em>)}
+                    </span>
+                  )}
+                  <small>{fmtDT(m.createdAt)}{m.editedAt ? ' · edited' : ''}{m.pinned ? ' · 📌 pinned' : ''}
+                    {mine ? ' · ✓✓' : ''}</small>
+                  <span className="chat-actions">
+                    <button type="button" onClick={() => setReplyTo(m)}>↩ Reply</button>
+                    {['❤️', '👍', '😂', '🎉'].map((e) => (
+                      <button key={e} type="button" aria-label={`React ${e}`} onClick={async () => {
+                        await api(`/api/admin/chat/messages/${m.id}/react`, { method: 'POST', body: { emoji: e } }).catch(setError);
+                        loadMessages(active);
+                      }}>{e}</button>
+                    ))}
+                    <button type="button" onClick={async () => {
+                      await api(`/api/admin/chat/messages/${m.id}/pin`, { method: 'POST' }).catch(setError);
+                      loadMessages(active);
+                    }}>{m.pinned ? 'Unpin' : '📌 Pin'}</button>
+                    {mine && <button type="button" onClick={async () => {
+                      const t = await promptDialog('Edit message', m.text || '');
+                      if (t != null) { await api(`/api/admin/chat/messages/${m.id}`, { method: 'PATCH', body: { text: t } }).catch(setError); loadMessages(active); }
+                    }}>✏️ Edit</button>}
+                    {mine && <button type="button" onClick={async () => {
+                      if (!await confirmDialog('Delete this message?')) return;
+                      await api(`/api/admin/chat/messages/${m.id}`, { method: 'DELETE' }).catch(setError);
+                      loadMessages(active);
+                    }}>🗑 Delete</button>}
+                  </span>
+                </div>
+              </div>
             </div>
-          ))}
+            );
+          })}
           <div ref={bottomRef} />
         </div>
+        {replyTo && <p className="chat-replying">↩ Replying to {replyTo.senderName}: “{String(replyTo.text || '').slice(0, 80)}”
+          <button type="button" className="adm-link-btn" onClick={() => setReplyTo(null)}>Cancel</button></p>}
         {typing && <p className="adm-muted adm-small">{typing}</p>}
         <AttachmentField label="Attach image / video" value={attachments} onChange={setAttachments} />
         <div className="adm-chat-compose">
@@ -622,6 +769,32 @@ export function ChatTab({ setError, me }) {
                 ? { channelId: active.id } : { dmUserId: active?.id });
             }}
             onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />
+          <button type="button" className="adm-btn" aria-label="Voice note" onClick={async () => {
+            if (recording) { recorderRef.current?.stop(); return; }
+            if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+              setError(new Error('Voice notes need microphone support in this browser — type a message instead.')); return;
+            }
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              const rec = new MediaRecorder(stream); const chunks = [];
+              rec.ondataavailable = (e) => chunks.push(e.data);
+              rec.onstop = async () => {
+                setRecording(false); stream.getTracks().forEach((t) => t.stop());
+                const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+                const reader = new FileReader();
+                reader.onload = async () => {
+                  await api('/api/admin/chat/messages', { method: 'POST', body: {
+                    ...(active.type === 'channel' ? { channelId: active.id } : { dmUserId: active.id }),
+                    text: '🎤 Voice note', voiceNote: true,
+                    attachments: [{ url: reader.result, name: 'voice-note.webm', kind: 'video' }],
+                  } }).catch(setError);
+                  loadMessages(active);
+                };
+                reader.readAsDataURL(blob);
+              };
+              recorderRef.current = rec; rec.start(); setRecording(true);
+            } catch { setError(new Error('Microphone blocked — allow mic access or type a message.')); }
+          }}>{recording ? '⏹ Stop' : '🎤'}</button>
           <button type="button" className="adm-btn adm-btn--primary" onClick={send}>Send</button>
         </div>
       </section>

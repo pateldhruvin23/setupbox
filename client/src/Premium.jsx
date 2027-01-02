@@ -65,6 +65,8 @@ export function PremiumPanel({ user, setUser }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
+  const [packages, setPackages] = useState([]);
+  useEffect(() => { api('/api/premium/packages').then((d) => setPackages(d.packages || [])).catch(() => {}); }, []);
 
   const load = () => api('/api/premium/me').then(setData).catch(() => {});
   useEffect(() => {
@@ -127,6 +129,24 @@ export function PremiumPanel({ user, setUser }) {
           ? `Your Premium runs until ${new Date(premium.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. Higher channel/show limits, premium-only channels and a Premium badge are on.`
           : `Premium (${plan.priceLabel}) gives you ${plan.limitMultiplier}x channel/show limits, premium-only channels and a Premium badge.`}
       </p>
+      {packages.length > 0 && (
+        <div className="premium-packages" aria-label="Premium packages">
+          {packages.map((p) => (
+            <article key={p.id} className={`package-card${p.recommended ? ' is-recommended' : ''}`}>
+              <strong>{p.name}{p.recommended ? ' ⭐ Recommended' : ''}</strong>
+              <span className="package-price">{p.currency} {Number(p.price).toFixed(2)} <small>/ {p.durationDays} days</small></span>
+              <ul>
+                <li>{p.allowances?.adFree ? '🚫 Ad-free' : 'Ads included'}</li>
+                <li>{p.allowances?.backgroundPlay ? '🎧 Background play' : 'No background play'}</li>
+                <li>📱 {p.allowances?.devices} devices</li>
+                <li>📺 {p.allowances?.channelAccess}</li>
+                <li>⬇ Downloads: {p.allowances?.downloadLimit} · ⬆ Uploads: {p.allowances?.uploadLimit}</li>
+                {p.allowances?.discountPct > 0 && <li>🏷 {p.allowances.discountPct}% discount allowance</li>}
+              </ul>
+            </article>
+          ))}
+        </div>
+      )}
       <div className="premium-benefits" aria-label="Premium benefits">
         <span>{plan.limitMultiplier}x limits<small>More channels &amp; shows</small></span>
         <span>Premium channels<small>Unlock premium-only line-ups</small></span>

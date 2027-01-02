@@ -3,9 +3,10 @@ import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link } from 'react-router-dom';
 import { api, getSocket, getDeviceId } from './api.js';
 import { AdvertiserDashboard, AdsModeration } from './AdsV1010.jsx';
+import { classifyAdMedia, youtubeVideoId, youtubeEmbedUrl, adDurationSec, adSkipState } from './adCreative.js';
 import { useGlobalSettings } from './globalConfig.js';
 import { backgroundPlayState, backgroundPlayEligibility, isPremiumUser as isPremiumUserBg, isAdFreeUser as isAdFreeUserBg, backgroundReturnToast, mediaSessionTitle, visibilityAction, mediaSessionPosition, artworkList, RESUME_RETRY_DELAYS_MS, SILENT_AUDIO_DATA_URI, lockScreenHandlerPlan, lockScreenPosition, metadataWithScore, scoreBadgeText, generateScoreArtwork, backgroundDiagSnapshot } from './backgroundPlay.js';
-import { SPORT_ICONS, SCORE_POLL_MS, SCORE_RETRY_MS, matchDetailLine, pickTopMatch, scoreStripState, scoreLine } from './liveScoreStrip.js';
+import { SPORT_ICONS, SCORE_POLL_MS, SCORE_RETRY_MS, matchDetailLine, pickTopMatch, scoreStripState, scoreLine, SCORE_PIN_KEY, scorePinned, scoreStripVisible } from './liveScoreStrip.js';
 
 export const isPremiumUser=isPremiumUserBg;
 /* v11.4.2: ad-free promo benefit — ads off only, NOT Premium. */
@@ -304,7 +305,11 @@ export function BackgroundPlayPanel({user}){
  </section>;
 }
 
-export function LiveScoreCard({compact,strip}){
+export function LiveScoreCard({compact,strip,surface='home'}){
+ const[pinned,setPinned]=useState(()=>{try{return scorePinned(localStorage.getItem(SCORE_PIN_KEY))}catch{return true}});
+ useEffect(()=>{const on=e=>{if(e.detail!==undefined)setPinned(!!e.detail)};window.addEventListener('telnexa:score-pin',on);return()=>window.removeEventListener('telnexa:score-pin',on)},[]);
+ const togglePin=()=>{const next=!pinned;setPinned(next);try{localStorage.setItem(SCORE_PIN_KEY,next?'1':'0')}catch{}window.dispatchEvent(new CustomEvent('telnexa:score-pin',{detail:next}))};
+ const pinBtn=strip?<button type="button" className={`score-pin-btn ${pinned?'on':''}`} aria-pressed={pinned} aria-label={pinned?'Unpin live score (Home only)':'Pin live score everywhere'} title={pinned?'Pinned everywhere — tap to show only on Home':'Unpinned — tap to pin everywhere'} onClick={togglePin}>{pinned?'📌':'📍'}</button>:null;
  const[matches,setMatches]=useState([]);const[sel,setSel]=useState(null);
  const[ss,setSs]=useState(null);const[loaded,setLoaded]=useState(false);
  const settings=useGlobalSettings();
@@ -345,6 +350,7 @@ export function LiveScoreCard({compact,strip}){
      artwork:'/icon-512.png',playing:!!m.following});
  },[topKey]); // eslint-disable-line
  if(!enabled)return null;
+ if(strip&&!scoreStripVisible({pinned,surface}))return null;
  const credit=(ss?.enabled||matches.some(x=>x.source==='sportscore'))
    ?<a className="sportscore-credit-link" href="https://sportscore.com/" target="_blank" rel="noopener">Powered by SportScore</a>:null;
  const state=scoreStripState({matches,enabled});
@@ -352,7 +358,7 @@ export function LiveScoreCard({compact,strip}){
    return <section className={`live-score-strip empty ${strip?'strip':''}`} aria-label="Live score">
      <span className="live-score-strip-main">🏆 <strong>Live Score</strong>
        <span className="live-score-strip-detail">{loaded?'No live match right now — scores appear here automatically.':'Loading scores…'}</span></span>
-     {credit}</section>;
+     <span className="live-score-strip-actions">{pinBtn}{credit}</span></section>;
  }
  const live=m.status==='live';
  const react=e=>api(`/api/live-score/matches/${m.id}/react`,{method:'POST',body:{emoji:e}}).catch(()=>{});
@@ -370,6 +376,7 @@ export function LiveScoreCard({compact,strip}){
        {detail&&<span className="live-score-strip-detail">{detail}</span>}
      </span>
      <span className="live-score-strip-actions">
+       {pinBtn}
        <button type="button" onClick={follow}>{m.following?'🔔 Following':'Follow'}</button>
        {credit}</span>
    </section>;
@@ -385,7 +392,7 @@ export function LiveScoreCard({compact,strip}){
   {credit&&<p className="sportscore-credit">{credit}</p>}
  </section>;}
 export const CricketCard=LiveScoreCard;
-export const LiveScoreStrip=()=> <LiveScoreCard strip />;
+export const LiveScoreStrip=({surface='home'}={})=> <LiveScoreCard strip surface={surface} />;
 export function TakeoverOverlay({channelId}){const[t,setT]=useState(null);const[hide,setHide]=useState(false);const settings=useGlobalSettings();
  useEffect(()=>{if(settings?.v109?.takeover===false)return;const load=()=>api(`/api/takeovers/active${channelId?`?channelId=${channelId}`:''}`).then(d=>setT(d.takeover)).catch(()=>{});load();const s=getSocket();s?.on('takeover:updated',load);const iv=setInterval(()=>{if(!document.hidden)load()},60000);return()=>{s?.off('takeover:updated',load);clearInterval(iv)}},[channelId]);
  if(!t||hide||sessionStorage.getItem(`takeover-${t.id}`))return null;
@@ -412,32 +419,276 @@ export function TrailerMaker({channel,shows}){const[plan,setPlan]=useState(null)
  {plan&&<><button onClick={download}>⬇ Download WebM</button> <a target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`▶️ ${channel.name} on Telnexa — ${plan.tagline}`)}`}>Share WhatsApp</a> <button onClick={()=>navigator.clipboard?.writeText(`${channel.name} on Telnexa`)}>Copy</button></>}
  <canvas ref={canvasRef} width="1280" height="720" hidden/>{msg&&<p>{msg}</p>}</section>;}
 
-export function AdPlayer({placement='preroll',channelId,category,onDone}){const[ad,setAd]=useState(null);const[elapsed,setElapsed]=useState(0);const[muted,setMuted]=useState(true);const[skipAfter,setSkipAfter]=useState(5);const[videoError,setVideoError]=useState(false);const done=useRef(false);const serveRef=useRef({});const countedRef=useRef(false);
- // v11.4.7: uploaded creatives are stored as data: URLs; play them via a
- // blob URL (CSP media-src now allows data: too) so the player never
- // shows black. Revoked when the ad changes/unmounts.
- const videoSrc=useMemo(()=>{const u=ad?.mediaType==='video'?ad.mediaUrl:'';if(!u||!u.startsWith('data:video'))return u||'';try{const comma=u.indexOf(',');const mime=(u.slice(5,comma).split(';')[0])||'video/mp4';const bin=atob(u.slice(comma+1));const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return URL.createObjectURL(new Blob([bytes],{type:mime}))}catch{return u}},[ad?.mediaUrl,ad?.mediaType]);
- useEffect(()=>()=>{if(videoSrc&&videoSrc.startsWith('blob:'))URL.revokeObjectURL(videoSrc)},[videoSrc]);
- const sendEvent=(type,extra={})=>{if(!ad)return;api(`/api/ads/${ad.id}/event`,{method:'POST',body:{type,deviceId:getDeviceId(),serveToken:serveRef.current.serveToken,variant:serveRef.current.variant,watchSec:elapsed,visible:document.visibilityState==='visible',...extra}}).catch(()=>{})};
- useEffect(()=>{const t=setTimeout(()=>{if(!done.current){done.current=true;onDone?.()}},8000);api(`/api/ads/serve?placement=${placement}${channelId?`&channelId=${channelId}`:''}${category?`&category=${encodeURIComponent(category)}`:''}`).then(d=>{if(d.ad){serveRef.current={serveToken:d.serveToken,variant:d.variant};setAd(d.ad);setSkipAfter(d.skipAfterSec??5)}else onDone?.()}).catch(()=>onDone?.()).finally(()=>clearTimeout(t));return()=>clearTimeout(t)},[]);
- // Viewable impression only: player visible for at least 2 seconds.
- useEffect(()=>{if(!ad||countedRef.current||elapsed<2)return;if(document.visibilityState!=='visible')return;countedRef.current=true;sendEvent('impression',{watchSec:elapsed,visible:true})},[ad,elapsed]);
- useEffect(()=>{if(!ad)return;const iv=setInterval(()=>setElapsed(e=>e+1),1000);return()=>clearInterval(iv)},[ad]);
- const finish=(type)=>{if(done.current)return;done.current=true;sendEvent(type);onDone?.()};
- if(!ad)return <div className="v109-ad v109-ad-loading" role="status" aria-busy="true"><div className="v109-ad-house">Loading…<br/><strong>Your video will start in a moment</strong></div></div>;const bumper=ad.format==='bumper';const canSkip=!bumper&&elapsed>=skipAfter;const dur=bumper?6:30;
- if(elapsed>=dur)setTimeout(()=>finish('complete'),0);
- const remaining=Math.max(0,Math.ceil(dur-elapsed));
- return <div className="v109-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first"><div className="v109-ad-media">{ad.mediaType==='video'&&!videoError?<video src={videoSrc} autoPlay muted={muted} playsInline onEnded={()=>finish('complete')} onError={()=>setVideoError(true)}/>:ad.mediaType==='video'?<div className="v109-ad-house">{ad.title}<br/><strong>{ad.business||'Telnexa'}</strong></div>:ad.mediaUrl?<img src={ad.mediaUrl} alt={ad.title}/>:<div className="v109-ad-house">{ad.title}</div>}</div>
- <div className="v109-ad-bar"><span>Ad · {ad.title} <small title="Shown because this advertiser targeted this channel/category/audience">Why this ad?</small><br/><strong>Your video will start after ad · {remaining}s</strong></span>
- <button onClick={()=>setMuted(!muted)}>{muted?'🔇':'🔊'}</button>{ad.ctaUrl&&<a href={ad.ctaUrl} target="_blank" rel="noreferrer" onClick={()=>sendEvent('click')}>{ad.ctaText||'Learn more'} ↗</a>}
- {canSkip?<button className="v109-skip" onClick={()=>finish('skip')}>Skip Ad ⏭</button>:<span>{bumper?'Ad ends soon':`Skip in ${Math.max(0,skipAfter-elapsed)}s`}</span>}</div>
- <div className="v109-ad-progress"><i style={{width:`${Math.min(100,elapsed/dur*100)}%`}}/></div></div>;}
+/* v11.4.9 YouTube-style ad player: pre/mid-roll before content,
+   Ad label + advertiser + CTA, skip countdown → Skip button after
+   5s (bumper never), progress bar, mute toggle. Creative types:
+   youtube (embedded, was broken), video file, image, image+audio. */
+let ytApiPromise = null;
+function loadYouTubeApi() {
+  if (typeof window === 'undefined') return Promise.reject(new Error('no window'));
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (!ytApiPromise) {
+    ytApiPromise = new Promise((resolve, reject) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.onerror = () => reject(new Error('YouTube API failed to load'));
+      document.head.appendChild(s);
+      setTimeout(() => { if (window.YT?.Player) resolve(window.YT); }, 6000);
+    });
+  }
+  return ytApiPromise;
+}
+function dataUrlToBlobUrl(u) {
+  if (!u || !(u.startsWith('data:video') || u.startsWith('data:audio') || u.startsWith('data:'))) return u || '';
+  try {
+    const comma = u.indexOf(',');
+    const mime = u.slice(5, comma).split(';')[0] || 'application/octet-stream';
+    const bin = atob(u.slice(comma + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch { return u; }
+}
 
-export function AdvertisePage({user}){const settings=useGlobalSettings();const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',dailyBudgetGbp:'',dailyCapImpressions:'',pacing:'asap',dayparts:'',creativeBUrl:'',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');const[rates,setRates]=useState(null);
+export function AdPlayer({ placement = 'preroll', channelId, category, onDone }) {
+  const [ad, setAd] = useState(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [muted, setMuted] = useState(true);
+  const [skipAfter, setSkipAfter] = useState(5);
+  const [videoError, setVideoError] = useState(false);
+  const [mediaDur, setMediaDur] = useState(0);
+  const [audioDur, setAudioDur] = useState(0);
+  const done = useRef(false);
+  const serveRef = useRef({});
+  const countedRef = useRef(false);
+  const startRef = useRef(0);
+  const ytRef = useRef(null);
+  const ytHostRef = useRef(null);
+  const videoRef = useRef(null);
+  const audioRef = useRef(null);
+  const finishRef = useRef(() => {});
+
+  const cls = ad ? classifyAdMedia(ad.mediaUrl, ad.mediaType) : { mediaType: 'image', youtubeVideoId: '' };
+  const mediaType = cls.mediaType;
+  const ytId = ad?.youtubeVideoId || cls.youtubeVideoId;
+  const hasAudio = mediaType === 'image' && !!ad?.audioUrl;
+  const videoSrc = useMemo(
+    () => (mediaType === 'video' ? dataUrlToBlobUrl(ad?.mediaUrl) : ''),
+    [ad?.mediaUrl, mediaType],
+  );
+  const audioSrc = useMemo(
+    () => (hasAudio ? dataUrlToBlobUrl(ad.audioUrl) : ''),
+    [ad?.audioUrl, hasAudio],
+  );
+  useEffect(() => () => {
+    if (videoSrc.startsWith('blob:')) URL.revokeObjectURL(videoSrc);
+    if (audioSrc.startsWith('blob:')) URL.revokeObjectURL(audioSrc);
+  }, [videoSrc, audioSrc]);
+
+  const sendEvent = (type, extra = {}) => {
+    if (!ad) return;
+    api(`/api/ads/${ad.id}/event`, {
+      method: 'POST',
+      body: {
+        type, deviceId: getDeviceId(), serveToken: serveRef.current.serveToken,
+        variant: serveRef.current.variant, watchSec: Math.floor(elapsed),
+        visible: document.visibilityState === 'visible', ...extra,
+      },
+    }).catch(() => {});
+  };
+  const finish = (type) => {
+    if (done.current) return;
+    done.current = true;
+    try { ytRef.current?.stopVideo?.(); } catch {}
+    try { audioRef.current?.pause(); } catch {}
+    sendEvent(type);
+    onDone?.();
+  };
+  finishRef.current = finish;
+
+  useEffect(() => {
+    const t = setTimeout(() => { if (!done.current) { done.current = true; onDone?.(); } }, 8000);
+    api(`/api/ads/serve?placement=${placement}${channelId ? `&channelId=${channelId}` : ''}${category ? `&category=${encodeURIComponent(category)}` : ''}`)
+      .then((d) => {
+        if (d.ad) {
+          serveRef.current = { serveToken: d.serveToken, variant: d.variant };
+          setAd(d.ad); setSkipAfter(d.skipAfterSec ?? 5);
+        } else onDone?.();
+      })
+      .catch(() => onDone?.())
+      .finally(() => clearTimeout(t));
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line
+
+  /* Elapsed clock from ad start (250ms ticks for smooth progress). */
+  useEffect(() => {
+    if (!ad) return undefined;
+    startRef.current = Date.now();
+    const iv = setInterval(() => setElapsed((Date.now() - startRef.current) / 1000), 250);
+    return () => clearInterval(iv);
+  }, [ad?.id]); // eslint-disable-line
+
+  useEffect(() => { // viewable impression: visible ≥2s
+    if (!ad || countedRef.current || elapsed < 2) return;
+    if (document.visibilityState !== 'visible') return;
+    countedRef.current = true;
+    sendEvent('impression', { watchSec: Math.floor(elapsed), visible: true });
+  }, [ad, elapsed]); // eslint-disable-line
+
+  const dur = adDurationSec({
+    format: ad?.format, mediaType, mediaDurationSec: mediaDur,
+    audioDurationSec: audioDur, hasAudio,
+  });
+  useEffect(() => {
+    if (ad && elapsed >= dur) finishRef.current('complete');
+  }, [ad, elapsed, dur]);
+
+  /* Broken creative must never trap the viewer: show title briefly,
+     then let the main video start. */
+  useEffect(() => {
+    if (!videoError) return undefined;
+    const t = setTimeout(() => finishRef.current('complete'), 3000);
+    return () => clearTimeout(t);
+  }, [videoError]);
+
+  /* YouTube creative: embed via IFrame API (autoplay muted — the
+     only autoplay browsers allow — unmute button like YouTube). */
+  useEffect(() => {
+    if (!ad || mediaType !== 'youtube' || !ytId || !ytHostRef.current) return undefined;
+    let dead = false; let poll = null;
+    loadYouTubeApi().then((YT) => {
+      if (dead || !ytHostRef.current) return;
+      ytRef.current = new YT.Player(ytHostRef.current, {
+        videoId: ytId,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: {
+          autoplay: 1, mute: 1, controls: 0, rel: 0, playsinline: 1,
+          modestbranding: 1, iv_load_policy: 3, origin: window.location.origin,
+        },
+        events: {
+          onReady: (e) => {
+            try { e.target.mute(); e.target.playVideo(); } catch {}
+            poll = setInterval(() => {
+              try {
+                const d = e.target.getDuration?.() || 0;
+                if (d > 0) setMediaDur(d);
+              } catch {}
+            }, 500);
+          },
+          onStateChange: (e) => { if (e.data === 0) finishRef.current('complete'); },
+          onError: () => setVideoError(true),
+        },
+      });
+    }).catch(() => setVideoError(true));
+    return () => {
+      dead = true; if (poll) clearInterval(poll);
+      try { ytRef.current?.destroy?.(); } catch {}
+      ytRef.current = null;
+    };
+  }, [ad?.id, mediaType, ytId]); // eslint-disable-line
+
+  /* Image+audio: try sound on (pre-roll follows a user tap, so it
+     often works); if the browser blocks it, stay muted and the
+     🔊 button unmutes — never silent-stuck. */
+  useEffect(() => {
+    if (!hasAudio || !audioRef.current) return;
+    const el = audioRef.current;
+    el.muted = false;
+    el.play().then(() => setMuted(false)).catch(() => {
+      el.muted = true; setMuted(true);
+      el.play().catch(() => {});
+    });
+  }, [hasAudio, audioSrc]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    try {
+      if (mediaType === 'youtube') {
+        if (next) ytRef.current?.mute?.();
+        else { ytRef.current?.unMute?.(); ytRef.current?.setVolume?.(100); ytRef.current?.playVideo?.(); }
+      }
+    } catch {}
+    if (videoRef.current) { videoRef.current.muted = next; if (!next) videoRef.current.play().catch(() => {}); }
+    if (audioRef.current) { audioRef.current.muted = next; if (!next) audioRef.current.play().catch(() => {}); }
+  };
+
+  if (!ad) {
+    return (
+      <div className="v109-ad v1149-ad v109-ad-loading" role="status" aria-busy="true">
+        <div className="v109-ad-house">Loading…<br /><strong>Your video will start in a moment</strong></div>
+      </div>
+    );
+  }
+  const bumper = ad.format === 'bumper';
+  const { canSkip, skipInSec } = adSkipState({ format: ad.format, elapsedSec: elapsed, skipAfterSec: skipAfter });
+  const remaining = Math.max(0, Math.ceil(dur - elapsed));
+  const house = (
+    <div className="v109-ad-house">{ad.title}<br /><strong>{ad.business || 'Telnexa'}</strong></div>
+  );
+  return (
+    <div className="v109-ad v1149-ad" role="dialog" aria-label="Advertisement" data-preroll-gate="ad-first" data-ad-type={mediaType}>
+      <div className="v109-ad-media v1149-ad-media">
+        {videoError ? house
+          : mediaType === 'youtube' ? (
+            <div className="v1149-yt-wrap"><div ref={ytHostRef} className="v1149-yt" title={ad.title} /></div>
+          ) : mediaType === 'video' ? (
+            <video ref={videoRef} src={videoSrc} autoPlay muted={muted} playsInline
+              onLoadedMetadata={(e) => setMediaDur(e.currentTarget.duration || 0)}
+              onEnded={() => finish('complete')} onError={()=>setVideoError(true)} />
+          ) : ad.mediaUrl ? (
+            <>
+              <img src={ad.mediaUrl} alt={ad.title} className={hasAudio ? 'v1149-ad-img-audio' : ''}
+                onError={() => setVideoError(true)} />
+              {hasAudio && (
+                <audio ref={audioRef} src={audioSrc} playsInline preload="auto"
+                  onLoadedMetadata={(e) => setAudioDur(e.currentTarget.duration || 0)}
+                  onEnded={() => { if (elapsed >= 5) finish('complete'); }}
+                  onError={() => setAudioErrorSafe()} />
+              )}
+            </>
+          ) : house}
+        <span className="v1149-ad-badge">Ad</span>
+        {hasAudio && muted && (
+          <button type="button" className="v1149-ad-sound" onClick={toggleMute}>🔊 Tap for sound</button>
+        )}
+      </div>
+      <div className="v109-ad-bar v1149-ad-bar">
+        <span className="v1149-ad-meta">
+          <strong>{ad.business || 'Telnexa'}</strong> · {ad.title}
+          <small title="Shown because this advertiser targeted this channel/category/audience"> Why this ad?</small>
+          <br /><span>Your video will start after ad · {remaining}s</span>
+        </span>
+        <button type="button" className="v1149-ad-icon" onClick={toggleMute} aria-label={muted ? 'Unmute ad' : 'Mute ad'}>
+          {muted ? '🔇' : '🔊'}
+        </button>
+        {ad.ctaUrl && (
+          <a className="v1149-ad-cta" href={ad.ctaUrl} target="_blank" rel="noreferrer"
+            onClick={() => sendEvent('click')}>{ad.ctaText || 'Learn more'} ↗</a>
+        )}
+        {canSkip
+          ? <button type="button" className="v109-skip v1149-skip" onClick={() => finish('skip')}>Skip Ad ⏭</button>
+          : <span className="v1149-skip-wait">{bumper ? 'Ad ends soon' : `Skip in ${skipInSec}s`}</span>}
+      </div>
+      <div className="v109-ad-progress v1149-ad-progress" aria-hidden="true">
+        <i style={{ width: `${Math.min(100, (elapsed / dur) * 100)}%` }} />
+      </div>
+    </div>
+  );
+  function setAudioErrorSafe() { /* image still shows; ad ends on timer */ }
+}
+
+
+export function AdvertisePage({user}){const settings=useGlobalSettings();const[f,setF]=useState({business:'',contactName:'',contactEmail:user?.email||'',title:'',mediaUrl:'',mediaType:'image',audioUrl:'',audioName:'',ctaUrl:'',ctaText:'Learn more',targetCategories:'',audience:'all',impressions:1000,days:7,format:'skippable',placement:'both',dailyBudgetGbp:'',dailyCapImpressions:'',pacing:'asap',dayparts:'',creativeBUrl:'',startsAt:new Date().toISOString().slice(0,10),endsAt:new Date(Date.now()+7*86400000).toISOString().slice(0,10)});const[quote,setQuote]=useState(null);const[mine,setMine]=useState([]);const[msg,setMsg]=useState('');const[rates,setRates]=useState(null);
  const load=()=>{if(user)api('/api/ads/mine').then(d=>setMine(d.ads||[])).catch(()=>{})};
  useEffect(()=>{load();api('/api/ads/rates').then(d=>setRates(d)).catch(()=>{});const q=new URLSearchParams(location.search);if(user&&q.get('ad')==='success'&&q.get('session_id'))api('/api/ads/confirm',{method:'POST',body:{sessionId:q.get('session_id')}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))},[]);
  useEffect(()=>{if(user)api('/api/ads/quote',{method:'POST',body:f}).then(d=>setQuote(d.quote)).catch(()=>{})},[f.impressions,f.days,f.format]);
- const upload=e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setMsg('Media max 5MB — use a link for bigger video.');return}const r=new FileReader();r.onload=()=>setF({...f,mediaUrl:r.result,mediaType:file.type.startsWith('video')?'video':'image'});r.readAsDataURL(file)};
+ const upload=e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){setMsg('Media max 5MB — use a link for bigger video.');return}const r=new FileReader();r.onload=()=>setF(x=>({...x,mediaUrl:r.result,mediaType:file.type.startsWith('video')?'video':'image'}));r.readAsDataURL(file)};
+ const uploadAudio=e=>{const file=e.target.files?.[0];if(!file)return;if(!file.type.startsWith('audio')){setMsg('Please choose an audio file (MP3, M4A, WAV, OGG).');return}if(file.size>5*1024*1024){setMsg('Audio max 5MB — use an audio link for bigger files.');return}const r=new FileReader();r.onload=()=>setF(x=>({...x,audioUrl:r.result,audioName:file.name}));r.readAsDataURL(file)};
+ const setMediaLink=v=>{const c=classifyAdMedia(v,f.mediaType);setF(x=>({...x,mediaUrl:v,mediaType:c.mediaType,...(c.mediaType!=='image'?{audioUrl:'',audioName:''}:{})}))};
+ const ytId=youtubeVideoId(f.mediaUrl);
  const apply=async e=>{e.preventDefault();try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,dailyBudgetGbp:Number(f.dailyBudgetGbp)||0,dailyCapImpressions:Number(f.dailyCapImpressions)||0,dayparts:f.dayparts.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean),creativeB:f.creativeBUrl?{mediaUrl:f.creativeBUrl,mediaType:'image'}:null,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message+(d.warnings?.length?' ⚠️ '+d.warnings.join(' '):''));load()}catch(err){setMsg(err.message)}};
  const saveDraft=async()=>{try{const d=await api('/api/ads/apply',{method:'POST',body:{...f,draft:true,targetCategories:f.targetCategories.split(',').map(x=>x.trim()).filter(Boolean),startsAt:new Date(f.startsAt).toISOString(),endsAt:new Date(f.endsAt).toISOString()}});setMsg(d.message);load()}catch(err){setMsg(err.message)}};
  const pay=async ad=>{try{const d=await api(`/api/ads/${ad.id}/checkout`,{method:'POST',body:{}});location.href=d.url}catch(e){setMsg(e.message)}};
@@ -499,9 +750,19 @@ export function AdvertisePage({user}){const settings=useGlobalSettings();const[f
  <section className="adv-section" id="adv-apply"><h2>Apply for your ad</h2><p className="adv-sub">Fill this in, pay, and it goes live automatically. Premium users are ad-free.</p>
  <form onSubmit={apply} className="v109-form panel adv-form">
  {[['business','Business name'],['contactName','Your name'],['contactEmail','Contact email'],['title','Ad title']].map(([k,label])=><label key={k}>{label}<input required value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></label>)}
+ <div className="v1149-adv-type" role="tablist" aria-label="Ad type">
+ {[['image','🖼️ Image'],['video','🎬 Video'],['youtube','▶️ YouTube link']].map(([k,label])=><button type="button" key={k} role="tab" aria-selected={f.mediaType===k} className={f.mediaType===k?'on':''} onClick={()=>setF(x=>({...x,mediaType:k,...(k!=='image'?{audioUrl:'',audioName:''}:{})}))}>{label}</button>)}
+ </div>
  <label>Ad media upload (image/video ≤5MB)<input type="file" accept="image/*,video/mp4,video/webm" onChange={upload}/></label>
- <label>…or media link<input value={f.mediaUrl.startsWith('data:')?'':f.mediaUrl} onChange={e=>setF({...f,mediaUrl:e.target.value})} placeholder="https://…"/></label>
- {f.mediaUrl&&(f.mediaType==='video'?<video src={f.mediaUrl} controls className="v109-ad-preview"/>:<img src={f.mediaUrl} alt="" className="v109-ad-preview"/>)}
+ <label>…or media / YouTube link<input value={f.mediaUrl.startsWith('data:')?'':f.mediaUrl} onChange={e=>setMediaLink(e.target.value)} placeholder="https://youtube.com/watch?v=… or https://…/ad.mp4"/></label>
+ {ytId&&<p className="v1149-adv-note">▶️ YouTube ad detected — it will play embedded before the video, skippable after {skipAfter}s, just like YouTube ads.</p>}
+ {f.mediaUrl&&(f.mediaType==='youtube'&&ytId?<iframe title="YouTube ad preview" src={youtubeEmbedUrl(ytId,window.location.origin)} className="v109-ad-preview v1149-yt-preview" allow="autoplay; encrypted-media" allowFullScreen/>:f.mediaType==='video'?<video src={f.mediaUrl} controls className="v109-ad-preview"/>:<img src={f.mediaUrl} alt="" className="v109-ad-preview"/>)}
+ {f.mediaType==='image'&&<fieldset className="v1149-adv-audio"><legend>🔊 Add audio to this image (optional)</legend>
+ <p className="adv-sub">Your image will show with this audio playing — like a video ad, made from a photo + voice/music.</p>
+ <label>Audio upload (MP3/M4A/WAV ≤5MB)<input type="file" accept="audio/*" onChange={uploadAudio}/></label>
+ <label>…or audio link<input value={f.audioUrl.startsWith('data:')?'':f.audioUrl} onChange={e=>setF(x=>({...x,audioUrl:e.target.value,audioName:''}))} placeholder="https://…/voice.mp3"/></label>
+ {f.audioUrl&&<div className="v1149-adv-audio-row"><audio src={f.audioUrl} controls preload="metadata"/><span>{f.audioName||'Audio link'}</span><button type="button" className="adv-btn ghost small" onClick={()=>setF(x=>({...x,audioUrl:'',audioName:''}))}>Remove audio</button></div>}
+ </fieldset>}
  <label>CTA link<input value={f.ctaUrl} onChange={e=>setF({...f,ctaUrl:e.target.value})} placeholder="https://your-shop…"/></label><label>CTA text<input value={f.ctaText} onChange={e=>setF({...f,ctaText:e.target.value})}/></label>
  <label>Target categories (comma)<input value={f.targetCategories} onChange={e=>setF({...f,targetCategories:e.target.value})} placeholder="Movies, Kids"/></label>
  <label>Audience<select value={f.audience} onChange={e=>setF({...f,audience:e.target.value})}><option value="all">All</option><option value="free">Free users</option><option value="premium">Premium</option></select></label>
@@ -578,35 +839,114 @@ export function StripeStatusCard(){const[s,setS]=useState(null);useEffect(()=>{a
  <p>Webhook URLs (Stripe Dashboard → Developers → Webhooks):<br/><code>{s.webhookUrls.ads}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.ads)}>Copy ads webhook</button><br/><code>{s.webhookUrls.premium}</code> <button onClick={()=>navigator.clipboard?.writeText(s.webhookUrls.premium)}>Copy premium webhook</button></p>
  <small>{s.note} After adding env on Lightsail, create a new deployment. Test with sk_test_ key first.</small></section>;}
 
-export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const[filter,setFilter]=useState('all');const[q,setQ]=useState('');
+export function AdsAdmin(){const[ads,setAds]=useState([]);const[msg,setMsg]=useState('');const[filter,setFilter]=useState('all');const[q,setQ]=useState('');const[kind,setKind]=useState('all');const[edit,setEdit]=useState(null);
  const load=()=>api('/api/admin/ads').then(d=>setAds(d.ads||[])).catch(e=>setMsg(e.message));useEffect(()=>{load()},[]);
- const act=(ad,status)=>api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(load).catch(e=>setMsg(e.message));
+ const act=async(ad,status)=>{if(['rejected','paused'].includes(status)&&!await confirmDialog(`${status==='rejected'?'Reject':'Pause'} "${ad.title}" (${ad.business})?`))return;
+  api(`/api/admin/ads/${ad.id}`,{method:'PATCH',body:{status}}).then(()=>{setMsg(`"${ad.title}" is now ${status.replace('_',' ')}.`);load()}).catch(e=>setMsg(e.message))};
  const bypass=async ad=>{if(!await confirmDialog(`Bypass payment and activate "${ad.title}" (${ad.business}) now? No money will be taken. Advertiser will be notified.`))return;api(`/api/admin/ads/${ad.id}/bypass-payment`,{method:'POST',body:{}}).then(d=>{setMsg(d.message);load()}).catch(e=>setMsg(e.message))};
+ const isHouse=a=>a.house||String(a.id).startsWith('house:')||/telnexa/i.test(a.business||'')&&a.paymentStatus==='paid_bypass';
  const counts=ads.reduce((a,x)=>(a[x.status]=(a[x.status]||0)+1,a),{});
- const shown=ads.filter(a=>(filter==='all'||a.status===filter)&&(!q||`${a.title} ${a.business} ${a.contactEmail||''}`.toLowerCase().includes(q.toLowerCase())));
+ const totals=ads.reduce((a,x)=>({imp:a.imp+(x.impressionsServed||0),clicks:a.clicks+(x.clicks||0),
+  rev:a.rev+(['paid'].includes(x.paymentStatus)?Number(x.amountGbp||0):0)}),{imp:0,clicks:0,rev:0});
+ const ctr=totals.imp?(totals.clicks/totals.imp*100):0;
+ const shown=ads.filter(a=>(filter==='all'||a.status===filter)
+  &&(kind==='all'||(kind==='house'?isHouse(a):!isHouse(a)))
+  &&(!q||`${a.title} ${a.business} ${a.contactEmail||''}`.toLowerCase().includes(q.toLowerCase())));
  const badge=st=>({active:'is-live',pending_payment:'is-wait',pending_approval:'is-wait',paused:'is-paused',rejected:'is-bad',refund_flagged:'is-bad',completed:'is-done',draft:'is-draft'}[st]||'');
  const fmtD=d=>d?new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'—';
- return <><StripeStatusCard/><AdsModeration/><section className="panel v109-panel ads-admin"><div className="ads-admin-head"><h3>📣 Ad campaigns</h3><span>{ads.length} total · {counts.active||0} live · {(counts.pending_payment||0)+(counts.pending_approval||0)} waiting</span></div>
+ const exportCsv=()=>{const rows=[['title','business','status','house','impressions_served','impressions_cap','clicks','ctr_pct','amount_gbp','payment','starts','ends','format','placement'],
+  ...shown.map(a=>[a.title,a.business,a.status,isHouse(a)?'house':'advertiser',a.impressionsServed||0,a.impressions||'',a.clicks||0,
+   a.impressionsServed?((a.clicks||0)/a.impressionsServed*100).toFixed(2):'0',a.amountGbp||0,a.paymentStatus||'',a.startsAt||'',a.endsAt||'',a.format||'',a.placement||''])];
+  const csv=rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join(String.fromCharCode(10));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='telnexa-ad-campaigns.csv';a.click();URL.revokeObjectURL(a.href)};
+ const saveEdit=async()=>{try{await api(`/api/admin/ads/${edit.id}`,{method:'PATCH',body:{status:edit.status,
+   startsAt:edit.startsAt,endsAt:edit.endsAt,audience:edit.audience,format:edit.format,
+   placement:edit.placement,impressions:Number(edit.impressions)||0,
+   dailyCapImpressions:edit.dailyCapImpressions===''?null:Number(edit.dailyCapImpressions),
+   targetCategories:edit.targetCategories||'',ctaText:edit.ctaText||'',ctaUrl:edit.ctaUrl||''}});
+  setMsg(`"${edit.title}" updated ✓`);setEdit(null);load()}catch(e){setMsg(e.message)}};
+ const top=[...ads].sort((a,b)=>(b.impressionsServed||0)-(a.impressionsServed||0)).slice(0,6);
+ const maxImp=Math.max(1,...top.map(a=>a.impressionsServed||0));
+ const preview=ad=>{const c=classifyAdMedia(ad.mediaUrl,ad.mediaType);
+  if(c.mediaType==='youtube'&&c.youtubeVideoId)return <iframe className="ad-preview-frame" title={`${ad.title} preview`}
+   src={youtubeEmbedUrl(c.youtubeVideoId,window.location.origin)} allow="autoplay; encrypted-media" loading="lazy"/>;
+  if(c.mediaType==='video')return <video src={ad.mediaUrl} muted playsInline controls preload="metadata"/>;
+  if(ad.mediaUrl)return <span className="ad-preview-img"><img src={ad.mediaUrl} alt=""/>
+   {ad.audioUrl&&<audio src={ad.audioUrl} controls preload="none"/>}</span>;
+  return <span className="ad-card-ph">📣</span>};
+ return <><StripeStatusCard/><AdsModeration/>
+ <section className="panel v109-panel ads-admin ads-admin-adv">
+ <div className="ads-admin-head"><h3>📣 Ad campaigns — advanced</h3>
+  <span>{ads.length} total · {counts.active||0} live · {(counts.pending_payment||0)+(counts.pending_approval||0)} waiting approval</span>
+  <button type="button" className="btn btn-glass btn-sm" onClick={exportCsv}>⬇ Export CSV</button></div>
+ <div className="ads-stat-cards">
+  {[['👁 Impressions',totals.imp.toLocaleString()],['🖱 Clicks',totals.clicks.toLocaleString()],
+    ['📈 CTR',`${ctr.toFixed(2)}%`],['💷 Revenue (paid)',`£${totals.rev.toFixed(2)}`],
+    ['▶ Active',counts.active||0],['⏳ Pending approvals',(counts.pending_payment||0)+(counts.pending_approval||0)],
+    ['🏠 House ads',ads.filter(isHouse).length],['🧑 Advertiser ads',ads.filter(a=>!isHouse(a)).length]
+   ].map(([k,v])=><div key={k} className="ads-stat-card"><small>{k}</small><strong>{v}</strong></div>)}
+ </div>
+ {top.some(a=>a.impressionsServed>0)&&<div className="ads-chart" aria-label="Top campaigns by impressions">
+  <h4>Top campaigns by impressions</h4>
+  {top.map(a=><div key={a.id} className="ads-chart-row"><span>{a.title}</span>
+   <i><b style={{width:`${Math.round((a.impressionsServed||0)/maxImp*100)}%`}}/></i>
+   <em>{(a.impressionsServed||0).toLocaleString()} · {a.clicks||0} clicks</em></div>)}
+ </div>}
  {msg&&<p role="status">{msg}</p>}
  <div className="ads-admin-tools"><input placeholder="Search title, business, email…" value={q} onChange={e=>setQ(e.target.value)} aria-label="Search ad campaigns"/>
+ <div className="ads-filter" role="group" aria-label="Campaign kind">
+  {[['all','All'],['house','🏠 House'],['advertiser','🧑 Advertisers']].map(([k,l])=>
+   <button key={k} type="button" className={kind===k?'on':''} onClick={()=>setKind(k)}>{l}</button>)}</div>
  <div className="ads-filter">{['all','active','pending_payment','pending_approval','paused','completed','rejected'].map(x=><button key={x} type="button" className={filter===x?'on':''} onClick={()=>setFilter(x)}>{x.replace('_',' ')}{x!=='all'&&counts[x]?` (${counts[x]})`:''}</button>)}</div></div>
- <div className="ads-grid">{shown.map(ad=>{const ctr=ad.stats?.ctr??(ad.impressionsServed?((ad.clicks||0)/ad.impressionsServed*100):0);const pct=ad.impressions?Math.min(100,Math.round((ad.impressionsServed||0)/ad.impressions*100)):0;
+ <div className="ads-grid">{shown.map(ad=>{const c2=ad.stats?.ctr??(ad.impressionsServed?((ad.clicks||0)/ad.impressionsServed*100):0);const pct=ad.impressions?Math.min(100,Math.round((ad.impressionsServed||0)/ad.impressions*100)):0;
   return <article key={ad.id} className="ad-card">
-   <div className="ad-card-top">{ad.mediaUrl&&!String(ad.mediaUrl).startsWith('data:')?(ad.mediaType==='video'?<video src={ad.mediaUrl} muted playsInline preload="metadata"/>:<img src={ad.mediaUrl} alt=""/>):<span className="ad-card-ph">📣</span>}
-    <div><strong>{ad.title}</strong><small>{ad.business}{ad.contactEmail?` · ${ad.contactEmail}`:''}</small></div>
+   <div className="ad-card-top">{preview(ad)}
+    <div><strong>{ad.title}</strong><small>{isHouse(ad)?'🏠 House · ':''}{ad.business}{ad.contactEmail?` · ${ad.contactEmail}`:''}</small>
+    <small>{classifyAdMedia(ad.mediaUrl,ad.mediaType).mediaType}{ad.audioUrl?' + audio':''} · {ad.audience||'all'} audience{ad.targetCategories?` · ${ad.targetCategories}`:''}</small></div>
     <em className={`ad-badge ${badge(ad.status)}`}>{ad.status.replace('_',' ')}</em></div>
    <div className="ad-card-meta"><span>💷 £{Number(ad.amountGbp||0).toFixed(2)}{ad.paymentStatus==='paid_bypass'?' · bypassed £0':` · ${String(ad.paymentStatus||'unpaid').replace('_',' ')}`}</span>
     <span>👁 {(ad.impressionsServed||0).toLocaleString()}{ad.impressions?` / ${Number(ad.impressions).toLocaleString()}`:''} views</span>
-    <span>🖱 {ad.clicks||0} clicks · {Number(ctr).toFixed(1)}% CTR</span>
-    <span>📅 {fmtD(ad.startsAt)} → {fmtD(ad.endsAt)} · {ad.format||'skippable'} · {ad.placement||'both'}</span></div>
+    <span>🖱 {ad.clicks||0} clicks · {Number(c2).toFixed(1)}% CTR</span>
+    <span>📅 {fmtD(ad.startsAt)} → {fmtD(ad.endsAt)} · {ad.format||'skippable'} · {ad.placement||'both'} roll</span></div>
    {ad.impressions>0&&<div className="ad-progress" aria-label={`${pct}% of views used`}><i style={{width:`${pct}%`}}/></div>}
    <div className="ad-card-actions">
-    {!['paid','paid_bypass'].includes(ad.paymentStatus)&&ad.status!=='draft'&&<button onClick={()=>bypass(ad)}>👑 {'Bypass payment & activate'}</button>}
-    {ad.status!=='active'&&['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>act(ad,'active')}>▶ Activate</button>}
+    {!['paid','paid_bypass'].includes(ad.paymentStatus)&&ad.status!=='draft'&&<button onClick={()=>bypass(ad)}>👑 Bypass payment & activate</button>}
+    {ad.status!=='active'&&['paid','paid_bypass'].includes(ad.paymentStatus)&&<button onClick={()=>act(ad,'active')}>▶ Approve / resume</button>}
     {ad.status==='active'&&<button onClick={()=>act(ad,'paused')}>⏸ Pause</button>}
+    <button onClick={()=>setEdit({...ad,startsAt:String(ad.startsAt||'').slice(0,10),endsAt:String(ad.endsAt||'').slice(0,10),
+     dailyCapImpressions:ad.dailyCapImpressions??''})}>✏️ Edit</button>
     {ad.status!=='rejected'&&<button onClick={()=>act(ad,'rejected')}>Reject</button>}
     {ad.status!=='refund_flagged'&&<button onClick={()=>act(ad,'refund_flagged')}>Refund flag</button>}
    </div></article>})}</div>
- {!shown.length&&<p>{ads.length?'No campaigns match this filter.':'No ad applications yet.'}</p>}</section></>;}
+ {!shown.length&&<p>{ads.length?'No campaigns match this filter.':'No ad applications yet.'}</p>}
+ <p className="muted small">Approving, rejecting, pausing and payment bypass always need an admin click here — nothing auto-approves.</p>
+ </section>
+ {edit&&<div className="ads-edit-overlay" role="dialog" aria-modal="true" aria-label={`Edit ${edit.title}`}>
+  <div className="ads-edit-modal"><h3>✏️ Edit campaign</h3><p className="muted small">{edit.title} · {edit.business}</p>
+   <div className="ads-edit-grid">
+    <label>Start date<input type="date" value={edit.startsAt} onChange={e=>setEdit({...edit,startsAt:e.target.value})}/></label>
+    <label>End date<input type="date" value={edit.endsAt} onChange={e=>setEdit({...edit,endsAt:e.target.value})}/></label>
+    <label>Audience<select value={edit.audience||'all'} onChange={e=>setEdit({...edit,audience:e.target.value})}>
+     <option value="all">Everyone</option><option value="free">Free viewers</option><option value="premium">Premium</option></select></label>
+    <label>Format<select value={edit.format||'skippable'} onChange={e=>setEdit({...edit,format:e.target.value})}>
+     <option value="skippable">Skippable after 5s</option><option value="bumper">6s bumper</option>
+     <option value="non_skippable">Non-skippable</option></select></label>
+    <label>Placement<select value={edit.placement||'both'} onChange={e=>setEdit({...edit,placement:e.target.value})}>
+     <option value="pre">Pre-roll</option><option value="mid">Mid-roll</option><option value="both">Pre + mid</option></select></label>
+    <label>Impressions cap<input type="number" min="0" value={edit.impressions||0}
+     onChange={e=>setEdit({...edit,impressions:e.target.value})}/></label>
+    <label>Daily cap<input type="number" min="0" value={edit.dailyCapImpressions}
+     onChange={e=>setEdit({...edit,dailyCapImpressions:e.target.value})} placeholder="No daily cap"/></label>
+    <label>Target categories<input value={edit.targetCategories||''}
+     onChange={e=>setEdit({...edit,targetCategories:e.target.value})} placeholder="Movies, Music…"/></label>
+    <label>CTA text<input value={edit.ctaText||''} onChange={e=>setEdit({...edit,ctaText:e.target.value})}/></label>
+    <label>CTA link<input value={edit.ctaUrl||''} onChange={e=>setEdit({...edit,ctaUrl:e.target.value})} placeholder="https://…"/></label>
+   </div>
+   <div className="ads-edit-actions"><button type="button" className="btn btn-glass" onClick={()=>setEdit(null)}>Cancel</button>
+    <button type="button" className="btn btn-primary" onClick={saveEdit}>Save campaign</button></div>
+  </div></div>}
+ </>;}
+
 export function previewThumb(show,sec){if(show?.youtubeVideoId){const n=Math.floor((sec||0)/30)%4;return `https://i.ytimg.com/vi/${show.youtubeVideoId}/${n===0?'hqdefault':n}.jpg`}return show?.posterUrl||show?.poster_url||show?.thumbnail||''}
 export const fmtSec=s=>{s=Math.max(0,Math.floor(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};

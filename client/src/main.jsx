@@ -26,6 +26,7 @@ import './v1144.css';
 import './v1145.css'; // v11.4.5 performance
 import './v1146.css'; // v11.4.6 backend security
 import './v1147.css'; // v11.4.7 in-app confirm/prompt dialog
+import './v1149.css'; // v11.4.9 YouTube ads + image audio + PIN eye/keypad
 import './v1147-glass.css'; // v11.4.7 premium glass design (scoped, rollback-able) — last
 import { ConfirmDialogHost } from './confirmDialog.jsx';
 
@@ -60,8 +61,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading) return;
         try {
-          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.8') return;
-          sessionStorage.setItem('stb_sw_reloaded', '11.4.8');
+          if (sessionStorage.getItem('stb_sw_reloaded') === '11.4.9') return;
+          sessionStorage.setItem('stb_sw_reloaded', '11.4.9');
         } catch { /* ignore */ }
         reloading = true;
         window.location.reload();

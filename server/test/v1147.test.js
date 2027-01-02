@@ -14,13 +14,13 @@ const clientFiles = () => fs.readdirSync(path.join(root, 'client/src'))
 
 test('version 11.4.7 + SW v38 + footer', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.9', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.8'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.9'/);
   assert.match(read('server/src/index.js'), /inAppDialogsV1147: true/);
-  assert.match(read('client/src/App.jsx'), /v11\.4\.8/);
-  assert.match(read('README.md'), /v11\.4\.8/);
+  assert.match(read('client/src/App.jsx'), /v11\.4\.9/);
+  assert.match(read('README.md'), /v11\.4\.9/);
 });
 
 test('no native confirm/prompt/alert anywhere in client/src', () => {
@@ -46,8 +46,8 @@ test('confirmDialog module exports promise API + host, mounted once at root', ()
 
 test('every former native-dialog site now awaits the in-app dialog', () => {
   const sites = {
-    'AdminPanel.jsx': 6, 'AdminV8.jsx': 9, 'AdminV9.jsx': 4,
-    'V109.jsx': 3, 'RemoteV1010.jsx': 1, 'App.jsx': 2, 'V112.jsx': 1,
+    'AdminPanel.jsx': 6, 'AdminV8.jsx': 12, 'AdminV9.jsx': 5,
+    'V109.jsx': 4, 'RemoteV1010.jsx': 1, 'App.jsx': 2, 'V112.jsx': 1,
   };
   let total = 0;
   for (const [f, n] of Object.entries(sites)) {
@@ -57,7 +57,7 @@ test('every former native-dialog site now awaits the in-app dialog', () => {
     assert.match(src, /from '\.\/confirmDialog\.jsx'/, f);
     total += count;
   }
-  assert.equal(total, 26);
+  assert.equal(total, 31); // v11.4.9 added chat/tasks/files dialogs
 });
 
 test('house-ad bypass + task comment + duplicate removal use in-app dialog', () => {
@@ -120,9 +120,9 @@ test('keep-alive + MediaSession + PiP wiring present, one helper everywhere', ()
   assert.match(mtv, /documentPictureInPicture/);
   assert.match(mtv, /webkitSetPresentationMode/);
   assert.match(mtv, /Test background play/);
-  assert.match(mtv, /<LiveScoreStrip \/>/); // score on Watch
-  assert.match(read('client/src/App.jsx'), /<LiveScoreStrip \/>/); // Home top
-  assert.match(read('client/src/Guide.jsx'), /<LiveScoreStrip \/>/); // Guide
+  assert.match(mtv, /<LiveScoreStrip[\s/>]/); // score on Watch
+  assert.match(read('client/src/App.jsx'), /<LiveScoreStrip[\s/>]/); // Home top
+  assert.match(read('client/src/Guide.jsx'), /<LiveScoreStrip[\s/>]/); // Guide
 });
 
 test('score strip logic: clock format, detail, empty state, polling', async () => {
@@ -178,7 +178,7 @@ test('glass CSS fully scoped for real rollback + TV overlap fix + admin control'
   const adm = read('client/src/AdminV8.jsx');
   assert.match(adm, /Design: New Glass \/ Classic \(rollback\)/);
   assert.match(adm, /Roll back to the Classic design/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
 });
 
 test('logo has no border/box frame anywhere', () => {

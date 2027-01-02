@@ -12,8 +12,8 @@ const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
 test('version 11.4.4 + SW v32 + v1142 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json'])
-    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+    assert.equal(JSON.parse(read(r)).version, '11.4.9', r);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1142.css') > main.indexOf('v1141.css'));
   assert.match(read('README.md'), /ADFREE3/);
@@ -34,7 +34,7 @@ test('ad-free logic: separate from premium, extends, expires', () => {
 });
 
 test('ad eligibility: adFree blocks even premium-audience ads', () => {
-  const ad = { status: 'active', startsAt: '2026-01-01', endsAt: '2027-01-01', audience: 'all', placement: 'both' };
+  const ad = { status: 'active', startsAt: '2026-01-01', endsAt: '2028-01-01', audience: 'all', placement: 'both' };
   assert.equal(v109.adEligible(ad, { premium: false, adFree: true }), false);
   assert.equal(v109.adEligible(ad, { premium: false, adFree: false }), true);
   for (const f of ['client/src/MobileTv.jsx', 'client/src/App.jsx'])
@@ -65,7 +65,7 @@ test('server: ADFREE3 seeded, redeem gives ad-free not premium, ads serve null',
       if (!health) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(health, log.slice(-600));
-    assert.equal(health.version, '11.4.8');
+    assert.equal(health.version, '11.4.9');
     assert.equal(health.features.adFreePromo, true);
     let r = await j('POST', '/api/auth/register', { email: 'fan@example.com', password: 'channel99', name: 'Fan', agreeTerms: true });
     assert.equal(r.status, 201, JSON.stringify(r.data));

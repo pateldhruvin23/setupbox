@@ -61,6 +61,26 @@ function dedupeKey({ adId, type, userId, deviceId, ip, now = Date.now() }) {
 function isDuplicate(events, key) {
   return (events || []).some((e) => e.dedupeKey === key && e.counted !== false);
 }
+/** v11.4.9: a YouTube link is its own creative type. Root cause of
+ *  "YouTube ad link does not play": it was stored as image/video and
+ *  rendered as <img>/<video src="youtube.com/watch…">. */
+function youtubeVideoId(url) {
+  const m = String(url || '').trim().match(
+    /(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/|youtube-nocookie\.com\/embed\/)([A-Za-z0-9_-]{6,20})/i);
+  return m ? m[1] : '';
+}
+function classifyAdMedia(url, declaredType) {
+  const u = String(url || '').trim();
+  const yt = youtubeVideoId(u);
+  if (yt) return { mediaType: 'youtube', youtubeVideoId: yt };
+  if (u.startsWith('data:video') || /\.(mp4|webm|mov|m4v|m3u8)(\?|#|$)/i.test(u)) {
+    return { mediaType: 'video', youtubeVideoId: '' };
+  }
+  if (u.startsWith('data:image') || /\.(png|jpe?g|webp|gif|avif|svg)(\?|#|$)/i.test(u)) {
+    return { mediaType: 'image', youtubeVideoId: '' };
+  }
+  return { mediaType: ['image', 'video'].includes(declaredType) ? declaredType : 'image', youtubeVideoId: '' };
+}
 function validateCreative(ad) {
   const errors = []; const warnings = [];
   const meta = ad.creativeMeta || {};
@@ -84,6 +104,19 @@ function validateCreative(ad) {
     if (ratio < 0.5 || ratio > 2.6) errors.push('Creative aspect ratio looks wrong for TV — use 16:9 (1280×720)');
     else if (ratio < 1.2 || ratio > 2.2) warnings.push('Best on TV: 16:9 (1280×720). Your creative may be letterboxed.');
     if (w < 640) warnings.push('Low resolution — 1280×720 recommended for TV.');
+  }
+  /* v11.4.9 image+audio: optional audio upload/link on image ads. */
+  const audio = String(ad.audioUrl || '');
+  if (audio) {
+    if (ad.mediaType !== 'image') errors.push('Audio can only be added to an image ad');
+    if (audio.startsWith('data:')) {
+      if (!audio.startsWith('data:audio')) errors.push('Audio upload must be an audio file');
+      if (Math.floor((audio.length * 3) / 4) > 5 * 1024 * 1024) {
+        errors.push('Audio must be 5MB or smaller — use a link for bigger audio');
+      }
+    } else if (!/^https:\/\//i.test(audio)) {
+      errors.push('Audio link must start with https://');
+    }
   }
   if (ad.creativeB?.mediaUrl && !/^https:\/\//i.test(ad.creativeB.mediaUrl)
     && !String(ad.creativeB.mediaUrl).startsWith('data:')) {
@@ -190,5 +223,5 @@ module.exports = {
   prerollGate, adCountdown,
   LIFECYCLE, canTransition, DAYPARTS, daypartOk, londonHour, dailyCap,
   pacingOk, viewable, dedupeKey, isDuplicate, validateCreative,
-  statsFor, invoiceFor, csvFor, completionCheck,
+  statsFor, invoiceFor, csvFor, completionCheck, youtubeVideoId, classifyAdMedia,
 };

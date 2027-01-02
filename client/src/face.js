@@ -10,8 +10,12 @@
  * and the UI offers the admin one-time bypass — it never silently
  * allows clock in/out.
  */
-const FACE_API_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js';
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model';
+/* v11.4.9 ROOT-CAUSE FIX: library+models were loaded from jsDelivr,
+ * but the v11.4.0 CSP script-src does not allow that origin, so the
+ * script was blocked and face scan never started. Self-hosted now
+ * from our own origin (client/public/face) — no CDN, CSP-safe. */
+const FACE_API_SRC = '/face/face-api.js';
+const MODEL_URL = '/face/model';
 
 /** Descriptor seeded for the demo employee (demo/in-memory mode only). */
 export const DEMO_FACE_DESCRIPTOR = Array.from({ length: 128 },
@@ -24,7 +28,7 @@ export function loadFaceApi() {
   if (!loadPromise) {
     loadPromise = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = FACE_API_CDN;
+      script.src = FACE_API_SRC;
       script.async = true;
       script.onload = async () => {
         try {
@@ -37,12 +41,12 @@ export function loadFaceApi() {
           resolve(faceapi);
         } catch (e) {
           loadPromise = null;
-          reject(new Error('Face models could not be downloaded. Check your internet connection, or ask the admin for a one-time clock-in bypass.'));
+          reject(new Error('Face models could not load from this site. Hard-refresh the page and try again, or ask the admin for a one-time clock-in bypass.'));
         }
       };
       script.onerror = () => {
         loadPromise = null;
-        reject(new Error('Face recognition library could not be downloaded. Check your internet connection, or ask the admin for a one-time clock-in bypass.'));
+        reject(new Error('Face recognition could not load from this site. Hard-refresh the page and try again, or ask the admin for a one-time clock-in bypass.'));
       };
       document.head.appendChild(script);
     });
@@ -52,15 +56,24 @@ export function loadFaceApi() {
 
 /** Start the camera into a <video> element. Returns the stream. */
 export async function startCamera(videoEl) {
+  if (!window.isSecureContext) {
+    throw new Error('Camera needs a secure (HTTPS) page. Open Telnexa over https://, or ask the admin for a one-time bypass.');
+  }
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('This browser does not support camera access. Use Chrome/Edge/Safari on HTTPS, or ask the admin for a one-time bypass.');
   }
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false,
-    });
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    } catch (e1) {
+      if (e1?.name === 'NotAllowedError') throw e1;
+      // iOS Safari sometimes rejects constraint sets: retry plain.
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
   } catch (e) {
     throw new Error(e?.name === 'NotAllowedError'
       ? 'Camera permission was blocked. Allow camera access in the browser address bar / site settings, then try again — or ask the admin for a one-time bypass.'
@@ -84,7 +97,7 @@ export async function captureDescriptor(videoEl, { attempts = 12 } = {}) {
   for (let i = 0; i < attempts; i += 1) {
     // eslint-disable-next-line no-await-in-loop
     const result = await faceapi
-      .detectSingleFace(videoEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320 }))
+      .detectSingleFace(videoEl, new faceapi.TinyFaceDetectorOptions({ inputSize: i < 6 ? 320 : 416, scoreThreshold: 0.4 }))
       .withFaceLandmarks()
       .withFaceDescriptor();
     if (result?.descriptor) return Array.from(result.descriptor);

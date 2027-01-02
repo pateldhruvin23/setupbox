@@ -16,6 +16,48 @@ function markUnlocked(uid) {
   try { sessionStorage.setItem(unlockKey(uid), String(Date.now())); } catch { /* ignore */ }
 }
 
+/* v11.4.9: PIN entry on EVERY device (phone, tablet, laptop, TV
+   browser): masked field + eye show/hide toggle + big on-screen
+   numeric keypad, so it works even where no keyboard appears.
+   Lockout/security unchanged (server-side). */
+export function PinInput({ value, onChange, label = 'PIN', autoFocus = false }) {
+  const [show, setShow] = useState(false);
+  const set = (v) => onChange(String(v).replace(/\D/g, '').slice(0, 6));
+  const press = (k) => {
+    if (k === '⌫') set(value.slice(0, -1));
+    else if (k === 'C') set('');
+    else set(value + k);
+  };
+  return (
+    <div className="pin-entry">
+      <label>{label}
+        <span className="pin-field">
+          <input required inputMode="numeric" autoComplete="off" autoFocus={autoFocus}
+            enterKeyHint="go" pattern="[0-9]{4,6}" maxLength={6}
+            type={show ? 'text' : 'password'} className="pin-input"
+            value={value} placeholder="••••" aria-label={label}
+            onChange={(e) => set(e.target.value)} />
+          <button type="button" className="pin-eye" aria-pressed={show}
+            aria-label={show ? 'Hide PIN' : 'Show PIN'} title={show ? 'Hide PIN' : 'Show PIN'}
+            onClick={() => setShow(!show)}>{show ? '🙈' : '👁️'}</button>
+        </span>
+      </label>
+      <div className="pin-keypad" role="group" aria-label="PIN keypad">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map((k) => (
+          <button type="button" key={k} className="pin-key"
+            aria-label={k === '⌫' ? 'Delete last digit' : k === 'C' ? 'Clear PIN' : `Digit ${k}`}
+            onClick={() => press(k)}>{k}</button>
+        ))}
+      </div>
+      <div className="pin-dots" aria-hidden="true">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <i key={i} className={i < value.length ? 'on' : ''} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function PinGate({ user, label = 'this section', children }) {
   const [state, setState] = useState('loading'); // loading|open|locked|setup
   const [pin, setPin] = useState('');
@@ -64,11 +106,8 @@ export function PinGate({ user, label = 'this section', children }) {
                 onChange={(e) => setPassword(e.target.value)} placeholder="Your account password" />
             </label>
           )}
-          <label>{state === 'setup' ? 'New PIN (4–6 digits)' : 'PIN'}
-            <input required inputMode="numeric" autoComplete="off" pattern="[0-9]{4,6}" maxLength={6}
-              className="pin-input" value={pin} placeholder="••••"
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-          </label>
+          <PinInput value={pin} onChange={setPin} autoFocus
+            label={state === 'setup' ? 'New PIN (4–6 digits)' : 'PIN'} />
           <button className="btn btn-primary full" disabled={busy || pin.length < 4}>
             {busy ? 'Checking…' : state === 'setup' ? 'Save PIN & open' : 'Unlock'}
           </button>
@@ -106,10 +145,8 @@ export function PinSettings({ user, setUser }) {
           <input type="password" required autoComplete="current-password" value={password}
             onChange={(e) => setPassword(e.target.value)} placeholder="Confirm it's you" />
         </label>
-        <label>{hasPin ? 'New PIN (4–6 digits)' : 'PIN (4–6 digits)'}
-          <input required inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} className="pin-input"
-            value={pin} placeholder="••••" onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} />
-        </label>
+        <PinInput value={pin} onChange={setPin}
+          label={hasPin ? 'New PIN (4–6 digits)' : 'PIN (4–6 digits)'} />
         <div className="row">
           <button className="btn btn-primary" disabled={busy === 'save' || pin.length < 4}>
             {busy === 'save' ? 'Saving…' : hasPin ? 'Change PIN' : 'Set PIN'}

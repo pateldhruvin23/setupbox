@@ -131,7 +131,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    if (Object.keys(patch).length) await store.v8Update('ad_campaigns', ad.id, patch);
  }
  async function checkMediaLink(url) {
-   if (!url || url.startsWith('data:')) return null;
+   if (!url || url.startsWith('data:') || adsx.youtubeVideoId(url)) return null;
    try {
      const ctrl = new AbortController();
      const t = setTimeout(() => ctrl.abort(), 4000);
@@ -151,9 +151,15 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    ad.frequencyCapPerHour = Math.max(1, Math.min(20,
      Number(body?.frequencyCapPerHour ?? base.frequencyCapPerHour) || (S().adFrequencyCapPerHour ?? 3)));
    ad.creativeMeta = body?.creativeMeta || base.creativeMeta || {};
+   /* v11.4.9: classify from the URL itself — a YouTube link always
+      becomes a youtube creative even if the form said image/video. */
+   const cls = adsx.classifyAdMedia(ad.mediaUrl, ad.mediaType);
+   ad.mediaType = cls.mediaType; ad.youtubeVideoId = cls.youtubeVideoId;
+   if (ad.mediaType !== 'image') { ad.audioUrl = ''; ad.audioName = ''; }
    ad.creativeB = body?.creativeB?.mediaUrl ? {
      mediaUrl: String(body.creativeB.mediaUrl).slice(0, 3000000),
-     mediaType: body.creativeB.mediaType === 'video' ? 'video' : 'image',
+     ...adsx.classifyAdMedia(body.creativeB.mediaUrl, body.creativeB.mediaType),
+     audioUrl: String(body.creativeB.audioUrl || '').slice(0, 3000000),
      title: String(body.creativeB.title || '').slice(0, 120),
      ctaUrl: String(body.creativeB.ctaUrl || '').slice(0, 2048),
    } : (base.creativeB || null);
@@ -351,6 +357,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    for (const a of await store.v8List('ad_campaigns')) {
      const fresh = await refreshLifecycle(a);
      const perAdCtx = { ...ctx, frequencyCapPerHour: fresh.frequencyCapPerHour || ctx.frequencyCapPerHour };
+     Object.assign(fresh, adsx.classifyAdMedia(fresh.mediaUrl, fresh.mediaType));
      if (!v109.adEligible(fresh, perAdCtx)) continue;
      if (!adsx.daypartOk(fresh.dayparts, hour)) continue;
      const todayImpressions = events.filter((e) => e.adId === fresh.id
@@ -369,7 +376,9 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
      const o = offers[0];
      if (o && !premium) {
        ad = { id: `house:${o.id}`, title: o.title, mediaUrl: o.mediaUrl || '',
-         mediaType: o.mediaType || 'image', ctaUrl: o.ctaUrl || '/profile',
+         ...adsx.classifyAdMedia(o.mediaUrl || '', o.mediaType),
+         audioUrl: o.audioUrl || '', business: o.business || 'Telnexa',
+         ctaUrl: o.ctaUrl || '/profile',
          ctaText: o.ctaText || 'Open', format: 'skippable', house: true };
        house = true;
      }
@@ -386,6 +395,7 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
        serveToken, userId: req.user?.id || null, counted: false, at: new Date().toISOString() });
      if (variant === 'B') {
        ad = { ...ad, mediaUrl: ad.creativeB.mediaUrl, mediaType: ad.creativeB.mediaType,
+         youtubeVideoId: ad.creativeB.youtubeVideoId || '', audioUrl: ad.creativeB.audioUrl || '',
          title: ad.creativeB.title || ad.title, ctaUrl: ad.creativeB.ctaUrl || ad.ctaUrl };
      }
    }
@@ -487,7 +497,19 @@ function createV109(ctx){const{app,store,io,auth,optionalAuth,wrap,fail,adminV8,
    if (status === 'active' && !['paid', 'paid_bypass'].includes(ad.paymentStatus)) {
      throw fail(400, 'Cannot activate unpaid ad');
    }
-   const patch = { status, adminNote: String(req.body?.adminNote || '').slice(0, 300) };
+   const patch = { status, adminNote: String(req.body?.adminNote || ad.adminNote || '').slice(0, 300) };
+   // v11.4.9 advanced Admin Ads edit (admin action only, no auto-approve)
+   const b = req.body || {};
+   if (b.startsAt) patch.startsAt = String(b.startsAt).slice(0, 30);
+   if (b.endsAt) patch.endsAt = String(b.endsAt).slice(0, 30);
+   if (b.audience) patch.audience = ['all','free','premium'].includes(b.audience) ? b.audience : ad.audience;
+   if (b.format) patch.format = ['skippable','bumper','non_skippable'].includes(b.format) ? b.format : ad.format;
+   if (b.placement) patch.placement = ['pre','mid','both'].includes(b.placement) ? b.placement : ad.placement;
+   if (b.impressions != null) patch.impressions = Math.max(0, Math.min(100000000, Math.floor(Number(b.impressions) || 0)));
+   if (b.dailyCapImpressions != null) patch.dailyCapImpressions = Math.max(0, Math.floor(Number(b.dailyCapImpressions) || 0)) || null;
+   if (b.targetCategories != null) patch.targetCategories = String(b.targetCategories).slice(0, 300);
+   if (b.ctaText != null) patch.ctaText = String(b.ctaText).slice(0, 60);
+   if (b.ctaUrl != null && /^https:\/\//.test(String(b.ctaUrl))) patch.ctaUrl = String(b.ctaUrl).slice(0, 500);
    if (status === 'rejected') {
      patch.rejectionReason = String(req.body?.reason || req.body?.adminNote || 'Not approved').slice(0, 300);
      patch.rejectedAt = new Date().toISOString();

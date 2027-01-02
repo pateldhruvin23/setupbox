@@ -18,6 +18,7 @@ const v8 = require('./v8');
 const v9 = require('./v9');
 const tz = require('./timezone');
 const mediaRefs = require('./mediaRefs');
+const dbSaver = require('./dbSaver');
 const v1146 = require('./v1146');
 const promoMutex = v1146.createKeyedMutex();
 
@@ -936,10 +937,19 @@ function createAdminV9(ctx) {
     const visibleFolders = folders.filter((f) => v9.folderVisible(f, perms, isSuperAdmin(me)));
     const visibleIds = new Set(visibleFolders.map((f) => f.id));
     const byId = new Map(staff.map((u) => [u.id, u]));
+    const canSeeFile = (f) => {
+      if (isSuperAdmin(me) || hasPermission(me, 'files.manage') || f.uploadedBy === me.id) return true;
+      const vis = f.visibility || 'staff'; // legacy GTPL files stay staff-visible
+      if (vis === 'staff' || vis === 'public') return visibleIds.has(f.folderId);
+      if ((f.sharedWith || []).includes(me.id)) return true;
+      if ((f.sharedRoles || []).some((r) => perms.includes(r))) return true;
+      return false;
+    };
     res.json({
       folders: visibleFolders,
-      files: files.filter((f) => visibleIds.has(f.folderId))
+      files: files.filter(canSeeFile)
         .map((f) => ({ ...mediaRefs.stripRow('staff_files', f), uploaderName: nameOf(byId.get(f.uploadedBy)) })),
+      staff: staff.map((u) => ({ id: u.id, name: nameOf(u), email: u.email, role: u.role })),
       canManage: isSuperAdmin(me) || hasPermission(me, 'files.manage'),
       maxUploadMb: process.env.DB_SAVER === '0' ? 5 : 2,
     });
@@ -989,21 +999,143 @@ function createAdminV9(ctx) {
       && !uploadPerms.some((k) => perms.includes(k))) {
       throw fail(403, 'Uploading to this folder needs a permission you do not have', 'permission_denied');
     }
-    let att;
-    try {
-      att = v9.validateAttachment(req.body?.file || req.body, {
-        kinds: ['image', 'gif', 'video', 'document', 'link'], label: 'File',
-      });
-    } catch (e) { throw fail(e.status || 400, e.message); }
+    // v11.4.9: ANY file kind allowed (no extension whitelist), size
+    // cap with clear message, never executed server-side.
+    const input = req.body?.file || req.body;
+    const url = String(input?.url || '').trim();
+    if (!url) throw fail(400, 'Choose a file to upload or paste a link');
+    const maxMb = process.env.DB_SAVER === '0' ? 5 : 2;
+    let bytes = null; let mime = String(input?.mime || '');
+    const decoded = dbSaver.decodeDataUrl(url);
+    if (decoded) {
+      bytes = decoded.buffer.length; mime = mime || decoded.contentType;
+      if (bytes > maxMb * 1024 * 1024) {
+        throw fail(413, `File is too large (${(bytes / 1048576).toFixed(1)}MB) — max ${maxMb}MB in Staff Files. Use a link or device video upload for bigger files.`);
+      }
+    } else if (!/^https:\/\//i.test(url)) {
+      throw fail(400, 'Upload a file from your device or paste an https link');
+    }
+    const name = clean(req.body?.name, 200) || clean(input?.name, 200) || 'Untitled file';
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video'
+      : mime.startsWith('audio/') ? 'audio' : mime === 'application/pdf' ? 'pdf'
+      : mime.startsWith('text/') || ['txt','md','csv','log'].includes(ext) ? 'text' : 'file';
+    const visibility = ['private', 'specific', 'staff', 'public'].includes(req.body?.visibility)
+      ? req.body.visibility : 'staff';
+    if (visibility === 'public' && !isSuperAdmin(me) && !hasPermission(me, 'files.manage')) {
+      throw fail(403, 'Only admin can make a file public', 'permission_denied');
+    }
     const file = await store.v8Create('staff_files', {
-      folderId: folder.id,
-      name: clean(req.body?.name, 200) || att.name || 'Untitled file',
+      folderId: folder.id, name,
       description: clean(req.body?.description, 500),
-      url: att.url, kind: att.kind, bytes: att.bytes,
+      url, kind, bytes, mime, visibility,
+      sharedWith: Array.isArray(req.body?.sharedWith) ? req.body.sharedWith.slice(0, 100) : [],
+      sharedRoles: Array.isArray(req.body?.sharedRoles) ? req.body.sharedRoles.slice(0, 20) : [],
+      executableWarning: ['exe','msi','bat','cmd','sh','apk','dmg','pkg','scr','ps1'].includes(ext),
       uploadedBy: me.id,
     });
     await logAdmin(req, 'files.upload', 'staff_file', file.id, { name: file.name, folder: folder.name });
     res.status(201).json({ file: mediaRefs.stripRow('staff_files', file) });
+  }));
+
+  /* v11.4.9 Staff Files view/download/print, accurate:
+   * correct Content-Type (by stored mime, else extension), correct
+   * filename (Content-Disposition inline for view/print, attachment
+   * for download), folder permission checked, no app chrome. */
+  const FILE_MIME = { pdf:'application/pdf', txt:'text/plain; charset=utf-8',
+    md:'text/plain; charset=utf-8', csv:'text/csv; charset=utf-8',
+    png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp',
+    gif:'image/gif', svg:'image/svg+xml',
+    xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    xls:'application/vnd.ms-excel',
+    docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    doc:'application/msword', mp4:'video/mp4', webm:'video/webm' };
+  app.get('/api/admin/v9/files/:id/content', auth, anyPerm('files.view', 'files.manage'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const file = await store.v8Get('staff_files', req.params.id);
+    if (!file) throw fail(404, 'File not found');
+    const folder = await store.v8Get('staff_folders', file.folderId);
+    const perms = effectivePermissions(me);
+    const isOwnerAdmin = isSuperAdmin(me) || hasPermission(me, 'files.manage') || file.uploadedBy === me.id;
+    const vis = file.visibility || 'staff';
+    let allowed = isOwnerAdmin
+      || (file.sharedWith || []).includes(me.id)
+      || (file.sharedRoles || []).some((r) => perms.includes(r))
+      || ((vis === 'staff' || vis === 'public') && folder
+        && v9.folderVisible(folder, perms, isSuperAdmin(me)));
+    // Signed share link: expiring + login-required + still only for
+    // allowed users — a copied link does NOT open for anyone else.
+    if (req.query.share) {
+      const [exp, sig] = String(req.query.share).split('.');
+      const expect = require('crypto').createHmac('sha256', process.env.JWT_SECRET || 'telnexa-dev-secret')
+        .update(`fileshare:${file.id}:${exp}`).digest('hex').slice(0, 32);
+      if (!exp || Number(exp) < Date.now() || sig !== expect) {
+        throw fail(403, 'Share link expired or invalid', 'share_invalid');
+      }
+      if (!allowed && vis !== 'public') {
+        throw fail(403, 'This file was not shared with you — ask the owner to add you', 'share_denied');
+      }
+      allowed = true;
+    }
+    if (!allowed) throw fail(403, 'You do not have access to this file', 'permission_denied');
+    const mode = ['view', 'download', 'print'].includes(req.query.mode) ? req.query.mode : 'view';
+    const name = String(file.name || 'file').replace(/[\r\n"]/g, '');
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const disposition = `${mode === 'download' ? 'attachment' : 'inline'}; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+    if (/^https:\/\//i.test(file.url || '')) {
+      if (mode === 'download') return res.redirect(302, file.url);
+      return res.redirect(302, file.url);
+    }
+    const decoded = dbSaver.decodeDataUrl(file.url || '');
+    if (!decoded) throw fail(404, 'File content not found');
+    const type = (decoded.contentType && decoded.contentType !== 'application/octet-stream')
+      ? decoded.contentType : (FILE_MIME[ext] || 'application/octet-stream');
+    res.set({ 'Content-Type': type, 'Content-Disposition': disposition,
+      'Content-Length': decoded.buffer.length, 'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store' });
+    return res.end(decoded.buffer);
+  }));
+  app.post('/api/admin/v9/files/:id/share', auth, anyPerm('files.view', 'files.manage'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const file = await store.v8Get('staff_files', req.params.id);
+    if (!file) throw fail(404, 'File not found');
+    if (file.uploadedBy !== me.id && !isSuperAdmin(me) && !hasPermission(me, 'files.manage')) {
+      throw fail(403, 'Only the owner or admin can share this file', 'permission_denied');
+    }
+    const visibility = ['private', 'specific', 'staff', 'public'].includes(req.body?.visibility)
+      ? req.body.visibility : (file.visibility || 'staff');
+    if (visibility === 'public' && !isSuperAdmin(me) && !hasPermission(me, 'files.manage')) {
+      throw fail(403, 'Only admin can make a file public', 'permission_denied');
+    }
+    const updated = await store.v8Update('staff_files', file.id, {
+      visibility,
+      sharedWith: Array.isArray(req.body?.sharedWith) ? req.body.sharedWith.slice(0, 100) : (file.sharedWith || []),
+      sharedRoles: Array.isArray(req.body?.sharedRoles) ? req.body.sharedRoles.slice(0, 20) : (file.sharedRoles || []),
+    });
+    const exp = Date.now() + 7 * 86400000;
+    const sig = require('crypto').createHmac('sha256', process.env.JWT_SECRET || 'telnexa-dev-secret')
+      .update(`fileshare:${file.id}:${exp}`).digest('hex').slice(0, 32);
+    res.json({ file: mediaRefs.stripRow('staff_files', updated),
+      sharePath: `/admin?tab=files&file=${file.id}&share=${exp}.${sig}`,
+      note: 'Link expires in 7 days, needs login, and only opens for allowed users.' });
+  }));
+  app.patch('/api/admin/v9/files/:id', auth, anyPerm('files.view', 'files.manage'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const file = await store.v8Get('staff_files', req.params.id);
+    if (!file) throw fail(404, 'File not found');
+    if (file.uploadedBy !== me.id && !isSuperAdmin(me) && !hasPermission(me, 'files.manage')) {
+      throw fail(403, 'Only the owner or admin can rename/move this file', 'permission_denied');
+    }
+    const patch = {};
+    if (req.body?.name) patch.name = clean(req.body.name, 200);
+    if (req.body?.folderId) {
+      const folder = await store.v8Get('staff_folders', req.body.folderId);
+      if (!folder) throw fail(404, 'Folder not found');
+      patch.folderId = folder.id;
+    }
+    if (req.body?.description !== undefined) patch.description = clean(req.body.description, 500);
+    const updated = await store.v8Update('staff_files', file.id, patch);
+    res.json({ file: mediaRefs.stripRow('staff_files', updated) });
   }));
   app.delete('/api/admin/v9/files/:id', auth, anyPerm('files.view', 'files.manage'), wrap(async (req, res) => {
     const me = staffUser(req);

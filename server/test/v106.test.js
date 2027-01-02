@@ -49,10 +49,10 @@ test('v10.6 CSS covers admin cards, focus, text size, reduced motion', () => {
 
 test('version + service worker bumped, WhatsApp OTP still removed', () => {
   for (const rel of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(rel)).version, '11.4.8', rel);
+    assert.equal(JSON.parse(read(rel)).version, '11.4.9', rel);
   }
-  assert.match(read('server/src/index.js'), /VERSION = '11\.4\.8'/);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+  assert.match(read('server/src/index.js'), /VERSION = '11\.4\.9'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
   assert.equal(fs.existsSync(path.join(root, 'client/src/WhatsAppOtp.jsx')), false);
   assert.doesNotMatch(read('client/src/UiV106.jsx'), /whatsapp/i);
 });

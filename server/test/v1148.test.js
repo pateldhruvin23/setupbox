@@ -1,4 +1,4 @@
-/* Telnexa v11.4.8 — lock-screen accuracy, score badge, sound restore.
+/* Telnexa v11.4.9 — lock-screen accuracy, score badge, sound restore.
    Dhruvin's iPhone screenshot: card + pause icon + ±10s, no sound,
    no score. */
 'use strict';
@@ -17,15 +17,15 @@ const liveMatch = {
   teamB: 'Melbourne Stars', scoreB: '49/4',
 };
 
-test('version 11.4.8 + SW v40 + footer + health flag', () => {
+test('version 11.4.9 + SW v40 + footer + health flag', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.9', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.8'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.9'/);
   assert.match(read('server/src/index.js'), /lockScreenScoreV1148: true/);
-  assert.match(read('client/src/App.jsx'), /v11\.4\.8/);
-  assert.match(read('README.md'), /v11\.4\.8/);
+  assert.match(read('client/src/App.jsx'), /v11\.4\.9/);
+  assert.match(read('README.md'), /v11\.4\.9/);
 });
 
 test('handler plan: LIVE has no seek, prev/next channel; catch-up seeks', async () => {

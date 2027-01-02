@@ -1131,7 +1131,7 @@ export default function MobileTv({ user }) {
                 aria-expanded={more} onClick={() => setMore((m) => !m)}><Icon d={I.dots} /></button>
             </span>
           </header>
-          <div className="mtv-score-strip mtv-score-strip--top"><LiveScoreStrip /></div>
+          <div className="mtv-score-strip mtv-score-strip--top"><LiveScoreStrip surface="watch" /></div>
 
           {more && (
             <div className="mtv-more" role="menu" aria-label="More options">

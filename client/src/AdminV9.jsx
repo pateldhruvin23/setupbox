@@ -1,3 +1,4 @@
+import { IdCardPrint, PackagesAdmin } from './Finance.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { confirmDialog, promptDialog } from './confirmDialog.jsx';
 import { Link } from 'react-router-dom';
@@ -401,6 +402,7 @@ export function BillingTab({ setError, setNotice, can }) {
           <p className="adm-muted adm-small">Employee grants need super-admin approval (Approvals tab).</p>
         </section>
       )}
+      <PackagesAdmin />
       <section className="adm-card"><h3>Premium users</h3>
         {data.premiumUsers.length === 0 && <p className="adm-muted">No premium users yet. Grant premium above or create a promo code.</p>}
         <div className="adm-table-wrap"><table className="adm-table">
@@ -545,7 +547,7 @@ export function MyProfileTab({ setError, setNotice, me }) {
         <div className="adm-card"><h3>My ID card</h3>
           <IdCard user={data.user} profile={form} />
           <div className="adm-toolbar" style={{ marginTop: 12 }}>
-            <button type="button" className="adm-btn" onClick={() => window.print()}>Print ID card</button>
+            <IdCardPrint userId={me.user.id} />
             <span className={`adm-badge ${data.faceEnrolled ? 'adm-badge--ok' : 'adm-badge--bad'}`}>
               Face {data.faceEnrolled ? 'registered' : 'not registered'}
             </span>
@@ -1324,12 +1326,83 @@ function FileIcon({file,large}) {
 }
 function FolderIcon(){return <span className="drive-folder-icon" aria-hidden="true"><svg viewBox="0 0 64 48"><path d="M3 8a5 5 0 0 1 5-5h14l6 7h28a5 5 0 0 1 5 5v24a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="#fbbf24"/><path d="M3 16h58v23a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="#f59e0b"/></svg></span>;}
 
+
+/* v11.4.9 accurate file actions: fetch with auth -> blob -> object URL.
+ * View = preview tab (no download attr), Download = save with correct
+ * name/type, Print = clean print window with only the file content. */
+export async function fetchStaffFile(f, mode) {
+  const res = await fetch(`${API_BASE}/api/admin/v9/files/${f.id}/content?mode=${mode}`,
+    { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error(`File could not be loaded (HTTP ${res.status})`);
+  return res.blob();
+}
+export async function staffFileAction(f, mode, setError) {
+  try {
+    if (/^https:\/\//i.test(f.url || '') && !String(f.url).includes('/api/')) {
+      window.open(f.url, '_blank', 'noopener'); return;
+    }
+    const blob = await fetchStaffFile(f, mode);
+    const url = URL.createObjectURL(blob);
+    if (mode === 'download') {
+      const a = document.createElement('a'); a.href = url; a.download = f.name || 'file';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } else if (mode === 'print') {
+      const w = window.open('', '_blank');
+      if (!w) { window.open(url, '_blank', 'noopener'); return; }
+      const type = blob.type || '';
+      const body = type.startsWith('image/')
+        ? `<img src="${url}" style="max-width:100%">`
+        : type === 'application/pdf'
+          ? `<embed src="${url}" type="application/pdf" style="width:100%;height:96vh">`
+          : `<iframe src="${url}" style="width:100%;height:96vh;border:0"></iframe>`;
+      w.document.write(`<!doctype html><title>${(f.name || 'Print').replace(/</g, '')}</title>`
+        + `<style>@media print{body{margin:0}}</style>${body}`
+        + '<script>window.onload=()=>setTimeout(()=>window.print(),350)<\/script>');
+      w.document.close();
+    } else {
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+  } catch (e) { setError?.(e); }
+}
+
+
+export function FilePreview({ file, setError }) {
+  const [url, setUrl] = useState('');
+  const [text, setText] = useState('');
+  useEffect(() => {
+    let revoke = '';
+    fetchStaffFile(file, 'view').then(async (blob) => {
+      const type = blob.type || file.mime || '';
+      if (type.startsWith('text/') || type === 'text/csv' || /\.(txt|md|csv|log)$/i.test(file.name || '')) {
+        setText((await blob.text()).slice(0, 20000));
+      } else {
+        revoke = URL.createObjectURL(blob); setUrl(revoke);
+      }
+    }).catch(setError);
+    return () => { if (revoke) URL.revokeObjectURL(revoke); };
+  }, [file.id]); // eslint-disable-line
+  const type = file.mime || '';
+  if (text) return <pre className="file-preview-text">{text}</pre>;
+  if (!url) return <p className="adm-muted">Loading preview…</p>;
+  if (type.startsWith('image/')) return <img className="file-preview-media" src={url} alt={file.name} />;
+  if (type.startsWith('video/')) return <video className="file-preview-media" src={url} controls playsInline />;
+  if (type.startsWith('audio/')) return <audio src={url} controls style={{ width: '100%' }} />;
+  if (type === 'application/pdf') return <embed className="file-preview-pdf" src={url} type="application/pdf" />;
+  return <p className="adm-muted">Preview not available for this file type — use Download below.</p>;
+}
+
 export function FilesTab({ setError, setNotice, me }) {
   const { data, reload } = useLoad('/api/admin/v9/files', setError);
   const [folderForm, setFolderForm] = useState({ name: '', description: '', allowedPermissions: '' });
   const [upload, setUpload] = useState({ folderId: '', name: '', description: '', file: [] });
   const [openFolder, setOpenFolder] = useState(null);
   const [view, setView] = useState('grid'); const [query, setQuery] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [shareFile, setShareFile] = useState(null);
+  const [anyFile, setAnyFile] = useState(null);
+  const [visibility, setVisibility] = useState('staff');
   if (!data) return <div className="adm-skel" />;
   const permsList = (v) => v.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
   return (
@@ -1359,7 +1432,7 @@ export function FilesTab({ setError, setNotice, me }) {
           }}>Create folder</button>
         </section>
       )}
-      <section className="adm-card"><h3>Upload file (max {data.maxUploadMb}MB, or link)</h3>
+      <section className="adm-card"><h3>Upload any file (max {data.maxUploadMb}MB)</h3>
         <div className="adm-form-grid">
           <label className="adm-field">Folder
             <select value={upload.folderId}
@@ -1373,20 +1446,37 @@ export function FilesTab({ setError, setNotice, me }) {
             <input value={upload.description}
               onChange={(e) => setUpload({ ...upload, description: e.target.value })} /></label>
         </div>
-        <AttachmentField single documents label="File (upload from device or link)"
-          value={upload.file} onChange={(list) => setUpload({ ...upload, file: list })} />
+        <label className="adm-field">Any file from device (any type, max {data.maxUploadMb}MB)
+          <input type="file" onChange={(e) => {
+            const f = e.target.files?.[0]; if (!f) return;
+            const reader = new FileReader();
+            reader.onload = () => setAnyFile({ url: reader.result, name: f.name, mime: f.type });
+            reader.readAsDataURL(f);
+            if (!upload.name) setUpload((u) => ({ ...u, name: f.name }));
+          }} />
+          {anyFile && <small>{anyFile.name} ready</small>}
+          <small className="adm-muted">Executable files (.exe/.apk/.sh…) can be stored but never run on the server — only download files you trust.</small>
+        </label>
+        <label className="adm-field">Visibility
+          <select value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+            <option value="staff">All staff</option>
+            <option value="private">Private (only me + shared)</option>
+            <option value="specific">Specific people (share after upload)</option>
+            <option value="public">Public (admin only)</option>
+          </select></label>
         <button type="button" className="adm-btn adm-btn--primary"
-          disabled={!upload.folderId || !upload.file.length}
+          disabled={!upload.folderId || !anyFile}
           onClick={async () => {
             try {
               await api('/api/admin/v9/files', {
                 method: 'POST',
                 body: {
                   folderId: upload.folderId, name: upload.name,
-                  description: upload.description, file: upload.file[0],
+                  description: upload.description, file: anyFile, visibility,
                 },
               });
               setUpload({ folderId: '', name: '', description: '', file: [] });
+              setAnyFile(null);
               setNotice('File uploaded.'); reload();
             } catch (e) { setError(e); }
           }}>Upload</button>
@@ -1428,13 +1518,20 @@ export function FilesTab({ setError, setNotice, me }) {
             {open && (
               <div className={`drive-files drive-files--${view}`}>{files.map((f) => (
                 <article className="drive-file" key={f.id}>
-                  <a className="drive-file-main" href={f.url} target="_blank" rel="noreferrer" download={f.name}>
+                  <button type="button" className="drive-file-main" onClick={() => setPreview(f)}>
                     <FileIcon file={f} large={view==='grid'} />
                     <span className="drive-file-text"><strong title={f.name}>{f.name}</strong>
                     <small>{fileTypeOf(f).label} · {f.uploaderName} · {fmtDT(f.createdAt)}{f.description ? ` · ${f.description}` : ''}</small></span>
-                  </a>
+                  </button>
                   <span className="drive-file-actions">
-                  <a className="adm-btn adm-btn--sm" href={f.url} target="_blank" rel="noreferrer" download={f.name}>Open</a>
+                  <button type="button" className="adm-btn adm-btn--sm" onClick={() => setPreview(f)}>👁 View</button>
+                  <button type="button" className="adm-btn adm-btn--sm" onClick={() => setShareFile({ ...f, sharedWith: f.sharedWith || [] })}>🔗 Share</button>
+                  <button type="button" className="adm-btn adm-btn--sm" onClick={async () => {
+                    const name = await promptDialog('Rename file', f.name);
+                    if (name) { await api(`/api/admin/v9/files/${f.id}`, { method: 'PATCH', body: { name } }).catch(setError); reload(); }
+                  }}>✏️ Rename</button>
+                  <button type="button" className="adm-btn adm-btn--sm" onClick={() => staffFileAction(f, 'download', setError)}>⬇ Download</button>
+                  <button type="button" className="adm-btn adm-btn--sm" onClick={() => staffFileAction(f, 'print', setError)}>🖨 Print</button>
                   {(data.canManage || f.uploadedBy === me.user.id) && (
                     <button type="button" className="adm-btn adm-btn--sm adm-btn--danger" onClick={async () => {
                       await api(`/api/admin/v9/files/${f.id}`, { method: 'DELETE' }).catch(setError); reload();
@@ -1452,9 +1549,70 @@ export function FilesTab({ setError, setNotice, me }) {
           No folders yet.{data.canManage ? ' Create one above.' : ' Ask admin to create a staff folder.'}
         </p></section>
       )}
+      {preview && (
+        <div className="ads-edit-overlay" role="dialog" aria-modal="true" aria-label={`Preview ${preview.name}`}>
+          <div className="ads-edit-modal file-preview-modal">
+            <h3>{preview.name}</h3>
+            <p className="adm-muted adm-small">{fileTypeOf(preview).label} · {preview.visibility || 'staff'} · by {preview.uploaderName}
+              {preview.executableWarning ? ' · ⚠️ Executable file — only download if you trust it' : ''}</p>
+            <FilePreview file={preview} setError={setError} />
+            <div className="idcard-popup-actions">
+              <button type="button" className="btn btn-primary" onClick={() => staffFileAction(preview, 'download', setError)}>⬇ Download</button>
+              <button type="button" className="btn btn-glass" onClick={() => { setShareFile({ ...preview, sharedWith: preview.sharedWith || [] }); }}>🔗 Share</button>
+              <button type="button" className="btn btn-glass" onClick={() => staffFileAction(preview, 'print', setError)}>🖨 Print</button>
+              <button type="button" className="btn btn-glass" onClick={() => setPreview(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {shareFile && (
+        <div className="ads-edit-overlay" role="dialog" aria-modal="true" aria-label="Share file">
+          <div className="ads-edit-modal">
+            <h3>🔗 Share “{shareFile.name}” securely</h3>
+            <p className="adm-muted adm-small">Only allowed users can open it — a copied link
+              will NOT work for anyone else. Links expire in 7 days and need login.</p>
+            <label className="adm-field">Visibility
+              <select value={shareFile.visibility || 'staff'}
+                onChange={(e) => setShareFile({ ...shareFile, visibility: e.target.value })}>
+                <option value="private">Private (only me + shared)</option>
+                <option value="specific">Specific people</option>
+                <option value="staff">All staff</option>
+                <option value="public">Public (admin only)</option>
+              </select></label>
+            <div className="task-member-list">
+              {(data.staff || []).filter((u) => u.id !== me.user.id).map((u) => {
+                const on = (shareFile.sharedWith || []).includes(u.id);
+                return (
+                  <button key={u.id} type="button" className={`task-member-chip${on ? ' on' : ''}`} aria-pressed={on}
+                    onClick={() => setShareFile({ ...shareFile,
+                      sharedWith: on ? shareFile.sharedWith.filter((x) => x !== u.id) : [...(shareFile.sharedWith || []), u.id] })}>
+                    <span className="task-avatar">{(u.name || '?')[0].toUpperCase()}</span>{u.name}{on ? ' ✓' : ''}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ads-edit-actions">
+              <button type="button" className="btn btn-glass" onClick={() => setShareFile(null)}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={async () => {
+                try {
+                  const d = await api(`/api/admin/v9/files/${shareFile.id}/share`, { method: 'POST',
+                    body: { visibility: shareFile.visibility, sharedWith: shareFile.sharedWith } });
+                  const link = `${window.location.origin}${d.sharePath}`;
+                  if (navigator.share) await navigator.share({ title: shareFile.name, url: link }).catch(() => {});
+                  else await navigator.clipboard?.writeText(link).catch(() => {});
+                  setNotice(`Sharing saved — secure link copied. ${d.note}`);
+                  setShareFile(null); reload();
+                } catch (e) { setError(e); }
+              }}>Save sharing + copy secure link</button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </>
   );
 }
+
 
 /* ================= attendance admin control (A) + face admin ================= */
 export function AttendanceControlTab({ setError, setNotice }) {

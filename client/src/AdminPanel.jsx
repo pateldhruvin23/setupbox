@@ -15,6 +15,8 @@ import {
   AttendanceControlTab, OffersTab, ClockGate, FaceClockButton,
 } from './AdminV9.jsx';
 import { AdsAdmin, CricketAdmin } from './V109.jsx';
+import { VersionsAdmin } from './Versions.jsx';
+import { BillsAdmin, FinanceAdmin } from './Finance.jsx';
 import AiTeamTab from './AiTeam.jsx';
 import { AdminChannelHealth, AiSchedulerAdmin, AvailabilityEditor } from './AiV101.jsx';
 import './admin.css';
@@ -1059,6 +1061,9 @@ const SECTIONS = [
   ['security', 'IP / device security', I.shield, 'security.manage', 'System'],
   ['health', 'System health', I.eye, 'health.view', 'System'],
   ['audit', 'Audit log', I.list, 'audit.view', 'System'],
+  ['versions', 'Versions', I.list, 'health.view', 'System'],
+  ['bills', 'Bills', I.list, 'bills.manage', 'Money'],
+  ['finance', 'Finance', I.chart, 'finance.manage', 'Money'],
 ];
 const TITLES = {
   overview: ['Overview', 'Headline numbers for the whole box.'],
@@ -1382,6 +1387,9 @@ export default function AdminPanel({ user }) {
             {tab === 'kb' && (can('kb.view') || can('kb.edit')) && <KbTab setError={setError} setNotice={setNotice} can={can} />}
             {tab === 'meetings' && <MeetingsTab setError={setError} setNotice={setNotice} />}
             {tab === 'files' && (can('files.view') || can('files.manage')) && <FilesTab setError={setError} setNotice={setNotice} me={me} />}
+            {tab === 'versions' && can('health.view') && <VersionsAdmin />}
+            {tab === 'bills' && can('bills.manage') && <BillsAdmin />}
+            {tab === 'finance' && can('finance.manage') && <FinanceAdmin />}
           </main>
         </div>
       </div>

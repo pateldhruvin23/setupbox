@@ -11,8 +11,8 @@ const read = (r) => fs.readFileSync(path.join(root, r), 'utf8');
 
 test('version 11.4.4 + SW v34 + v1144 css last + health feature', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json'])
-    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
+    assert.equal(JSON.parse(read(r)).version, '11.4.9', r);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1144.css') > main.indexOf('v1143.css'));
   assert.match(read('server/src/index.js'), /sportScoreFree: true/);

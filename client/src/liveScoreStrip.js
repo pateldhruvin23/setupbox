@@ -61,3 +61,14 @@ export function scoreLine(m) {
   if (!m) return '';
   return `${m.teamA} ${m.scoreA || '—'} vs ${m.teamB} ${m.scoreB || '—'}`;
 }
+
+/* v11.4.9 pin/unpin: pinned (default) = mini strip everywhere
+   (Home/Watch/Guide); unpinned = Home only. Per-device choice in
+   localStorage, works signed-out; account sync not needed. */
+export const SCORE_PIN_KEY = 'telnexa_score_pinned';
+export function scorePinned(stored) {
+  return stored !== '0'; // default pinned = current behaviour
+}
+export function scoreStripVisible({ pinned = true, surface = 'home' } = {}) {
+  return pinned || surface === 'home';
+}

@@ -79,6 +79,8 @@ const PERMISSION_DEFS = [
   { key: 'ai_team.view', group: 'AI Team', label: 'View AI Team', hint: 'See AI employees, tasks, reports and approvals' },
   { key: 'ai_team.manage', group: 'AI Team', label: 'Manage AI Team', hint: 'Give AI employees tasks and edit their profiles' },
   { key: 'ai_team.approve', group: 'AI Team', label: 'Approve AI actions', hint: 'Approve major actions from the AI Approval Inbox' },
+  { key: 'bills.manage', group: 'Money', label: 'Bills management', hint: 'Create, edit, print bills/invoices' },
+  { key: 'finance.manage', group: 'Money', label: 'Financial management', hint: 'Income/expense, profit/loss, finance reports (admin/manager)' },
   { key: 'rota.ai', group: 'People', label: 'AI staff scheduler', hint: 'Generate weekly rota with AI (publish approval-gated)' },
 ];
 const PERMISSION_KEYS = PERMISSION_DEFS.map((d) => d.key);

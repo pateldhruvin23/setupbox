@@ -240,8 +240,48 @@ async function offloadDeep(value, folder = 'media', seen = new Set()) {
   return out;
 }
 
+
+/** v11.4.9: SigV4 presigned URL (query auth) for direct browser->R2
+ * multipart part PUTs. UNSIGNED-PAYLOAD, host signed only. */
+function presignedUrl({ method='PUT', key, query={}, expiresSec=3600, now=new Date() }) {
+  const c=cfg(); const isR2=/r2\.cloudflarestorage\.com/i.test(c.endpoint);
+  const region=isR2?'auto':c.region;
+  const host=c.endpoint?new URL(c.endpoint).host:`${c.bucket}.s3.${region}.amazonaws.com`;
+  const uri=c.endpoint?`/${c.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`:`/${key.split('/').map(encodeURIComponent).join('/')}`;
+  const amzDate=now.toISOString().replace(/[:-]|\.\d{3}/g,''); const ds=amzDate.slice(0,8);
+  const scope=`${ds}/${region}/s3/aws4_request`;
+  const q={...query,'X-Amz-Algorithm':'AWS4-HMAC-SHA256','X-Amz-Credential':`${c.accessKeyId}/${scope}`,'X-Amz-Date':amzDate,'X-Amz-Expires':String(Math.min(604800,Math.max(60,expiresSec))),'X-Amz-SignedHeaders':'host'};
+  const qs=Object.keys(q).sort().map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(q[k])}`).join('&');
+  const canon=[method,uri,qs,`host:${host}\n`,'host','UNSIGNED-PAYLOAD'].join('\n');
+  const sts=['AWS4-HMAC-SHA256',amzDate,scope,sha256hex(canon)].join('\n');
+  const k=hmac(hmac(hmac(hmac(`AWS4${c.secretAccessKey}`,ds),region),'s3'),'aws4_request');
+  const sig=crypto.createHmac('sha256',k).update(sts).digest('hex');
+  return `https://${host}${uri}?${qs}&X-Amz-Signature=${sig}`;
+}
+/** Signed server-side S3/R2 request (multipart create/complete/abort). */
+async function signedRequest({ method='POST', key, query={}, body='', contentType='application/xml' }) {
+  const c=cfg(); const isR2=/r2\.cloudflarestorage\.com/i.test(c.endpoint);
+  const region=isR2?'auto':c.region;
+  const host=c.endpoint?new URL(c.endpoint).host:`${c.bucket}.s3.${region}.amazonaws.com`;
+  const uri=c.endpoint?`/${c.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`:`/${key.split('/').map(encodeURIComponent).join('/')}`;
+  const qs=Object.keys(query).sort().map(k=>`${encodeURIComponent(k)}=${encodeURIComponent(query[k])}`).join('&');
+  const now=new Date(); const amzDate=now.toISOString().replace(/[:-]|\.\d{3}/g,''); const ds=amzDate.slice(0,8);
+  const payloadHash=sha256hex(body);
+  const headers={'content-type':contentType,host,'x-amz-content-sha256':payloadHash,'x-amz-date':amzDate};
+  const signed=Object.keys(headers).sort().join(';');
+  const canonHeaders=Object.keys(headers).sort().map(h=>`${h}:${headers[h]}\n`).join('');
+  const canon=[method,uri,qs,canonHeaders,signed,payloadHash].join('\n');
+  const scope=`${ds}/${region}/s3/aws4_request`;
+  const sts=['AWS4-HMAC-SHA256',amzDate,scope,sha256hex(canon)].join('\n');
+  const k=hmac(hmac(hmac(hmac(`AWS4${c.secretAccessKey}`,ds),region),'s3'),'aws4_request');
+  headers.Authorization=`AWS4-HMAC-SHA256 Credential=${c.accessKeyId}/${scope}, SignedHeaders=${signed}, Signature=${crypto.createHmac('sha256',k).update(sts).digest('hex')}`;
+  const res=await fetchImpl(`https://${host}${uri}${qs?`?${qs}`:''}`,{method,headers,body:body||undefined});
+  const text=await res.text().catch(()=> '');
+  return { ok:res.ok, status:res.status, text, headers:res.headers };
+}
+const publicUrlFor=(key)=>{const c=cfg();const region=/r2\.cloudflarestorage\.com/i.test(c.endpoint)?'auto':c.region;const base=c.publicBaseUrl||(c.endpoint?`${c.endpoint}/${c.bucket}`:`https://${c.bucket}.s3.${region}.amazonaws.com`);return `${base}/${key}`;};
 module.exports = {
   configured, status, adminStatus, maybeStoreDataUrl, uploadImageDataUrl,
   offloadDeep, signedPutRequest, extFor, isImageType, maxImageBytes,
-  IMAGE_TYPES, _setFetchForTest, setGuardCheck, setUsageHook, guardReason, cfg,
+  IMAGE_TYPES, _setFetchForTest, setGuardCheck, setUsageHook, guardReason, cfg, presignedUrl, signedRequest, publicUrlFor,
 };

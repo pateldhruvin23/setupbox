@@ -641,6 +641,11 @@ function createAdminV8(ctx) {
     return {
       ...t, overdue: v8.taskOverdue(t),
       assigneeName: byId.get(t.assigneeId)?.name || byId.get(t.assigneeId)?.email || '',
+      // v11.4.9 multi-member: legacy assignee migrates into members
+      memberIds: [...new Set([t.assigneeId, ...(t.memberIds || [])].filter(Boolean))],
+      members: [...new Set([t.assigneeId, ...(t.memberIds || [])].filter(Boolean))]
+        .map((id) => ({ id, name: byId.get(id)?.name || byId.get(id)?.email || 'Member',
+          avatarUrl: byId.get(id)?.avatarUrl || byId.get(id)?.avatar_url || '' })),
       assignerName: byId.get(t.assignerId)?.name || byId.get(t.assignerId)?.email || '',
     };
   };
@@ -648,7 +653,7 @@ function createAdminV8(ctx) {
     const me = staffUser(req);
     const canAll = isSuperAdmin(me) || hasPermission(me, 'tasks.view') || hasPermission(me, 'tasks.assign');
     const [tasks, users] = await Promise.all([store.v8List('staff_tasks'), store.listAllUsers('', 10000)]);
-    const visible = canAll ? tasks : tasks.filter((t) => t.assigneeId === me.id || t.assignerId === me.id);
+    const visible = canAll ? tasks : tasks.filter((t) => t.assigneeId === me.id || t.assignerId === me.id || (t.memberIds || []).includes(me.id));
     res.json({
       tasks: visible.map((t) => taskView(t, users)),
       employees: users.filter((u) => isStaff(u)).map((u) => publicUser(u)),
@@ -656,27 +661,30 @@ function createAdminV8(ctx) {
   }));
   app.post('/api/admin/tasks', auth, anyPerm('tasks.assign'), wrap(async (req, res) => {
     const title = clean(req.body?.title, 200);
-    const assignee = req.body?.assigneeId && await store.findUserById(req.body.assigneeId);
+    const wanted = [...new Set([req.body?.assigneeId, ...(Array.isArray(req.body?.memberIds) ? req.body.memberIds : [])].filter(Boolean))];
+    const members = [];
+    for (const id of wanted) { const u = await store.findUserById(id); if (u && isStaff(u)) members.push(u); }
+    const assignee = members[0];
     if (!title) throw fail(400, 'Task title is required');
-    if (!assignee || !isStaff(assignee)) throw fail(400, 'Assign the task to an employee');
+    if (!assignee) throw fail(400, 'Add at least one member to the task');
     const task = await store.v8Create('staff_tasks', {
       title, description: clean(req.body?.description, 2000),
       priority: ['low', 'normal', 'high', 'urgent'].includes(req.body?.priority) ? req.body.priority : 'normal',
       deadline: req.body?.deadline || null, status: 'todo',
-      assigneeId: assignee.id, assignerId: req.user.id,
+      assigneeId: assignee.id, memberIds: members.map((u) => u.id), assignerId: req.user.id,
       linkedUserId: req.body?.linkedUserId || null,
       linkedChannelId: req.body?.linkedChannelId || null,
       comments: [], completedAt: null,
     });
     await logAdmin(req, 'task.create', 'staff_task', task.id, { title, assignee: assignee.email });
-    await notifyStaff([assignee.id], 'New task assigned', title);
+    await notifyStaff(members.map((u) => u.id), 'New task assigned', title);
     res.status(201).json({ task });
   }));
   app.patch('/api/admin/tasks/:id', auth, staffOnly, wrap(async (req, res) => {
     const me = staffUser(req);
     const task = await store.v8Get('staff_tasks', req.params.id);
     if (!task) throw fail(404, 'Task not found');
-    const isAssignee = task.assigneeId === me.id;
+    const isAssignee = task.assigneeId === me.id || (task.memberIds || []).includes(me.id);
     const canManage = isSuperAdmin(me) || hasPermission(me, 'tasks.assign') || task.assignerId === me.id;
     if (!isAssignee && !canManage) throw fail(403, 'This task is not yours', 'permission_denied');
     const patch = {};
@@ -691,6 +699,16 @@ function createAdminV8(ctx) {
       if (req.body?.priority !== undefined) patch.priority = req.body.priority;
       if (req.body?.deadline !== undefined) patch.deadline = req.body.deadline || null;
       if (req.body?.assigneeId !== undefined) patch.assigneeId = req.body.assigneeId;
+      if (Array.isArray(req.body?.memberIds)) {
+        const ids = [...new Set(req.body.memberIds.filter(Boolean))].slice(0, 50);
+        const valid = [];
+        for (const id of ids) { const u = await store.findUserById(id); if (u && isStaff(u)) valid.push(id); }
+        if (!valid.length) throw fail(400, 'Task needs at least one member');
+        patch.memberIds = valid;
+        patch.assigneeId = valid[0];
+        const added = valid.filter((id) => !(task.memberIds || [task.assigneeId]).includes(id));
+        if (added.length) await notifyStaff(added, 'Added to a task', task.title);
+      }
     }
     if (req.body?.comment) {
       patch.comments = [...(task.comments || []), {
@@ -945,14 +963,15 @@ function createAdminV8(ctx) {
   app.get('/api/admin/chat/messages', auth, anyPerm('chat.use'), wrap(async (req, res) => {
     const me = staffUser(req);
     const messages = (await store.v8List('staff_messages')).slice().reverse();
-    const visible = messages.filter((m) => {
+    const q = String(req.query.q || '').toLowerCase();
+    const visible = messages.filter((m) => !m.deleted).filter((m) => {
       if (req.query.channelId) return m.channelId === req.query.channelId;
       if (req.query.dmUserId) {
         return (m.senderId === me.id && m.dmUserId === req.query.dmUserId)
           || (m.senderId === req.query.dmUserId && m.dmUserId === me.id);
       }
       return false;
-    }).slice(-200);
+    }).filter((m) => !q || String(m.text || '').toLowerCase().includes(q)).slice(-200);
     res.json({ messages: visible.map((m) => mediaRefs.stripRow('staff_messages', m)) });
   }));
   app.post('/api/admin/chat/messages', auth, anyPerm('chat.use'), wrap(async (req, res) => {
@@ -963,10 +982,21 @@ function createAdminV8(ctx) {
     catch (e) { throw fail(e.status || 400, e.message); }
     if (!text && !attachments.length) throw fail(400, 'Message text or an image/video attachment is required');
     if (!req.body?.channelId && !req.body?.dmUserId) throw fail(400, 'channelId or dmUserId is required');
+    let replyTo = null;
+    if (req.body?.replyToId) {
+      const orig = await store.v8Get('staff_messages', req.body.replyToId);
+      if (orig) replyTo = { id: orig.id, senderName: orig.senderName, text: String(orig.text || '').slice(0, 200) };
+    }
+    const staff = await staffUsers();
+    const mentions = staff.filter((u) => u.id !== me.id && text
+      && new RegExp(`@${(u.name || '').split(' ')[0]}`, 'i').test(text)).map((u) => u.id);
     const message = await store.v8Create('staff_messages', {
       channelId: req.body.channelId || null, dmUserId: req.body.dmUserId || null,
       senderId: me.id, senderName: me.name || me.email, text, attachments, pinned: false,
+      replyTo, reactions: {}, mentions, editedAt: null,
+      voiceNote: !!req.body?.voiceNote,
     });
+    if (mentions.length) await notifyStaff(mentions, 'You were mentioned in staff chat', text.slice(0, 120));
     const publicMessage = mediaRefs.stripRow('staff_messages', message);
     if (message.channelId) io.to(`staffchat:${message.channelId}`).emit('staff:message', { message: publicMessage });
     else {
@@ -980,6 +1010,38 @@ function createAdminV8(ctx) {
     if (!message) throw fail(404, 'Message not found');
     const updated = await store.v8Update('staff_messages', message.id, { pinned: !message.pinned });
     res.json({ message: updated });
+  }));
+  app.post('/api/admin/chat/messages/:id/react', auth, anyPerm('chat.use'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const message = await store.v8Get('staff_messages', req.params.id);
+    if (!message) throw fail(404, 'Message not found');
+    const emoji = String(req.body?.emoji || '❤️').slice(0, 8);
+    const reactions = { ...(message.reactions || {}) };
+    const list = new Set(reactions[emoji] || []);
+    if (list.has(me.id)) list.delete(me.id); else list.add(me.id);
+    reactions[emoji] = [...list];
+    const updated = await store.v8Update('staff_messages', message.id, { reactions });
+    io.emit('staff:message', { message: mediaRefs.stripRow('staff_messages', updated) });
+    res.json({ message: updated });
+  }));
+  app.patch('/api/admin/chat/messages/:id', auth, anyPerm('chat.use'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const message = await store.v8Get('staff_messages', req.params.id);
+    if (!message) throw fail(404, 'Message not found');
+    if (message.senderId !== me.id && !isSuperAdmin(me)) throw fail(403, 'Only your own messages can be edited', 'permission_denied');
+    const updated = await store.v8Update('staff_messages', message.id,
+      { text: clean(req.body?.text, 2000), editedAt: new Date().toISOString() });
+    io.emit('staff:message', { message: mediaRefs.stripRow('staff_messages', updated) });
+    res.json({ message: updated });
+  }));
+  app.delete('/api/admin/chat/messages/:id', auth, anyPerm('chat.use'), wrap(async (req, res) => {
+    const me = staffUser(req);
+    const message = await store.v8Get('staff_messages', req.params.id);
+    if (!message) throw fail(404, 'Message not found');
+    if (message.senderId !== me.id && !isSuperAdmin(me)) throw fail(403, 'Only your own messages can be deleted', 'permission_denied');
+    await store.v8Update('staff_messages', message.id, { deleted: true, text: '', attachments: [] });
+    io.emit('staff:message', { message: { id: message.id, deleted: true, channelId: message.channelId, dmUserId: message.dmUserId } });
+    res.json({ ok: true });
   }));
   app.post('/api/admin/chat/read', auth, anyPerm('chat.use'), wrap(async (req, res) => {
     const me = staffUser(req);

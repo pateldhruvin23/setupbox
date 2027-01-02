@@ -207,7 +207,7 @@ export default function GuidePage({ user }) {
 
   if (!user) {
     return (
-      <main className="page narrow center page-in"><LiveScoreStrip />
+      <main className="page narrow center page-in"><LiveScoreStrip surface="guide" />
         <div className="auth-card login-gate">
           <span className="logo-mark big"><Icon d={I.guide} size={26} /></span>
           <h1>TV guide</h1>
@@ -377,7 +377,7 @@ export default function GuidePage({ user }) {
           <small>{clock.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</small>
         </span>
       </div>
-      <LiveScoreStrip />
+      <LiveScoreStrip surface="guide" />
 
       <div className="guide-days" role="tablist" aria-label="Guide day">
         {(data?.days || []).map((d) => (

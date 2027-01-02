@@ -106,7 +106,7 @@ function memoryStore() {
     'remote_devices','remote_grants','remote_scenes','remote_audit','remote_requests','tv_remote_settings',
     'ai_employees','ai_tasks','ai_approvals','ai_activity','ai_team_state',
     // v11.4.1: R2 free-tier usage state (single row, id 'main').
-    'r2_usage',
+    'r2_usage','video_uploads','bills','finance_entries','premium_packages',
     ];
   const v8 = Object.fromEntries(V8_COLLECTIONS.map((c) => [c, new Map()]));
   const mkey = (c, u) => `${c}:${u}`;
@@ -854,6 +854,10 @@ CREATE TABLE IF NOT EXISTS ai_team_state (id TEXT PRIMARY KEY, data TEXT NOT NUL
 -- v11.4.2: ad-free promo benefit expiry (auto-migrated, no manual SQL).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_free_until TIMESTAMPTZ;
 -- v11.4.1: R2 free-tier guard usage state (auto-migrated, no manual SQL).
+CREATE TABLE IF NOT EXISTS premium_packages (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS bills (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS finance_entries (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS video_uploads (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS r2_usage (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- v11.4.6: admin TOTP 2FA + Google account link (auto-migrated).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
@@ -1070,7 +1074,7 @@ function pgStore(connectionString) {
     ai_link_checks: 'ai_link_checks', ai_title_batches: 'ai_title_batches', ai_refresh_history: 'ai_refresh_history',
     cricket_matches:'cricket_matches',cricket_follows:'cricket_follows',takeovers:'takeovers',channel_trailers:'channel_trailers',ad_campaigns:'ad_campaigns',ad_events:'ad_events',
     remote_devices:'remote_devices',remote_grants:'remote_grants',remote_scenes:'remote_scenes',remote_audit:'remote_audit',remote_requests:'remote_requests',tv_remote_settings:'tv_remote_settings',
-    ai_employees:'ai_employees',ai_tasks:'ai_tasks',ai_approvals:'ai_approvals',ai_activity:'ai_activity',ai_team_state:'ai_team_state',r2_usage:'r2_usage',
+    ai_employees:'ai_employees',ai_tasks:'ai_tasks',ai_approvals:'ai_approvals',ai_activity:'ai_activity',ai_team_state:'ai_team_state',r2_usage:'r2_usage',video_uploads:'video_uploads',bills:'bills',finance_entries:'finance_entries',premium_packages:'premium_packages',
   };
   const v8Row = (r) => r && ({
     ...(parseJson(r.data) || {}), id: r.id,
@@ -1144,7 +1148,9 @@ function pgStore(connectionString) {
     },
     async cleanupOld({ analyticsDays = 90, auditDays = 180, announcementDays = 90, chatAttachmentDays = 90 } = {}) {
       const del = async (sql, days) => {
-        const rows = await q(sql, [days]);
+        /* v11.4.9: search_logs/alerts SQL has no $1 placeholder —
+           passing a param made PG reject the whole cleanup job. */
+        const rows = await q(sql, sql.includes('$1') ? [days] : []);
         return rows.length;
       };
       const analyticsDeleted = await del(

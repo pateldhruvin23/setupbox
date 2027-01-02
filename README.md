@@ -1,4 +1,80 @@
-# Telnexa v11.4.8 — lock-screen accuracy, score badge, sound restore
+# Telnexa v11.4.9 — YouTube ads, device upload, face fix, versions
+
+Push THIS (includes v11.4.8; Lightsail backend was still v11.4.7, so
+create a new Lightsail deployment after pushing, then hard-refresh).
+Root cause of "YouTube ad link does not play": a pasted YouTube
+watch/share URL was stored as image/video and rendered as
+<img>/<video src="youtube.com/watch…">. Now a YouTube link is its
+own creative type (client + server classify from the URL, old
+campaigns heal on serve/edit) and plays embedded YouTube-style:
+pre/mid-roll before content, Ad badge, advertiser + CTA, skip
+countdown then Skip Ad after 5s (bumper 6s non-skippable), progress
+bar, mute/unmute, main video only after ad completes/skips;
+Premium/ad-free still skip ads. Image ads can add audio (upload
+≤5MB or https link) — image shows with audio playing, Tap-for-sound
+if the browser blocks autoplay sound. Advertise UI premium
+(type picker Image/Video/YouTube, preview, audio fieldset), glass
+extras scoped so Classic rollback works, Admin design untouched.
+PIN entry (Studio, Advertise, Profile set/change): masked field +
+eye show/hide toggle + big on-screen numeric keypad + dots, works
+on phone/tablet/laptop/TV browser; lockout unchanged. Live Score pin/unpin: pinned (default) mini strip everywhere,
+unpinned Home only, 📌/📍 button on strip, localStorage per device.
+Retention cleanup PG bug fixed (param passed to placeholder-less SQL).
+SW `telnexa-shell-v41`, footer v11.4.9, health flags
+youtubeAdsV1149/imageAudioAdsV1149/pinEyeKeypadV1149/scorePinV1149. No manual SQL
+(ad_campaigns is JSONB-style data column), no new env vars.
+
+Also in v11.4.9: Studio device video upload (chunked/resumable
+direct browser->R2 multipart, pause/resume/cancel, up to 50GB per
+file in validation; R2 free tier is 10GB total, paid ~$0.015/GB-month
+beyond — UI says so, 70/85/95% guard blocks gracefully, clear setup
+message until R2 endpoint/token fixed; never stored in DB; plays
+with Telnexa controls, embeds shielded from default controls).
+Advertise nav fixed on PC (was scrolling off invisibly) + advanced
+Admin Ad campaigns (stat cards, search/status/house-vs-advertiser
+filters, creative preview incl. YouTube/image+audio, edit modal,
+top-campaign chart, CSV export; approvals still manual).
+FACE SCAN ROOT CAUSE: face-api library+models loaded from jsDelivr
+but v11.4.0 CSP script-src blocks that origin — now self-hosted at
+/face/face-api.js + /face/model/* (own origin, lazy-loaded only on
+clock screen); iOS camera constraint fallback, HTTPS message,
+descriptor-only storage and bypass unchanged.
+Admin Versions page (history from these release notes) + toggle
+"Show version history to users" (default OFF; /versions + footer
+link when ON, 404 for non-admins when OFF).
+Staff Files view/download/print fixed: authed content endpoint with
+correct Content-Type/filename/disposition + folder permission;
+View previews, Download saves correct name/type, Print prints only
+the file. Health flags add deviceUploadV1149/adminAdsV1149/
+advertisePcNavV1149/faceSelfHostedV1149/versionsV1149/staffFilesV1149.
+
+
+More v11.4.9: Bills management (create/edit/mark paid, designed
+print/PDF bill) + Financial management (income/expense, monthly
+summary, profit/loss, bills+ads revenue, CSV + designed print
+report; bills.manage/finance.manage permissions). Designed print
+documents (Telnexa header, styled tables, footer/page numbers).
+Real ID card (photo/name/ID/email/role/phone + QR) opening in an
+in-app popup: flip front/back, Share (Web Share/copy fallback),
+Download PNG/PDF, Print card/A4, copy verify link; QR -> public
+/verify/:token signed page (safe fields only, email/phone off by
+default, admin-toggleable). Tasks redesigned: board/list, status
+columns, priority/due/overdue, search, My tasks, multi-member
+assignees with picker+avatars+notifications (legacy assignee
+migrates into members; GTPL tasks preserved). Premium packages:
+admin generates/edits packages (price/currency/duration/allowances
+ad-free/background/devices/channels/download/upload/discount,
+enable/disable/recommended, optional Stripe price ID); users see
+enabled packages on Premium page; seed Premium Monthly £4.99/30d.
+Internal chat premium: bubbles/avatars/date separators/read ticks,
+reply/quote, reactions, edit/delete own, pin, search, mentions
+with notification, voice notes (MediaRecorder), group+DM, unread.
+
+Honest limits: live YouTube ad playback needs deploy + a real
+campaign test; embedding-disabled/region-blocked YouTube videos
+show the ad title briefly then release the main video; iOS may
+block autoplay-with-sound (mute/tap-for-sound handled).
+
 
 Dhruvin's iPhone lock-screen screenshot showed the media card (title,
 progress, pause icon, ±10s seek) but no sound and no score. Fixes:
@@ -15,7 +91,7 @@ muted) BEFORE playVideo), keep-alive parks once real playback is
 confirmed audible in foreground and re-holds on hide/lock-screen
 play (real player first), Background Play panel diagnostic
 (eligibility, keep-alive, player state, muted/volume, mode, score).
-SW `telnexa-shell-v40`, footer v11.4.8. No manual SQL, no new env
+SW `telnexa-shell-v40`, footer v11.4.8 (that version). No manual SQL, no new env
 vars. Honest limit: iOS decides final lock-screen layout and may
 still pause YouTube embeds on lock; sound then returns via the
 lock-screen play button (now routed to the real player with sound

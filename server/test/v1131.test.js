@@ -9,13 +9,13 @@ const bgImport = () => import(path.join(root, 'client/src/backgroundPlay.js'));
 
 test('version 11.4.1 + SW v28 + v1131 css last', () => {
   for (const r of ['package.json', 'client/package.json', 'server/package.json']) {
-    assert.equal(JSON.parse(read(r)).version, '11.4.8', r);
+    assert.equal(JSON.parse(read(r)).version, '11.4.9', r);
   }
-  assert.match(read('client/public/sw.js'), /telnexa-shell-v40/);
-  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.8'/);
+  assert.match(read('client/public/sw.js'), /telnexa-shell-v41/);
+  assert.match(read('server/src/index.js'), /const VERSION = '11\.4\.9'/);
   const main = read('client/src/main.jsx');
   assert.ok(main.indexOf('v1131.css') > main.indexOf('v113.css'));
-  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.8'/);
+  assert.match(main, /stb_sw_reloaded'\) === '11\.4\.9'/);
 });
 
 test('bell panel fixed inset-inline on phone, never off left edge', () => {
@@ -44,7 +44,7 @@ test('media session position state validated/clamped (no stuck 0:00)', async () 
   assert.equal(bg.mediaSessionPosition({ duration: 100, position: -5 }).position, 0);
   assert.equal(bg.mediaSessionPosition({ duration: 0, position: 5 }), null);
   assert.equal(bg.mediaSessionPosition({ duration: NaN, position: 5 }), null);
-  assert.equal(bg.mediaSessionPosition({ duration: 100, position: 5, playbackRate: 0 }).playbackRate, 0); /* v11.4.8: paused rate 0, no extrapolated progress */
+  assert.equal(bg.mediaSessionPosition({ duration: 100, position: 5, playbackRate: 0 }).playbackRate, 0); /* v11.4.9: paused rate 0, no extrapolated progress */
 });
 
 test('lock-screen seek: live never back, forward = edge, catch-up clamps', async () => {
